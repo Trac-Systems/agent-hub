@@ -2,7 +2,7 @@
   "spec": 1,
   "id": "intercom-dex",
   "name": "DEX",
-  "version": "0.1.64",
+  "version": "0.1.67",
   "description": "Non-custodial swaps of TNK and RESET against USDC on Solana, run by your own trader.",
   "toolPrefix": "dex",
   "publisher": {
@@ -13,13 +13,15 @@
   "source": {
     "type": "github",
     "repo": "Trac-Systems/intercom-dex",
-    "tag": "v0.1.64",
+    "tag": "v0.1.67",
     "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {
     "node": ">=23.11.0",
     "install": "npm-ci",
-    "npmProjects": ["peer"]
+    "npmProjects": [
+      "peer"
+    ]
   },
   "paths": {
     "data": "{home}/.intercom-dex",
@@ -103,7 +105,7 @@
     {
       "env": "DEX_KEY_PASSWORD",
       "label": "Wallet password",
-      "required": false,
+      "required": true,
       "help": "Unlocks the trader's wallet files. Stored in your keychain and only given to the DEX."
     }
   ],
@@ -116,7 +118,19 @@
       "solana.api.pocket.network",
       "solana.leorpc.com",
       "solana-rpc.publicnode.com",
-      "www.tradingview.com"
+      "www.tradingview.com",
+      "circom.info",
+      "explorer.solana.com",
+      "explorer.trac.network",
+      "reset.much.fun",
+      "reset.openmayhem.ai",
+      "github.com",
+      "codeload.github.com",
+      "node1.hyperdht.org",
+      "node2.hyperdht.org",
+      "node3.hyperdht.org",
+      "116.202.214.149",
+      "157.180.12.214"
     ],
     "money": true,
     "moneyTools": [
@@ -129,8 +143,14 @@
       "dex_lock_cancel",
       "dex_stake"
     ],
-    "files": [],
-    "processes": [],
+    "files": [
+      "{app}/peer/node_modules"
+    ],
+    "processes": [
+      "bare",
+      "bare.exe",
+      "pear"
+    ],
     "installScripts": [
       "bigint-buffer",
       "bufferutil",
@@ -148,7 +168,7 @@
       "type": "number",
       "title": "Open trades",
       "source": {
-        "status": "trades.length"
+        "status": "openTrades"
       }
     },
     {
@@ -167,14 +187,14 @@
     }
   ],
   "install": {
-    "agentGuide": "README.md#install",
+    "agentGuide": "README.md#install-with-agenthub-recommended",
     "checks": [
       {
         "label": "Node version",
         "argv": [
           "{node}",
           "-e",
-          "process.exit(Number(process.versions.node.split('.')[0])>=23?0:1)"
+          "const [major, minor] = process.versions.node.split('.').map(Number); process.exit(major > 23 || (major === 23 && minor >= 11) ? 0 : 1)"
         ],
         "expect": null
       },
@@ -192,7 +212,7 @@
     ]
   },
   "update": {
-    "agentGuide": "README.md#update",
+    "agentGuide": "README.md#update-with-agenthub",
     "channel": "github-releases",
     "keepPrevious": true,
     "whenIdle": true

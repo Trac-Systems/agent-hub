@@ -1,12 +1,76 @@
 {
   "version": 1,
+  "generatedAt": "2026-11-29T15:15:39.701Z",
   "apps": [
+    {
+      "manifest": {
+        "spec": 1,
+        "id": "agent-hub",
+        "kind": "hub",
+        "name": "AgentHub",
+        "version": "0.1.4",
+        "description": "Run and operate agent apps from one place, with the agent you already use.",
+        "publisher": {
+          "name": "Trac Systems"
+        },
+        "homepage": "https://github.com/Trac-Systems/agent-hub",
+        "license": "MIT",
+        "source": {
+          "type": "github",
+          "repo": "Trac-Systems/agent-hub",
+          "tag": "v0.1.4",
+          "sha256": "26312ef3fc2936f4719df37a941f6ab289222a83f12b4e904da74bde44d7eadd"
+        },
+        "runtime": {
+          "node": ">=22.13",
+          "install": "npm-ci"
+        },
+        "run": {
+          "start": {
+            "argv": [
+              "{node}",
+              "{app}/bin/agent-hub.mjs",
+              "start"
+            ],
+            "mode": "background"
+          },
+          "stop": {
+            "argv": [
+              "{node}",
+              "{app}/bin/agent-hub.mjs",
+              "stop"
+            ]
+          },
+          "status": {
+            "argv": [
+              "{node}",
+              "{app}/bin/agent-hub.mjs",
+              "status"
+            ],
+            "json": true,
+            "running": "running"
+          }
+        },
+        "mcp": {
+          "transport": "stdio",
+          "argv": [
+            "{node}",
+            "{app}/bin/agent-hub.mjs",
+            "mcp"
+          ]
+        },
+        "update": {
+          "channel": "registry",
+          "keepPrevious": true
+        }
+      }
+    },
     {
       "manifest": {
         "spec": 1,
         "id": "intercom-dex",
         "name": "DEX",
-        "version": "0.1.64",
+        "version": "0.1.67",
         "description": "Non-custodial swaps of TNK and RESET against USDC on Solana, run by your own trader.",
         "toolPrefix": "dex",
         "publisher": {
@@ -17,8 +81,8 @@
         "source": {
           "type": "github",
           "repo": "Trac-Systems/intercom-dex",
-          "tag": "v0.1.64",
-          "sha256": "62526022b3f561c36192d380c79358effaaedbef8b4675a44cf8ea1e85206a2c"
+          "tag": "v0.1.67",
+          "sha256": "5d66d9c02049e94832a1d0f1ad66c267ee7fd90c489985111374b4ffc69f87f6"
         },
         "runtime": {
           "node": ">=23.11.0",
@@ -109,7 +173,7 @@
           {
             "env": "DEX_KEY_PASSWORD",
             "label": "Wallet password",
-            "required": false,
+            "required": true,
             "help": "Unlocks the trader's wallet files. Stored in your keychain and only given to the DEX."
           }
         ],
@@ -122,7 +186,19 @@
             "solana.api.pocket.network",
             "solana.leorpc.com",
             "solana-rpc.publicnode.com",
-            "www.tradingview.com"
+            "www.tradingview.com",
+            "circom.info",
+            "explorer.solana.com",
+            "explorer.trac.network",
+            "reset.much.fun",
+            "reset.openmayhem.ai",
+            "github.com",
+            "codeload.github.com",
+            "node1.hyperdht.org",
+            "node2.hyperdht.org",
+            "node3.hyperdht.org",
+            "116.202.214.149",
+            "157.180.12.214"
           ],
           "money": true,
           "moneyTools": [
@@ -135,8 +211,14 @@
             "dex_lock_cancel",
             "dex_stake"
           ],
-          "files": [],
-          "processes": [],
+          "files": [
+            "{app}/peer/node_modules"
+          ],
+          "processes": [
+            "bare",
+            "bare.exe",
+            "pear"
+          ],
           "installScripts": [
             "bigint-buffer",
             "bufferutil",
@@ -154,7 +236,7 @@
             "type": "number",
             "title": "Open trades",
             "source": {
-              "status": "trades.length"
+              "status": "openTrades"
             }
           },
           {
@@ -173,14 +255,14 @@
           }
         ],
         "install": {
-          "agentGuide": "README.md#install",
+          "agentGuide": "README.md#install-with-agenthub-recommended",
           "checks": [
             {
               "label": "Node version",
               "argv": [
                 "{node}",
                 "-e",
-                "process.exit(Number(process.versions.node.split('.')[0])>=23?0:1)"
+                "const [major, minor] = process.versions.node.split('.').map(Number); process.exit(major > 23 || (major === 23 && minor >= 11) ? 0 : 1)"
               ],
               "expect": null
             },
@@ -198,7 +280,7 @@
           ]
         },
         "update": {
-          "agentGuide": "README.md#update",
+          "agentGuide": "README.md#update-with-agenthub",
           "channel": "github-releases",
           "keepPrevious": true,
           "whenIdle": true
@@ -207,14 +289,598 @@
           "hub": ">=0.1 <1",
           "peers": "0.1.x traders trade with each other; signer quorum must accept the version."
         }
-      }
+      },
+      "knownFindings": [
+        {
+          "rule": "SEC-BINARY",
+          "file": "node_modules/@typescript/typescript-darwin-arm64/lib/tsc",
+          "reason": "The locked TypeScript package includes this platform compiler executable.",
+          "evidence": "Native binary from @[masked]"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "node_modules/circom_runtime/c/old/buildasm/tester",
+          "reason": "The Circom runtime package includes this legacy build test fixture.",
+          "evidence": "Native binary from circom_runtime"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "node_modules/circom_runtime/c/old/buildasm/testet",
+          "reason": "The Circom runtime package includes this legacy build test fixture.",
+          "evidence": "Native binary from circom_runtime"
+        },
+        {
+          "rule": "SEC-SHELL",
+          "file": "node_modules/node-gyp-build/bin.js",
+          "reason": "The pinned native dependencies invoke this build helper with a fixed install command and no user arguments.",
+          "evidence": "proc.exec('node-gyp-build-test', function (err, stdout, stderr) {"
+        },
+        {
+          "rule": "SEC-SHELL",
+          "file": "node_modules/node-gyp-build/bin.js",
+          "reason": "The pinned native dependencies invoke this build helper with a fixed install command and no user arguments.",
+          "evidence": "shell: true,"
+        },
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "node_modules/web-worker/cjs/node.js",
+          "reason": "The proving library gives this worker loader its bundled worker source.",
+          "evidence": "import() uses a computed module name"
+        },
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "node_modules/web-worker/cjs/node.js",
+          "reason": "The proving library gives this worker loader its bundled worker source.",
+          "evidence": "require() uses a computed module name"
+        },
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "peer/index.js",
+          "reason": "The peer imports a single bundled Trac handler from a fixed relative path.",
+          "evidence": "import() uses a computed module name"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-module-lexer/prebuilds/android-arm/bare-module-lexer.node",
+          "reason": "This is the platform prebuild for the Bare module lexer shipped in the locked npm package.",
+          "evidence": "Native binary from bare-module-lexer"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-module-lexer/prebuilds/android-arm64/bare-module-lexer.node",
+          "reason": "This is the platform prebuild for the Bare module lexer shipped in the locked npm package.",
+          "evidence": "Native binary from bare-module-lexer"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-module-lexer/prebuilds/android-ia32/bare-module-lexer.node",
+          "reason": "This is the platform prebuild for the Bare module lexer shipped in the locked npm package.",
+          "evidence": "Native binary from bare-module-lexer"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-module-lexer/prebuilds/android-x64/bare-module-lexer.node",
+          "reason": "This is the platform prebuild for the Bare module lexer shipped in the locked npm package.",
+          "evidence": "Native binary from bare-module-lexer"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-module-lexer/prebuilds/darwin-arm64/bare-module-lexer.node",
+          "reason": "This is the platform prebuild for the Bare module lexer shipped in the locked npm package.",
+          "evidence": "Native binary from bare-module-lexer"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-module-lexer/prebuilds/darwin-x64/bare-module-lexer.node",
+          "reason": "This is the platform prebuild for the Bare module lexer shipped in the locked npm package.",
+          "evidence": "Native binary from bare-module-lexer"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-module-lexer/prebuilds/linux-arm64/bare-module-lexer.node",
+          "reason": "This is the platform prebuild for the Bare module lexer shipped in the locked npm package.",
+          "evidence": "Native binary from bare-module-lexer"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-module-lexer/prebuilds/linux-x64/bare-module-lexer.node",
+          "reason": "This is the platform prebuild for the Bare module lexer shipped in the locked npm package.",
+          "evidence": "Native binary from bare-module-lexer"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-module-lexer/prebuilds/win32-arm64/bare-module-lexer.node",
+          "reason": "This is the platform prebuild for the Bare module lexer shipped in the locked npm package.",
+          "evidence": "Native binary from bare-module-lexer"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-module-lexer/prebuilds/win32-x64/bare-module-lexer.node",
+          "reason": "This is the platform prebuild for the Bare module lexer shipped in the locked npm package.",
+          "evidence": "Native binary from bare-module-lexer"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-sidecar/prebuilds/darwin-arm64/bare",
+          "reason": "This is the platform prebuild for the Bare peer runtime shipped in the locked npm package.",
+          "evidence": "Native binary from bare-sidecar"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-sidecar/prebuilds/darwin-x64/bare",
+          "reason": "This is the platform prebuild for the Bare peer runtime shipped in the locked npm package.",
+          "evidence": "Native binary from bare-sidecar"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-sidecar/prebuilds/linux-arm64/bare",
+          "reason": "This is the platform prebuild for the Bare peer runtime shipped in the locked npm package.",
+          "evidence": "Native binary from bare-sidecar"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-sidecar/prebuilds/linux-x64/bare",
+          "reason": "This is the platform prebuild for the Bare peer runtime shipped in the locked npm package.",
+          "evidence": "Native binary from bare-sidecar"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-sidecar/prebuilds/win32-arm64/bare.exe",
+          "reason": "This is the platform prebuild for the Bare peer runtime shipped in the locked npm package.",
+          "evidence": "Native binary from bare-sidecar"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-sidecar/prebuilds/win32-x64/bare.exe",
+          "reason": "This is the platform prebuild for the Bare peer runtime shipped in the locked npm package.",
+          "evidence": "Native binary from bare-sidecar"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-type-stripper/prebuilds/android-arm/bare-type-stripper.node",
+          "reason": "This is the platform prebuild for the Bare type stripper shipped in the locked npm package.",
+          "evidence": "Native binary from bare-type-stripper"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-type-stripper/prebuilds/android-arm64/bare-type-stripper.node",
+          "reason": "This is the platform prebuild for the Bare type stripper shipped in the locked npm package.",
+          "evidence": "Native binary from bare-type-stripper"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-type-stripper/prebuilds/android-ia32/bare-type-stripper.node",
+          "reason": "This is the platform prebuild for the Bare type stripper shipped in the locked npm package.",
+          "evidence": "Native binary from bare-type-stripper"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-type-stripper/prebuilds/android-x64/bare-type-stripper.node",
+          "reason": "This is the platform prebuild for the Bare type stripper shipped in the locked npm package.",
+          "evidence": "Native binary from bare-type-stripper"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-type-stripper/prebuilds/darwin-arm64/bare-type-stripper.node",
+          "reason": "This is the platform prebuild for the Bare type stripper shipped in the locked npm package.",
+          "evidence": "Native binary from bare-type-stripper"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-type-stripper/prebuilds/darwin-x64/bare-type-stripper.node",
+          "reason": "This is the platform prebuild for the Bare type stripper shipped in the locked npm package.",
+          "evidence": "Native binary from bare-type-stripper"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-type-stripper/prebuilds/linux-arm64/bare-type-stripper.node",
+          "reason": "This is the platform prebuild for the Bare type stripper shipped in the locked npm package.",
+          "evidence": "Native binary from bare-type-stripper"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-type-stripper/prebuilds/linux-x64/bare-type-stripper.node",
+          "reason": "This is the platform prebuild for the Bare type stripper shipped in the locked npm package.",
+          "evidence": "Native binary from bare-type-stripper"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-type-stripper/prebuilds/win32-arm64/bare-type-stripper.node",
+          "reason": "This is the platform prebuild for the Bare type stripper shipped in the locked npm package.",
+          "evidence": "Native binary from bare-type-stripper"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/bare-type-stripper/prebuilds/win32-x64/bare-type-stripper.node",
+          "reason": "This is the platform prebuild for the Bare type stripper shipped in the locked npm package.",
+          "evidence": "Native binary from bare-type-stripper"
+        },
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "peer/node_modules/fastest-validator/lib/helpers/prettier.js",
+          "reason": "The formatter resolves the hardcoded optional modules prettier and cli-highlight.",
+          "evidence": "require() uses a computed module name"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/fs-native-extensions/prebuilds/android-arm/fs-native-extensions.node",
+          "reason": "This is the platform prebuild for the filesystem bindings shipped in the locked npm package.",
+          "evidence": "Native binary from fs-native-extensions"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/fs-native-extensions/prebuilds/android-arm64/fs-native-extensions.node",
+          "reason": "This is the platform prebuild for the filesystem bindings shipped in the locked npm package.",
+          "evidence": "Native binary from fs-native-extensions"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/fs-native-extensions/prebuilds/android-ia32/fs-native-extensions.node",
+          "reason": "This is the platform prebuild for the filesystem bindings shipped in the locked npm package.",
+          "evidence": "Native binary from fs-native-extensions"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/fs-native-extensions/prebuilds/android-x64/fs-native-extensions.node",
+          "reason": "This is the platform prebuild for the filesystem bindings shipped in the locked npm package.",
+          "evidence": "Native binary from fs-native-extensions"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/fs-native-extensions/prebuilds/darwin-arm64/fs-native-extensions.node",
+          "reason": "This is the platform prebuild for the filesystem bindings shipped in the locked npm package.",
+          "evidence": "Native binary from fs-native-extensions"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/fs-native-extensions/prebuilds/darwin-x64/fs-native-extensions.node",
+          "reason": "This is the platform prebuild for the filesystem bindings shipped in the locked npm package.",
+          "evidence": "Native binary from fs-native-extensions"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/fs-native-extensions/prebuilds/linux-arm64/fs-native-extensions.node",
+          "reason": "This is the platform prebuild for the filesystem bindings shipped in the locked npm package.",
+          "evidence": "Native binary from fs-native-extensions"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/fs-native-extensions/prebuilds/linux-x64/fs-native-extensions.node",
+          "reason": "This is the platform prebuild for the filesystem bindings shipped in the locked npm package.",
+          "evidence": "Native binary from fs-native-extensions"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/fs-native-extensions/prebuilds/win32-arm64/fs-native-extensions.node",
+          "reason": "This is the platform prebuild for the filesystem bindings shipped in the locked npm package.",
+          "evidence": "Native binary from fs-native-extensions"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/fs-native-extensions/prebuilds/win32-x64/fs-native-extensions.node",
+          "reason": "This is the platform prebuild for the filesystem bindings shipped in the locked npm package.",
+          "evidence": "Native binary from fs-native-extensions"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/msix-manager/prebuilds/win32-arm64/msix-manager.node",
+          "reason": "This is the platform prebuild for the Windows MSIX bindings shipped in the locked npm package.",
+          "evidence": "Native binary from msix-manager"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/msix-manager/prebuilds/win32-x64/msix-manager.node",
+          "reason": "This is the platform prebuild for the Windows MSIX bindings shipped in the locked npm package.",
+          "evidence": "Native binary from msix-manager"
+        },
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "peer/node_modules/pear-runtime/node_modules/bare-module/index.js",
+          "reason": "The Bare runtime uses computed specifiers to resolve the peer’s installed modules.",
+          "evidence": "require() uses a computed module name"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/quickbit-native/prebuilds/android-arm/quickbit-native.node",
+          "reason": "This is the platform prebuild for the bitset bindings shipped in the locked npm package.",
+          "evidence": "Native binary from quickbit-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/quickbit-native/prebuilds/android-arm64/quickbit-native.node",
+          "reason": "This is the platform prebuild for the bitset bindings shipped in the locked npm package.",
+          "evidence": "Native binary from quickbit-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/quickbit-native/prebuilds/android-ia32/quickbit-native.node",
+          "reason": "This is the platform prebuild for the bitset bindings shipped in the locked npm package.",
+          "evidence": "Native binary from quickbit-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/quickbit-native/prebuilds/android-x64/quickbit-native.node",
+          "reason": "This is the platform prebuild for the bitset bindings shipped in the locked npm package.",
+          "evidence": "Native binary from quickbit-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/quickbit-native/prebuilds/darwin-arm64/quickbit-native.node",
+          "reason": "This is the platform prebuild for the bitset bindings shipped in the locked npm package.",
+          "evidence": "Native binary from quickbit-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/quickbit-native/prebuilds/darwin-x64/quickbit-native.node",
+          "reason": "This is the platform prebuild for the bitset bindings shipped in the locked npm package.",
+          "evidence": "Native binary from quickbit-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/quickbit-native/prebuilds/linux-arm64/quickbit-native.node",
+          "reason": "This is the platform prebuild for the bitset bindings shipped in the locked npm package.",
+          "evidence": "Native binary from quickbit-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/quickbit-native/prebuilds/linux-x64/quickbit-native.node",
+          "reason": "This is the platform prebuild for the bitset bindings shipped in the locked npm package.",
+          "evidence": "Native binary from quickbit-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/quickbit-native/prebuilds/win32-arm64/quickbit-native.node",
+          "reason": "This is the platform prebuild for the bitset bindings shipped in the locked npm package.",
+          "evidence": "Native binary from quickbit-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/quickbit-native/prebuilds/win32-x64/quickbit-native.node",
+          "reason": "This is the platform prebuild for the bitset bindings shipped in the locked npm package.",
+          "evidence": "Native binary from quickbit-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rabin-native/prebuilds/android-arm/rabin-native.node",
+          "reason": "This is the platform prebuild for the Rabin fingerprint bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rabin-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rabin-native/prebuilds/android-arm64/rabin-native.node",
+          "reason": "This is the platform prebuild for the Rabin fingerprint bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rabin-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rabin-native/prebuilds/android-ia32/rabin-native.node",
+          "reason": "This is the platform prebuild for the Rabin fingerprint bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rabin-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rabin-native/prebuilds/android-x64/rabin-native.node",
+          "reason": "This is the platform prebuild for the Rabin fingerprint bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rabin-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rabin-native/prebuilds/darwin-arm64/rabin-native.node",
+          "reason": "This is the platform prebuild for the Rabin fingerprint bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rabin-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rabin-native/prebuilds/darwin-x64/rabin-native.node",
+          "reason": "This is the platform prebuild for the Rabin fingerprint bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rabin-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rabin-native/prebuilds/linux-arm64/rabin-native.node",
+          "reason": "This is the platform prebuild for the Rabin fingerprint bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rabin-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rabin-native/prebuilds/linux-x64/rabin-native.node",
+          "reason": "This is the platform prebuild for the Rabin fingerprint bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rabin-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rabin-native/prebuilds/win32-arm64/rabin-native.node",
+          "reason": "This is the platform prebuild for the Rabin fingerprint bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rabin-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rabin-native/prebuilds/win32-x64/rabin-native.node",
+          "reason": "This is the platform prebuild for the Rabin fingerprint bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rabin-native"
+        },
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "peer/node_modules/require-addon/lib/node.js",
+          "reason": "The platform loader resolves and loads the native addon shipped with the pinned npm package.",
+          "evidence": "require() uses a computed module name"
+        },
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "peer/node_modules/require-asset/lib/node.js",
+          "reason": "The loader resolves assets from the installed package through file URLs.",
+          "evidence": "require() uses a computed module name"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rocksdb-native/prebuilds/darwin-arm64/rocksdb-native.node",
+          "reason": "This is the platform prebuild for the RocksDB bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rocksdb-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rocksdb-native/prebuilds/darwin-x64/rocksdb-native.node",
+          "reason": "This is the platform prebuild for the RocksDB bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rocksdb-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rocksdb-native/prebuilds/linux-arm64/rocksdb-native.node",
+          "reason": "This is the platform prebuild for the RocksDB bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rocksdb-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rocksdb-native/prebuilds/linux-x64/rocksdb-native.node",
+          "reason": "This is the platform prebuild for the RocksDB bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rocksdb-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rocksdb-native/prebuilds/win32-arm64/rocksdb-native.node",
+          "reason": "This is the platform prebuild for the RocksDB bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rocksdb-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/rocksdb-native/prebuilds/win32-x64/rocksdb-native.node",
+          "reason": "This is the platform prebuild for the RocksDB bindings shipped in the locked npm package.",
+          "evidence": "Native binary from rocksdb-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/simdle-native/prebuilds/android-arm/simdle-native.node",
+          "reason": "This is the platform prebuild for the SIMD bindings shipped in the locked npm package.",
+          "evidence": "Native binary from simdle-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/simdle-native/prebuilds/android-arm64/simdle-native.node",
+          "reason": "This is the platform prebuild for the SIMD bindings shipped in the locked npm package.",
+          "evidence": "Native binary from simdle-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/simdle-native/prebuilds/android-ia32/simdle-native.node",
+          "reason": "This is the platform prebuild for the SIMD bindings shipped in the locked npm package.",
+          "evidence": "Native binary from simdle-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/simdle-native/prebuilds/android-x64/simdle-native.node",
+          "reason": "This is the platform prebuild for the SIMD bindings shipped in the locked npm package.",
+          "evidence": "Native binary from simdle-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/simdle-native/prebuilds/darwin-arm64/simdle-native.node",
+          "reason": "This is the platform prebuild for the SIMD bindings shipped in the locked npm package.",
+          "evidence": "Native binary from simdle-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/simdle-native/prebuilds/darwin-x64/simdle-native.node",
+          "reason": "This is the platform prebuild for the SIMD bindings shipped in the locked npm package.",
+          "evidence": "Native binary from simdle-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/simdle-native/prebuilds/linux-arm64/simdle-native.node",
+          "reason": "This is the platform prebuild for the SIMD bindings shipped in the locked npm package.",
+          "evidence": "Native binary from simdle-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/simdle-native/prebuilds/linux-x64/simdle-native.node",
+          "reason": "This is the platform prebuild for the SIMD bindings shipped in the locked npm package.",
+          "evidence": "Native binary from simdle-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/simdle-native/prebuilds/win32-arm64/simdle-native.node",
+          "reason": "This is the platform prebuild for the SIMD bindings shipped in the locked npm package.",
+          "evidence": "Native binary from simdle-native"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "peer/node_modules/simdle-native/prebuilds/win32-x64/simdle-native.node",
+          "reason": "This is the platform prebuild for the SIMD bindings shipped in the locked npm package.",
+          "evidence": "Native binary from simdle-native"
+        },
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "peer/node_modules/trac-msb/scripts/hypercore-stallfix/apply.mjs",
+          "reason": "The installer imports one of two fixed patch modules from its own package.",
+          "evidence": "import() uses a computed module name"
+        },
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "peer/node_modules/trac-peer/scripts/hypercore-stallfix/apply.mjs",
+          "reason": "The installer imports one of two fixed patch modules from its own package.",
+          "evidence": "import() uses a computed module name"
+        },
+        {
+          "rule": "SEC-LOCK-URL",
+          "file": "peer/package-lock.json",
+          "reason": "AgentHub stages this public Trac Systems package at the exact commit pinned by the lockfile.",
+          "evidence": "trac-msb git+ssh://git@github.[masked].git#[masked]"
+        },
+        {
+          "rule": "SEC-LOCK-URL",
+          "file": "peer/package-lock.json",
+          "reason": "AgentHub stages this public Trac Systems package at the exact commit pinned by the lockfile.",
+          "evidence": "trac-peer git+ssh://git@github.com/Trac-Systems/trac-peer.git#[masked]"
+        },
+        {
+          "rule": "SEC-NPM-TYPO",
+          "file": "peer/package-lock.json",
+          "reason": "The dependency is the pinned crc checksum library from the npm registry.",
+          "evidence": "crc resembles cac"
+        },
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "peer/scripts/pear-runner.mjs",
+          "reason": "The managed peer resolves the Bare sidecar loader from the installed package.",
+          "evidence": "require() uses a computed module name"
+        },
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "peer/src/trac/reset-reader.js",
+          "reason": "The reader imports vendored RESET files after verifying them against the pinned source manifest and content digests.",
+          "evidence": "import() uses a computed module name"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "vendor/ln_usdt_escrow.mainnet.so",
+          "reason": "The local Solana test validator loads this fixture and its SHA-256 matches the digest documented in the repository.",
+          "evidence": "Native executable or module"
+        },
+        {
+          "rule": "SEC-OSV-HIGH-RUNTIME",
+          "file": "package-lock.json",
+          "reason": "toBigIntLE is only called by @solana/buffer-layout-utils on fixed-length layout fields (8+ bytes; shorter input throws before the call); the overflow needs an empty buffer.",
+          "evidence": "GHSA-3gc7-fjrx-p6mg"
+        },
+        {
+          "rule": "SEC-OSV-HIGH-RUNTIME",
+          "file": "package-lock.json",
+          "reason": "Affects uuid v3/v5/v6 only when a caller passes an output buffer; the DEX and its packages call only v1, v4 and v7 without a buffer.",
+          "evidence": "GHSA-w5hq-g745-h8pq"
+        },
+        {
+          "rule": "SEC-OSV-HIGH-RUNTIME",
+          "file": "peer/package-lock.json",
+          "reason": "Affects uuid v3/v5/v6 only when a caller passes an output buffer; the peer and its packages call only v4 and v7 without a buffer.",
+          "evidence": "GHSA-w5hq-g745-h8pq"
+        }
+      ]
     },
     {
       "manifest": {
         "spec": 1,
         "id": "intercom-gator",
         "name": "Gator",
-        "version": "0.1.20",
+        "version": "0.1.24",
         "description": "Your own market-data node: prices with trust evidence, pools, new tokens, risk flags and a signed feed.",
         "toolPrefix": "gator",
         "publisher": {
@@ -225,8 +891,8 @@
         "source": {
           "type": "github",
           "repo": "Trac-Systems/intercom-gator",
-          "tag": "v0.1.20",
-          "sha256": "bbf0696081e0294d43a7ab8b6b4ae195ad7c5fc444437b2e6dd60c81cde2974b"
+          "tag": "v0.1.24",
+          "sha256": "ceb647b3cba6b8b6ade2cedbaf05deba9f5b829101e761cf4aba71d188c21a17"
         },
         "runtime": {
           "node": ">=22.13",
@@ -314,6 +980,17 @@
             "bridge.tapscope.io",
             "tap-reader-tw.tap-hosting.xyz",
             "tapscope.io",
+            "raw.githubusercontent.com",
+            "www.binance.com",
+            "api.exchange.coinbase.com",
+            "*.kucoin.com",
+            "*.coinw.com",
+            "node1.hyperdht.org",
+            "node2.hyperdht.org",
+            "node3.hyperdht.org",
+            "88.99.3.86",
+            "142.93.90.113",
+            "138.68.147.8",
             "www.tradingview.com",
             {
               "fromFile": "packages/bundle/data/chains.json",
@@ -350,12 +1027,22 @@
             {
               "fromFile": "packages/bundle/data/exchanges.json",
               "jsonPath": "$[*].derivatives.openInterest.url"
+            },
+            {
+              "fromFile": "packages/bundle/data/exchanges.json",
+              "jsonPath": "$[*].candles.path"
             }
           ],
           "money": false,
           "moneyTools": [],
-          "files": [],
-          "processes": [],
+          "files": [
+            "~/.intercom-locks"
+          ],
+          "processes": [
+            "open",
+            "xdg-open",
+            "cmd.exe"
+          ],
           "installScripts": [
             "sodium-native",
             "udx-native"
@@ -380,7 +1067,7 @@
           }
         ],
         "install": {
-          "agentGuide": "SKILL.md#1-install",
+          "agentGuide": "SKILL.md#install-with-agenthub-recommended",
           "checks": [
             {
               "label": "Release bundle verifies",
@@ -406,7 +1093,7 @@
           ]
         },
         "update": {
-          "agentGuide": "SKILL.md#updates",
+          "agentGuide": "SKILL.md#update-with-agenthub",
           "channel": "github-releases",
           "keepPrevious": true,
           "whenIdle": false
@@ -415,7 +1102,33 @@
           "hub": ">=0.1 <1",
           "peers": "Nodes of 0.1.x share prices and the feed; the signed coin list never changes in a release."
         }
-      }
+      },
+      "knownFindings": [
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "node_modules/require-addon/lib/node.js",
+          "reason": "The platform loader resolves and loads the native addon shipped with the pinned npm package.",
+          "evidence": "require() uses a computed module name"
+        },
+        {
+          "rule": "SEC-NETWORK",
+          "file": "packages/bundle/data/exchanges.json",
+          "reason": "The matched string is a KuCoin WebSocket template placeholder whose real hosts are declared in the network permissions.",
+          "evidence": "{instanceauthorityandpath}"
+        },
+        {
+          "rule": "SEC-SCAN-SIZE",
+          "file": "packages/bundle/data/tokens.json",
+          "reason": "The size limit was reached on a signed JSON token catalog that is parsed as data.",
+          "evidence": "Only the first 768 KiB was inspected"
+        },
+        {
+          "rule": "SEC-SHELL",
+          "file": "packages/engine/test/add-token-network.test.js",
+          "reason": "The unit test extracts the fixed historical Git revision into its temporary fixture directory.",
+          "evidence": "execFileSync('sh', ['-c', 'cd \"$(git rev-parse --show-toplevel)\" && git archive ae1c336 packages | tar -x -C \"$1\"', 'sh', dir],"
+        }
+      ]
     }
   ]
 }

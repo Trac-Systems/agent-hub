@@ -104,6 +104,7 @@ test('the bundled registry is first, refreshable, and rejected if its bytes chan
   const { directory, paths } = await tempHub(t);
   const bundled = pathToFileURL(directory + sep);
   const bytes = await readFile(new URL('index.json', BUNDLED_REGISTRY));
+  const releases = JSON.parse(bytes).apps.length;
   await writeFile(new URL('index.json', bundled), bytes);
   await copyFile(new URL('index.json.sig', BUNDLED_REGISTRY), new URL('index.json.sig', bundled));
   const seen = [];
@@ -113,22 +114,27 @@ test('the bundled registry is first, refreshable, and rejected if its bytes chan
   const added = store.add('https://example.invalid/archive.tar.gz');
   assert.deepEqual(store.list().map(({ id }) => id), ['trac', added.id]);
   assert.throws(() => store.remove('trac'), /cannot be removed/);
-  assert.deepEqual(await store.refresh('trac'), { id: 'trac', releases: 2 });
+  assert.deepEqual(await store.refresh('trac'), { id: 'trac', releases });
   await writeFile(new URL('index.json', bundled), Buffer.concat([bytes, Buffer.from('\n')]));
   await assert.rejects(store.refresh('trac'), /bundled Trac registry could not be verified/);
   store.remove(added.id);
   await assert.rejects(store.catalog(), /bundled Trac registry could not be verified/);
   assert.equal(seen.length, 1);
   await writeFile(new URL('index.json', bundled), bytes);
-  assert.deepEqual(await store.refresh('trac'), { id: 'trac', releases: 2 });
+  assert.deepEqual(await store.refresh('trac'), { id: 'trac', releases });
 });
 
 test('the built-in source selects a newer signed remote and reports invalid remote signatures in Activity', async t => {
   const { paths } = await tempHub(t);
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const index = JSON.parse(await readFile(new URL('index.json', BUNDLED_REGISTRY)));
-  const [dex, gator] = index.apps;
-  const newerGator = { manifest: { ...gator.manifest, version: '0.1.21' } };
+  const dex = index.apps.find(app => app.manifest.id === 'intercom-dex');
+  const gator = index.apps.find(app => app.manifest.id === 'intercom-gator');
+  const bump = (version, by) => version.replace(/\d+$/, n => String(Number(n) + by));
+  const bundledGator = gator.manifest.version, newer = bump(bundledGator, 1), older = bump(bundledGator, -1);
+  const newerGator = { manifest: { ...gator.manifest, version: newer } };
+  // A list signed after the bundled one (the bundled list may carry its own generatedAt).
+  const later = new Date(Math.max(Date.parse(index.generatedAt ?? 0) || 0, Date.parse('2026-11-28T00:00:00Z')) + 1000).toISOString();
   function signed(apps, generatedAt) {
     const bytes = Buffer.from(JSON.stringify({ version: 1, apps, generatedAt }));
     return { bytes, signature: sign(null, bytes, privateKey) };
@@ -138,16 +144,16 @@ test('the built-in source selects a newer signed remote and reports invalid remo
   const store = new SourceStore({ paths, registry: 'https://fixture.invalid/index.json', registryKey: publicKey,
     fetch: async url => new Response(url.endsWith('.sig') ? remote.signature : remote.bytes), activity });
   const gatorVersion = async () => (await store.resolve('intercom-gator')).manifest.version;
-  assert.equal(await gatorVersion(), '0.1.20');
-  remote = signed([dex, { ...gator, releaseNotes: 'Updated release notes.' }], '2026-11-28T00:00:00Z');
+  assert.equal(await gatorVersion(), bundledGator);
+  remote = signed([dex, { ...gator, releaseNotes: 'Updated release notes.' }], later);
   assert.equal((await store.resolve('intercom-gator')).releaseNotes, 'Updated release notes.');
   remote = signed([dex, newerGator]);
-  assert.equal(await gatorVersion(), '0.1.21');
-  remote = signed([dex, { manifest: { ...gator.manifest, version: '0.1.19' } }], '2026-11-28T00:00:00Z');
-  assert.equal(await gatorVersion(), '0.1.20');
+  assert.equal(await gatorVersion(), newer);
+  remote = signed([dex, { manifest: { ...gator.manifest, version: older } }], later);
+  assert.equal(await gatorVersion(), bundledGator);
   remote = signed([dex, newerGator]);
   remote.bytes = Buffer.concat([remote.bytes, Buffer.from('\n')]);
-  assert.deepEqual(await Promise.all([gatorVersion(), gatorVersion()]), ['0.1.20', '0.1.20']);
+  assert.deepEqual(await Promise.all([gatorVersion(), gatorVersion()]), [bundledGator, bundledGator]);
   const seen = await activity.readActivity();
   assert.deepEqual(seen.map(({ kind }) => kind), ['security']);
   assert.match(seen[0].text, /could not be loaded or verified/);

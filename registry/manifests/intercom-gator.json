@@ -2,7 +2,7 @@
   "spec": 1,
   "id": "intercom-gator",
   "name": "Gator",
-  "version": "0.1.20",
+  "version": "0.1.24",
   "description": "Your own market-data node: prices with trust evidence, pools, new tokens, risk flags and a signed feed.",
   "toolPrefix": "gator",
   "publisher": {
@@ -13,7 +13,7 @@
   "source": {
     "type": "github",
     "repo": "Trac-Systems/intercom-gator",
-    "tag": "v0.1.20",
+    "tag": "v0.1.24",
     "sha256": "TO_BE_FILLED_BY_REGISTRY_BUILD"
   },
   "runtime": {
@@ -102,6 +102,17 @@
       "bridge.tapscope.io",
       "tap-reader-tw.tap-hosting.xyz",
       "tapscope.io",
+      "raw.githubusercontent.com",
+      "www.binance.com",
+      "api.exchange.coinbase.com",
+      "*.kucoin.com",
+      "*.coinw.com",
+      "node1.hyperdht.org",
+      "node2.hyperdht.org",
+      "node3.hyperdht.org",
+      "88.99.3.86",
+      "142.93.90.113",
+      "138.68.147.8",
       "www.tradingview.com",
       {
         "fromFile": "packages/bundle/data/chains.json",
@@ -138,12 +149,22 @@
       {
         "fromFile": "packages/bundle/data/exchanges.json",
         "jsonPath": "$[*].derivatives.openInterest.url"
+      },
+      {
+        "fromFile": "packages/bundle/data/exchanges.json",
+        "jsonPath": "$[*].candles.path"
       }
     ],
     "money": false,
     "moneyTools": [],
-    "files": [],
-    "processes": [],
+    "files": [
+      "~/.intercom-locks"
+    ],
+    "processes": [
+      "open",
+      "xdg-open",
+      "cmd.exe"
+    ],
     "installScripts": [
       "sodium-native",
       "udx-native"
@@ -168,7 +189,7 @@
     }
   ],
   "install": {
-    "agentGuide": "SKILL.md#1-install",
+    "agentGuide": "SKILL.md#install-with-agenthub-recommended",
     "checks": [
       {
         "label": "Release bundle verifies",
@@ -194,7 +215,7 @@
     ]
   },
   "update": {
-    "agentGuide": "SKILL.md#updates",
+    "agentGuide": "SKILL.md#update-with-agenthub",
     "channel": "github-releases",
     "keepPrevious": true,
     "whenIdle": false

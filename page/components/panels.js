@@ -13,6 +13,23 @@ import { Timeline } from './activity.js';
 const CARD = new Set(['kv', 'status']);
 const isWide = (p) => p.wide || p.type === 'table' || p.type === 'checks' || (p.type === 'form' && p.data.layout === 'row');
 
+// Long tables, lists and timelines draw STEP rows at a time; the panel reloads every few seconds, so drawing
+// thousands of rows on each reload would cost the browser real memory and CPU.
+const STEP = 200;
+function useStep() {
+  const [shown, setShown] = useState(STEP);
+  return [shown, () => setShown(shown + STEP)];
+}
+// `sent` rows reached the page; `total` is how many the app had (the hub sends at most 1000).
+function ShowMore({ shown, sent, total, more }) {
+  const all = Math.max(total || 0, sent);
+  if (shown >= all) return null;
+  const drawn = Math.min(shown, sent);
+  return html`<div class="more showmore"><span>Showing ${fmtNum(drawn)} of ${fmtNum(all)}</span>
+    ${shown < sent ? html`<button class="btn sm" onClick=${more}>Show ${fmtNum(Math.min(STEP, sent - shown))} more</button>`
+      : html`<span>Ask your agent for the rest.</span>`}</div>`;
+}
+
 export function Panels({ panels, appSummary }) {
   const numbers = panels.filter((p) => p.type === 'number');
   const cards = panels.filter((p) => CARD.has(p.type));
@@ -186,17 +203,21 @@ function cell(col, v) {
 }
 
 function TablePanel({ p }) {
-  const { columns, rows } = p.data;
+  const { columns, rows: all } = p.data;
+  const [shown, more] = useStep();
+  const rows = all.slice(0, shown);
   if (!rows.length) return html`<p class="faint" style="padding:16px">${p.data.empty || 'Nothing here yet.'}</p>`;
   return html`<div style="overflow-x:auto"><table class="t">
     <thead><tr>${columns.map((c) => html`<th class=${c.align === 'end' ? 'end' : ''} scope="col">${c.label}${c.tip && html`<${Tip} text=${c.tip} pos="below" />`}</th>`)}</tr></thead>
     <tbody>${rows.map((r) => html`<tr>${columns.map((c, i) => html`<td class=${[c.align === 'end' ? 'end' : '', c.format === 'mono' || c.format === 'pct' ? 'mono' : ''].join(' ')}>${i === 0 && c.format !== 'mono' ? html`<b>${cell(c, r[c.key])}</b>` : cell(c, r[c.key])}</td>`)}</tr>`)}</tbody>
-  </table></div>`;
+  </table></div><${ShowMore} shown=${shown} sent=${all.length} total=${p.data.rowsTotal} more=${more} />`;
 }
 
 function ListPanel({ p, appSummary }) {
   const [open, setOpen] = useState(null);
-  const items = p.data.items || [];
+  const [shown, more] = useStep();
+  const all = p.data.items || [];
+  const items = all.slice(0, shown);
   if (!items.length) return html`<p class="faint" style="padding:16px">${p.data.empty || 'Nothing here yet.'}</p>`;
   return html`<div class="rows">
     ${items.map((it, i) => {
@@ -223,12 +244,15 @@ function ListPanel({ p, appSummary }) {
         </div>`}
       </div>`;
     })}
+    <${ShowMore} shown=${shown} sent=${all.length} total=${p.data.itemsTotal} more=${more} />
     ${p.data.more > 0 && html`<div class="more">${p.data.more} more queued</div>`}
   </div>`;
 }
 
 function TimelinePanel({ p }) {
-  return html`<${Timeline} items=${p.data.items} compact bare />`;
+  const [shown, more] = useStep();
+  return html`<${Timeline} items=${p.data.items.slice(0, shown)} compact bare />
+    <${ShowMore} shown=${shown} sent=${p.data.items.length} total=${p.data.itemsTotal} more=${more} />`;
 }
 
 function FormPanel({ p, appSummary }) {

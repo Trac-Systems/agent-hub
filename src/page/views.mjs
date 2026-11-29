@@ -55,38 +55,50 @@ export function toolData(result) {
 
 const scalar = value => typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 
+// The open app page reloads its panels every few seconds, so a panel never carries more than this many rows or items.
+// The page draws them in steps and says how many the app had in total.
+export const PANEL_ROWS_MAX = 1000;
+const capped = (list, field) => list.length > PANEL_ROWS_MAX
+  ? { list: list.slice(0, PANEL_ROWS_MAX), extra: { [field]: list.length } } : { list, extra: {} };
+
 function normalizeData(type, data) {
   switch (type) {
     case 'number':
       if (object(data) && scalar(data.value)) return data;
       return scalar(data) ? { value: data } : undefined;
     case 'list': {
-      const items = Array.isArray(data) ? data : data?.items;
-      if (!Array.isArray(items)) return;
-      return { ...(!Array.isArray(data) && data), items: items.map(item => object(item)
+      const all = Array.isArray(data) ? data : data?.items;
+      if (!Array.isArray(all)) return;
+      const { list: items, extra } = capped(all, 'itemsTotal');
+      return { ...(!Array.isArray(data) && data), ...extra, items: items.map(item => object(item)
         ? { ...item, title: item.title ?? item.name ?? item.asset ?? item.id ?? '', text: item.text ?? item.description ?? '' }
         : { title: String(item ?? ''), text: '' }) };
     }
     case 'table': {
-      const rows = Array.isArray(data) ? data : data?.rows;
-      if (!Array.isArray(rows)) return;
+      const all = Array.isArray(data) ? data : data?.rows;
+      if (!Array.isArray(all)) return;
+      const { list: rows, extra } = capped(all, 'rowsTotal');
       const entries = rows.map(row => object(row) ? row : { value: row });
       const columns = data.columns ?? [...new Set(entries.flatMap(row => Object.keys(row)))].map(key => ({ key, label: key }));
-      return { ...(!Array.isArray(data) && data), columns, rows: entries.map(row => Object.fromEntries(
+      return { ...(!Array.isArray(data) && data), ...extra, columns, rows: entries.map(row => Object.fromEntries(
         Object.entries(row).map(([key, value]) => [key, value == null || scalar(value) || columns.some(col => col.key === key && col.format === 'chip')
           ? value : JSON.stringify(value)]),
       )) };
     }
     case 'chart':
       return Array.isArray(data?.series?.[0]?.points) ? data : undefined;
-    case 'timeline':
-      return object(data) && Array.isArray(data.items) ? data : Array.isArray(data) ? { items: data } : undefined;
+    case 'timeline': {
+      const all = object(data) && Array.isArray(data.items) ? data.items : Array.isArray(data) ? data : undefined;
+      if (!all) return;
+      const { list: items, extra } = capped(all, 'itemsTotal');
+      return { ...(!Array.isArray(data) && data), ...extra, items };
+    }
     case 'form':
       return Array.isArray(data?.fields) && (data.submit?.to === 'tool' ? typeof data.submit.tool === 'string'
         : typeof data.submit?.template === 'string') ? data : undefined;
     case 'kv':
     case 'checks':
-      return object(data) && Array.isArray(data.items) ? data : undefined;
+      return object(data) && Array.isArray(data.items) ? { ...data, items: data.items.slice(0, PANEL_ROWS_MAX) } : undefined;
     case 'status':
       return object(data) && typeof data.state === 'string' && typeof data.label === 'string' ? data : undefined;
   }

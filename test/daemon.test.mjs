@@ -78,20 +78,22 @@ test('a fresh connector finds DEX and Gator in the bundled Trac source', async t
     assert.ok(!result.isError, result.content[0]?.text);
     return result.structuredContent;
   }
+  const ids = JSON.parse(await readFile(new URL('../registry/index.json', import.meta.url))).apps.map(app => app.manifest.id).sort();
+  const bundled = ids.length;
   const sources = await call('hub_sources', {});
   assert.equal(sources.items[0].id, 'trac');
-  assert.deepEqual(await call('hub_sources', { id: 'trac', action: 'refresh' }), { id: 'trac', releases: 2 });
+  assert.deepEqual(await call('hub_sources', { id: 'trac', action: 'refresh' }), { id: 'trac', releases: bundled });
   for (const [query, id] of [['DEX', 'intercom-dex'], ['Gator', 'intercom-gator']]) {
     const { items } = await call('hub_search', { query });
     assert.deepEqual(items.map(item => [item.id, item.sourceId, item.trust]), [[id, 'trac', 'verified']]);
   }
   for (const args of [{}, { query: '' }]) {
     const { items } = await call('hub_search', args);
-    assert.deepEqual(items.map(item => item.id).sort(), ['intercom-dex', 'intercom-gator']);
+    assert.deepEqual(items.map(item => item.id).sort(), ids);
   }
   const page = await location(paths);
   assert.deepEqual(await ok(page, '/api/sources'), [{
-    id: 'trac', name: 'Trac Systems', url: 'Bundled with AgentHub', trust: 'verified', builtIn: true, count: 2,
+    id: 'trac', name: 'Trac Systems', url: 'Bundled with AgentHub', trust: 'verified', builtIn: true, count: bundled,
   }]);
 });
 
