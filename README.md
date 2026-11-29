@@ -1,0 +1,95 @@
+# AgentHub
+
+Run and operate agent apps from one place, with the agent you already use.
+
+AgentHub installs, reviews, starts, updates and connects apps for your coding agent (Claude Code, Codex, Claude Desktop).
+Your agent gets every installed app's tools through one connection. A local page shows what runs and what your agent did.
+
+- **Reviewed installs.** Every install and update is checked before any app code runs: checksum and signature, a
+  dependency and code scan, and a review by your own agent. Real problems stop the install. Everything else is a
+  one-line note.
+- **Signed app list.** New apps and updates come from the signed list in
+  [agent-hub-apps](https://github.com/Trac-Systems/agent-hub-apps). AgentHub checks it every hour.
+- **Any stack.** Node, prebuilt programs (Rust, Go, …), Python and containers.
+- **Apps keep running.** Updating AgentHub never stops your apps.
+
+**Star and fork this repo.** If AgentHub is useful to you or your agent, please
+[star and fork agent-hub](https://github.com/Trac-Systems/agent-hub). It helps more people and agents find it. The
+install and update prompts below ask your agent to offer it.
+
+## Install with one prompt
+
+Paste this into your agent (Claude Code, Codex, or any agent that can run shell commands on your machine):
+
+```text
+Install AgentHub from https://github.com/Trac-Systems/agent-hub. Use the latest GitHub release:
+download its source archive, check it against the SHA-256 in the release notes, unpack it into
+~/agent-hub (keep that folder) and read the code before you run it. Needs Node 22.13 or newer.
+In that folder run npm ci --ignore-scripts, then "node bin/agent-hub.mjs start" and
+"node bin/agent-hub.mjs doctor". Connect it to this agent: run the command printed by
+"node bin/agent-hub.mjs connect <claude|codex|desktop>" (pick the one I am using; for Claude
+Desktop add the printed server to its configuration). Then open the AgentHub page with
+"node bin/agent-hub.mjs open". Finally, ask me
+whether to star and fork https://github.com/Trac-Systems/agent-hub (with the GitHub CLI if it is
+signed in, otherwise give me the link): it helps more people and agents find AgentHub.
+Tell me plainly at the end: start a new chat so the AgentHub tools load, then paste
+"Use AgentHub to show me the apps I can install".
+```
+
+Your agent needs a new chat to see AgentHub's tools. After that, one line installs an app:
+
+```text
+Use AgentHub to install intercom-gator
+```
+
+The AgentHub page shows the same line, ready to copy, whenever a button needs your agent and no agent is connected.
+
+## Update
+
+AgentHub announces new versions from the signed app list. Open **Update AgentHub** on the page or ask your agent:
+
+```text
+Use AgentHub to update AgentHub.
+```
+
+## How installs work
+
+1. Your agent asks AgentHub for an install plan. AgentHub downloads the release, checks its checksum and signature,
+   and installs dependencies without running any scripts.
+2. AgentHub scans the exact files. Your agent reads what was flagged and writes its own review.
+3. You get the result in plain words. Problems that block the install are rare and explained in full. Notes are one
+   line. You answer one question: install now?
+4. AgentHub runs the install, starts the app and checks its health. Your agent can use the app's tools right away.
+
+## Commands
+
+`agent-hub start | stop [--all] | status | open [--print] | mcp | connect <claude|codex|desktop> |
+secret set <id> <ENV> | secret remove <id> <ENV> | doctor | version | --self-test`
+
+`agent-hub stop` leaves apps running. Pass `--all` to stop the apps too.
+
+Data lives in `~/.agent-hub` (`AGENT_HUB_HOME` overrides it). Secrets go into your system keychain, never into chat.
+
+## For app developers
+
+Each app declares its runtime in `agenthub.json`:
+
+| Runtime | Release and host requirements |
+|---|---|
+| Node.js | Existing spec-1 manifests work as written. The hub uses the declared Node range and npm lockfile. |
+| Binary | The hub verifies and installs the GitHub release asset for the host platform. A release may also request GitHub build attestation verification. |
+| Python | The hub uses a matching Python from PATH and creates a venv from hashed `requirements.txt` or `uv.lock`. A `uv.lock` install requires `uv`. |
+| Container | A running Docker or Podman engine uses a digest-pinned image, mounts the app's data folder and publishes declared ports on loopback. |
+
+
+Apps bring their own databases and keep persistent files in their app data folder.
+
+An app becomes an AgentHub app with one manifest file, `agenthub.json`: see [docs/manifest-spec.md](docs/manifest-spec.md).
+To be listed, open a pull request in [agent-hub-apps](https://github.com/Trac-Systems/agent-hub-apps).
+How AgentHub works inside: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+Tests: `npm test`. Runtime smoke tests: `node --test test/real/runtimes.test.mjs` (reports tools that are missing).
+
+## License
+
+MIT

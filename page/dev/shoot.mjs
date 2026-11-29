@@ -1,0 +1,197 @@
+#!/usr/bin/env node
+// Screenshots of every view, dark and light, with chrome-headless-shell via playwright-core.
+//   PW_CORE=/path/to/node_modules/playwright-core PW_CHROME=/path/to/chrome-headless-shell node page/dev/shoot.mjs [only]
+// Starts its own mock servers on 4417/4418/4420 and writes <name>-<theme>.png to PW_SHOTS_DIR or page/dev/shots.
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { mkdir } from 'node:fs/promises';
+import { WEATHER_APP } from './weather-station.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
+const executablePath = process.env.PW_CHROME;
+if (executablePath && path.basename(executablePath) !== 'chrome-headless-shell') {
+  throw new Error('PW_CHROME must point to chrome-headless-shell.');
+}
+const only = process.argv[2] || '';
+const OUT = process.env.PW_SHOTS_DIR || path.join(here, 'shots');
+await mkdir(OUT, { recursive: true });
+
+const servers = [];
+async function server(port, extra = []) {
+  const p = spawn(process.execPath, [path.join(here, 'mock-server.mjs'), '--port', String(port), '--token', 'shot', '--fast', ...extra], { stdio: ['ignore', 'pipe', 'inherit'] });
+  servers.push(p);
+  await Promise.race([
+    once(p.stdout, 'data'),
+    once(p, 'exit').then(([code]) => { throw new Error(`Mock server on port ${port} exited with code ${code}.`); }),
+  ]);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const A = 'http://127.0.0.1:4417';
+const F = 'http://127.0.0.1:4418';
+const H = 'http://127.0.0.1:4420'; // own server for the agent hand-off shots, so their inbox and activity stay out of the others
+const api = (base, p, body = {}) => fetch(base + p, { method: 'POST', headers: { 'X-Hub-Token': 'shot', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+const stationRoute = '#/app/' + WEATHER_APP.id;
+const setStation = body => api(A, '/api/dev/weather-station', body);
+const resetStation = () => setStation({ mode: 'calibrated', balance: 10 });
+const agents = (body) => api(H, '/api/dev/agents', { drop: true, ...body });
+const noAgent = () => agents({ connected: false });
+const sendInstall = async (pg) => { await pg.click('.sheet-f >> text=Send to agent'); await pg.waitForSelector('.sheet.handoff h2'); };
+const pending = async () => {
+  await noAgent();
+  for (const [text, appId] of [['Install OpenMayhem with AgentHub.'], ['DEX: why did the last trade settle late?', 'intercom-dex'], ['Summarize hourly readings', WEATHER_APP.id]]) {
+    await api(H, '/api/inbox', { text, appId });
+  }
+};
+
+const shots = [
+  { name: '01-home-overview', url: '#/' },
+  { name: '02-weather-station-overview', url: stationRoute },
+  { name: '02b-weather-station-sensors', url: stationRoute + '/sensors' },
+  { name: '02c-weather-station-sampling', url: stationRoute + '/sampling' },
+  { name: '02d-weather-station-alerts', url: stationRoute + '/alerts' },
+  { name: '02e-weather-station-disconnected', url: stationRoute, before: () => setStation({ mode: 'disconnected', balance: 0 }), reset: resetStation },
+  { name: '02f-weather-station-calibration-confirm', url: stationRoute, before: () => setStation({ mode: 'ready', balance: 10 }), reset: resetStation,
+    after: pg => pg.getByRole('button', { name: 'Calibrate sensor' }).click() },
+  { name: '03-dex-overview', url: '#/app/intercom-dex' },
+  { name: '04-gator-overview', url: '#/app/intercom-gator' },
+  { name: '05-dex-dashboard', url: '#/app/intercom-dex/dashboard' },
+  { name: '06-weather-station-logs', url: stationRoute + '/logs' },
+  { name: '07-dex-settings', url: '#/app/intercom-dex/settings' },
+  { name: '08-reset-stopped', url: '#/app/reset' },
+  { name: '09-library-overview', url: '#/library' },
+  { name: '09b-library-add-source', url: '#/library', after: async (pg) => { await pg.click('text=Add source'); await sleep(250); await pg.keyboard.type('github.com/ava-x/apps'); } },
+  { name: '10-openmayhem-install', url: '#/library?install=openmayhem' },
+  { name: '11-pixel-oracle-review', url: '#/library?install=pixel-oracle', before: async (theme) => { if (theme === 'dark') await api(A, '/api/dev/stage/pixel-oracle'); },
+    after: async (pg) => { await pg.click('.fnd >> text=Where'); } },
+  { name: '12-gator-update', url: '#/app/intercom-gator?update=intercom-gator' },
+  { name: '13-activity-feed', url: '#/activity' },
+  { name: '14-connected-agents', url: '#/agents' },
+  { name: '15-weather-station-command-palette', url: stationRoute, after: async (pg) => { await pg.keyboard.press('Meta+k'); await sleep(250); await pg.keyboard.type('summarize hourly readings'); } },
+  { name: '16-command-palette-navigation', url: '#/', after: async (pg) => { await pg.keyboard.press('Meta+k'); await sleep(250); await pg.keyboard.type('gat'); } },
+  { name: '17-hub-settings', url: '#/settings' },
+  { name: '18-fresh', url: '#/', base: F },
+  { name: '19-first-run-library', url: '#/library', base: F },
+  { name: '20-home-narrow', url: '#/', width: 768 },
+  { name: '21-weather-station-narrow', url: stationRoute, width: 768 },
+  { name: '22-install-handoff', url: '#/library?install=openmayhem', base: H, before: noAgent, after: sendInstall },
+  { name: '23-install-handoff-narrow', url: '#/library?install=openmayhem', base: H, width: 390, height: 844, before: noAgent, after: sendInstall },
+  { name: '24-install-handoff-connected', url: '#/library?install=openmayhem', base: H, before: noAgent,
+    after: async (pg) => { await sendInstall(pg); await agents({ connected: true, count: 1 }); await pg.waitForSelector('.sheet.handoff h2:has-text("Agent connected")'); } },
+  { name: '25-request-sent-toast', url: '#/app/intercom-dex', base: H, before: () => agents({ connected: true, count: 1 }),
+    after: async (pg) => { await pg.keyboard.press('Meta+k'); await sleep(250); await pg.keyboard.type('why did the last trade settle late'); await pg.keyboard.press('Enter'); await pg.waitForSelector('.toast'); } },
+  { name: '26-agents-inbox', url: '#/agents', base: H, before: pending },
+  { name: '27-agents-inbox-narrow', url: '#/agents', base: H, width: 390, height: 844, before: pending },
+];
+
+const SENSOR_STATES = [
+  ['Sensor disconnected', { mode: 'disconnected', balance: 0 }],
+  ['Pairing…', { mode: 'pairing', balance: 10 }],
+  ['Ready to calibrate', { mode: 'ready', balance: 0 }, 'Insufficient balance'],
+  ['Ready to calibrate', { mode: 'ready', balance: 10 }],
+  ['Ready to calibrate', { mode: 'ready', balance: 10 }, 'Confirm calibration'],
+  ['Calibrating…', { mode: 'calibrating', balance: 7.5 }],
+  ['Calibrated', { mode: 'calibrated', balance: 7.5 }],
+  ['Calibration expired', { mode: 'expired', balance: 10 }],
+  ['Sensor error', { mode: 'fault', balance: 10 }],
+];
+const SENSOR_SHOT = '02g-weather-station-sensor-states';
+const CHECKS_SHOT = '02h-weather-station-checks-widths';
+
+async function sensorStates(theme) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: theme, deviceScaleFactor: 2 });
+  const pg = await ctx.newPage();
+  pg.on('pageerror', (e) => errors.push(`states/${theme}: ${e.message}`));
+  const cards = [];
+  for (const [index, [label, state, caption = label]] of SENSOR_STATES.entries()) {
+    await setStation(state);
+    await pg.goto(`${A}/?capture=${index}#t=shot`);
+    await pg.waitForSelector('.app');
+    await pg.evaluate(route => { location.hash = route; }, stationRoute);
+    const card = pg.locator('.scard.status');
+    await card.locator('.lv').getByText(label, { exact: true }).waitFor();
+    if (caption === 'Confirm calibration') {
+      await card.getByRole('button', { name: 'Calibrate sensor' }).click();
+      await card.locator('.confirm.money').waitFor();
+    }
+    cards.push([caption, (await card.screenshot()).toString('base64')]);
+  }
+  await resetStation();
+  const bg = theme === 'dark' ? '#0B0B0C' : '#F5F5F5';
+  const ink = theme === 'dark' ? '#A1A1AA' : '#52525B';
+  await pg.setViewportSize({ width: 1240, height: 900 });
+  await pg.setContent(`<body style="margin:0;background:${bg};font:500 13px system-ui;color:${ink}">
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:22px 18px;padding:28px">
+    ${cards.map(([l, b]) => `<figure style="margin:0"><figcaption style="margin:0 0 8px 2px">${l}</figcaption><img style="width:100%;display:block" src="data:image/png;base64,${b}"></figure>`).join('')}
+    </div></body>`);
+  await sleep(200);
+  await pg.screenshot({ path: path.join(OUT, `${SENSOR_SHOT}-${theme}.png`), fullPage: true });
+  await ctx.close();
+}
+
+// Sensor checks at four viewport widths, in one picture per theme.
+async function checkWidths(theme) {
+  const cards = [];
+  for (const w of [1440, 1280, 1024, 768]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: 900 }, colorScheme: theme, deviceScaleFactor: 2 });
+    const pg = await ctx.newPage();
+    pg.on('pageerror', (e) => errors.push(`areas/${theme}/${w}: ${e.message}`));
+    await pg.goto(`${A}/#t=shot`);
+    await pg.waitForSelector('.app');
+    await pg.evaluate(route => { location.hash = route; }, stationRoute);
+    await pg.waitForSelector('.ck-card');
+    await sleep(500);
+    cards.push([`${w} px`, w, (await pg.locator('.ck-card').screenshot()).toString('base64')]);
+    await ctx.close();
+  }
+  const ctx = await browser.newContext({ viewport: { width: 1240, height: 900 }, colorScheme: theme });
+  const pg = await ctx.newPage();
+  const bg = theme === 'dark' ? '#0B0B0C' : '#F5F5F5';
+  const ink = theme === 'dark' ? '#A1A1AA' : '#52525B';
+  await pg.setContent(`<body style="margin:0;background:${bg};font:500 13px system-ui;color:${ink}">
+    <div style="display:grid;gap:22px;padding:28px">
+    ${cards.map(([l, w, b]) => `<figure style="margin:0"><figcaption style="margin:0 0 8px 2px">${l}</figcaption><img style="width:${Math.round(w * 0.78)}px;display:block" src="data:image/png;base64,${b}"></figure>`).join('')}
+    </div></body>`);
+  await sleep(200);
+  await pg.screenshot({ path: path.join(OUT, `${CHECKS_SHOT}-${theme}.png`), fullPage: true });
+  await ctx.close();
+}
+
+const browser = await chromium.launch({ executablePath, headless: true });
+const errors = [];
+try {
+  await server(4417);
+  await server(4418, ['--fresh']);
+  await server(4420);
+  for (const theme of ['dark', 'light']) {
+    for (const s of shots) {
+      if (only && !s.name.includes(only)) continue;
+      if (s.before) await s.before(theme);
+      const ctx = await browser.newContext({ viewport: { width: s.width || 1440, height: s.height || 900 }, colorScheme: theme, deviceScaleFactor: 1 });
+      const pg = await ctx.newPage();
+      pg.on('console', (m) => { if (m.type() === 'error') errors.push(`${s.name}/${theme}: ${m.text()}`); });
+      pg.on('pageerror', (e) => errors.push(`${s.name}/${theme}: ${e.message}`));
+      await pg.goto(`${s.base || A}/#t=shot`);
+      await pg.waitForSelector('.app');
+      await pg.evaluate((u) => { location.hash = u; }, s.url);
+      await sleep(700);
+      if (s.after) await s.after(pg);
+      await sleep(350);
+      await pg.screenshot({ path: path.join(OUT, `${s.name}-${theme}.png`) });
+      await ctx.close();
+      if (s.reset) await s.reset();
+    }
+    if (SENSOR_SHOT.includes(only)) await sensorStates(theme);
+    if (CHECKS_SHOT.includes(only)) await checkWidths(theme);
+  }
+} finally {
+  for (const server of servers) server.kill();
+  await browser.close();
+}
+if (errors.length) { console.log('Console errors:\n' + errors.join('\n')); process.exitCode = 1; }
+else console.log('ok');

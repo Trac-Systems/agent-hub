@@ -1,0 +1,282 @@
+import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { run } from '../exec.mjs';
+import { gitPin, stageGitDependencies } from './git-dependencies.mjs';
+import { inside, readReleaseJson, safeLink, walkTree } from './tree.mjs';
+
+export const INSTALL_EVENTS = ['preinstall', 'install', 'postinstall'];
+const ROOT_EVENTS = ['prepublish', 'preprepare', 'prepare', 'postprepare'];
+const GITHUB_COMMIT_ARCHIVE = /^https:\/\/codeload\.github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+\/tar\.gz\/[a-f0-9]{40}$/i;
+export const NPM_NAME = /^(?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*$/;
+
+export function npmProjectPaths(manifest) {
+  return ['', ...(manifest.runtime?.npmProjects ?? [])];
+}
+
+export function npmEnvironment(node) {
+  const env = {};
+  for (const key of ['HOME', 'USERPROFILE', 'SYSTEMROOT', 'TMP', 'TEMP', 'TMPDIR', 'LANG']) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  const path = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
+  if (node) path.unshift(dirname(node));
+  env.PATH = [...new Set(path)].join(delimiter);
+  return env;
+}
+
+function unsafeSpec(value) {
+  if (typeof value !== 'string' || value.length > 2048 || /[\x00-\x1f]/.test(value)) return true;
+  if (value.startsWith('file:')) return false;
+  if (value.startsWith('https://')) {
+    try {
+      const url = new URL(value);
+      return Boolean(url.username || url.password ||
+        !(url.pathname.endsWith('.tgz') || GITHUB_COMMIT_ARCHIVE.test(value)));
+    } catch { return true; }
+  }
+  if (value.startsWith('npm:')) return !/^npm:(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+(?:@[\w.+*^~<>=| -]+)?$/i.test(value);
+  return /[\\/:#]/.test(value) || /^\./.test(value);
+}
+
+async function containedPath(directory, base, spec) {
+  const path = resolve(base, spec);
+  if (isAbsolute(spec) || !inside(directory, path) || !inside(directory, await realpath(path))) {
+    throw new Error('An npm dependency refers to a file outside the release.');
+  }
+  return path;
+}
+
+export function workspacePatterns(pkg) {
+  const workspaces = Array.isArray(pkg.workspaces) ? pkg.workspaces : pkg.workspaces?.packages ?? [];
+  if (!Array.isArray(workspaces) || workspaces.some(path => typeof path !== 'string' ||
+      !/^!?[a-z0-9@_.*?/-]+$/i.test(path) || isAbsolute(path.replace(/^!/, '')) ||
+      path.replace(/^!/, '').split('/').includes('..'))) {
+    throw new Error('The release has an unsupported npm workspace pattern.');
+  }
+  return workspaces.filter(path => !path.startsWith('!')).map(path => path.replace(/^\.\//, '').replace(/\/$/, ''));
+}
+
+async function inspectSpecs(directory, base, pkg, { allowGit = false, pins, packed = false } = {}) {
+  for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+    for (const spec of Object.values(pkg[field] ?? {})) {
+      const pin = allowGit && gitPin(spec);
+      if (pin) {
+        if (pins && !pins.has(pin.id)) throw new Error('A Git dependency is missing its exact commit in the npm lockfile.');
+        continue;
+      }
+      if (unsafeSpec(spec)) throw new Error('The release uses an unsafe npm dependency source.');
+      if (spec.startsWith('file:')) {
+        if (packed) throw new Error('A GitHub dependency refers to an unpackaged local dependency.');
+        const archive = await containedPath(directory, base, decodeURIComponent(spec.slice(5)));
+        if (!archive.endsWith('.tgz') || !(await lstat(archive)).isFile()) {
+          throw new Error('Local npm dependencies must be pinned tarballs or use npm workspaces.');
+        }
+      }
+    }
+  }
+  const overrides = [pkg.overrides ?? {}];
+  while (overrides.length) {
+    for (const value of Object.values(overrides.pop())) {
+      if (value && typeof value === 'object') overrides.push(value);
+      else if (unsafeSpec(value) || value.startsWith('file:') || value.startsWith('https:')) {
+        throw new Error('The release uses an unsafe npm dependency override.');
+      }
+    }
+  }
+}
+
+async function pathExists(path) {
+  try { return await lstat(path); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+async function inspectCiInputs(directory, lock, { allowGit = false, otherProjects = [] } = {}) {
+  if (![2, 3].includes(lock.lockfileVersion) || !lock.packages?.['']) {
+    throw new Error('The release needs an npm lockfile in version 2 or 3 format.');
+  }
+  for (const entry of ['.npmrc', 'npm-shrinkwrap.json']) {
+    if (await pathExists(join(directory, entry))) throw new Error('The release contains an unsupported npm configuration file.');
+  }
+  const rootPackage = readReleaseJson(directory, join(directory, 'package.json'));
+  const manifests = new Map([['', rootPackage]]);
+  const workspaces = workspacePatterns(rootPackage);
+  await inspectSpecs(directory, directory, rootPackage, { allowGit });
+  const separate = new Set(otherProjects);
+  for (const project of separate) {
+    if (workspaces.some(pattern => posix.matchesGlob(project, pattern)) || lock.packages[project]) {
+      throw new Error('An npm project cannot also be a workspace of another project.');
+    }
+  }
+  for await (const entry of walkTree(directory, { skip: file => separate.has(file) })) {
+    if (entry.file.split('/').at(-1) === 'node_modules') throw new Error('The release already contains a node_modules folder.');
+    if (entry.stat.isSymbolicLink()) await safeLink(directory, entry.path);
+    if ((entry.stat.isDirectory() || entry.stat.isSymbolicLink()) && workspaces.some(pattern => posix.matchesGlob(entry.file, pattern))) {
+      const pkg = readReleaseJson(directory, join(entry.path, 'package.json'), null);
+      if (pkg) {
+        await inspectSpecs(directory, entry.path, pkg, { allowGit });
+        manifests.set(entry.file, pkg);
+      }
+    }
+  }
+  for (const [path, pkg] of Object.entries(lock.packages)) {
+    if (/[\\:\x00-\x1f]/.test(path) || isAbsolute(path) || path.split('/').includes('..')) {
+      throw new Error('The npm lockfile contains a path outside the release.');
+    }
+    const base = resolve(directory, path);
+    await inspectSpecs(directory, base, pkg, { allowGit });
+    const resolved = pkg.resolved;
+    if (resolved === undefined && (!path.split('/').includes('node_modules') || pkg.inBundle) && !pkg.link) continue;
+    if (typeof resolved !== 'string' || !resolved) throw new Error('The npm lockfile is missing a dependency download location.');
+    if (pkg.link || resolved.startsWith('file:')) {
+      const local = await containedPath(directory, directory, decodeURIComponent(resolved.replace(/^file:/, '')));
+      const stat = await lstat(local);
+      if (pkg.link ? !stat.isDirectory() : !stat.isFile() || !local.endsWith('.tgz') || !strongIntegrity(pkg.integrity)) {
+        throw new Error('The npm lockfile has an invalid local dependency.');
+      }
+      if (pkg.link) {
+        const linked = readReleaseJson(directory, join(local, 'package.json'));
+        await inspectSpecs(directory, local, linked, { allowGit });
+        const key = relative(directory, local).split('\\').join('/');
+        if (!manifests.has(key)) manifests.set(key, linked);
+      }
+    } else if (allowGit && gitPin(resolved)) {
+      continue;
+    } else if (!resolved.startsWith('https://') || unsafeSpec(resolved) ||
+        !strongIntegrity(pkg.integrity)) {
+      throw new Error('The npm lockfile must pin dependency archives with HTTPS and a strong integrity digest.');
+    }
+  }
+  return manifests;
+}
+
+const strongIntegrity = value => /^sha(?:256|384|512)-[A-Za-z0-9+/=]+(?:\s|$)/.test(value ?? '');
+
+async function npm(argv, directory, execute, node, npmCache, message) {
+  const cache = npmCache ?? await mkdtemp(join(tmpdir(), 'agent-hub-npm-'));
+  const config = ['--userconfig=' + join(cache, 'user.npmrc'), '--globalconfig=' + join(cache, 'global.npmrc')];
+  try {
+    const result = await execute(['npm', ...config, '--cache=' + cache, '--prefix=' + directory, '--no-update-notifier', ...argv], {
+      cwd: directory, env: npmEnvironment(node), timeoutMs: 180_000,
+    });
+    if (result.code !== 0 || result.timedOut) throw new Error(message);
+  } finally {
+    if (!npmCache) await rm(cache, { recursive: true, force: true });
+  }
+}
+
+export async function installDependencies(directory, manifest, {
+  execute = run, node, npmCache, fetch = globalThis.fetch, gitDependencies = [],
+} = {}) {
+  if (manifest.runtime?.install === 'none') return false;
+  const projects = npmProjectPaths(manifest);
+  const base = await realpath(directory);
+  const planned = [];
+  for (const path of projects) {
+    const project = join(directory, path);
+    if (!inside(directory, project) || await realpath(project) !== join(base, path)) {
+      throw new Error('An npm project folder points outside the release or through a link.');
+    }
+    const lock = readReleaseJson(project, join(project, 'package-lock.json'), null);
+    if (!lock && !path && manifest.runtime?.install !== 'npm-ci' && projects.length === 1) return false;
+    if (!lock || !(await pathExists(join(project, 'package.json')))?.isFile() ||
+        !(await pathExists(join(project, 'package-lock.json')))?.isFile()) {
+      throw new Error('Each npm project needs regular package.json and package-lock.json files.');
+    }
+    const otherProjects = projects.map(item => posix.relative(path, item))
+      .filter(item => item && item !== '..' && !item.startsWith('../'));
+    const manifests = await inspectCiInputs(project, lock, { allowGit: true, otherProjects });
+    planned.push({ path, project, lock, manifests, otherProjects });
+  }
+  for (const { path, project, lock, manifests, otherProjects } of planned) {
+    const rewritten = await stageGitDependencies(project, lock, manifests, {
+      fetch,
+      pack: (source, destination, scratch) => npm(['pack', '--ignore-scripts', '--offline', '--pack-destination', destination, source],
+        scratch, execute, node, npmCache, 'The hub could not package a pinned GitHub dependency.'),
+      inspectPackage: (pkg, pins) => inspectSpecs(project, project, pkg, { allowGit: true, pins, packed: true }),
+    });
+    if (rewritten.length) await inspectCiInputs(project, lock, { otherProjects });
+    for (const pin of rewritten) {
+      gitDependencies.push({ ...pin, path: posix.join(path, pin.path), archive: posix.join(path, pin.archive),
+        rewrittenFiles: pin.rewrittenFiles.map(file => posix.join(path, file)) });
+    }
+    // npm receives local archives and a disabled git command, never a Git checkout request.
+    await npm(['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--no-bin-links', '--install-links=false', '--strict-ssl=true',
+      '--git=' + join(project, 'package.json', 'git')],
+    project, execute, node, npmCache, 'The hub could not install dependencies from the lockfile.');
+  }
+  return true;
+}
+
+export async function packageInventory(directory, manifest = {}) {
+  const roots = new Set(npmProjectPaths(manifest).map(path => posix.join(path, 'package.json')));
+  const entries = [];
+  for await (const { file, path, stat } of walkTree(directory, { skip: (_, name) => name === '.git' })) {
+    const top = roots.has(file);
+    const link = stat.isSymbolicLink() && /(?:^|\/)node_modules\/(?:@[^/]+\/)?[^./][^/]*$/.test(file);
+    if (!link && (file.split('/').at(-1) !== 'package.json' || stat.isDirectory() ||
+        (file.includes('node_modules/') && !/(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/.test(file)))) continue;
+    const pkgFile = link ? file + '/package.json' : file;
+    const actual = link ? join(path, 'package.json') : path;
+    if (stat.isSymbolicLink()) await safeLink(directory, path);
+    const pkg = readReleaseJson(directory, actual, null);
+    if (!pkg) continue;
+    const packageDir = link ? path : resolve(path, '..');
+    const hasBinding = !pkg.scripts?.install && !pkg.scripts?.preinstall && pkg.gypfile !== false &&
+      (await pathExists(join(packageDir, 'binding.gyp')))?.isFile();
+    const events = [...INSTALL_EVENTS, ...(top ? ROOT_EVENTS : [])]
+      .filter(event => typeof pkg.scripts?.[event] === 'string' && pkg.scripts[event]);
+    if (hasBinding) events.push('install');
+    if (link && typeof pkg.scripts?.prepare === 'string' && pkg.scripts.prepare) events.push('prepare');
+    entries.push({ file: pkgFile, dir: relative(directory, packageDir), pkg, top, link, events });
+  }
+  return entries;
+}
+
+export async function runApprovedScripts(directory, manifest, { execute = run, installed, node, npmCache } = {}) {
+  const allowed = new Set(manifest.permissions?.installScripts ?? []);
+  const projects = installed ? npmProjectPaths(manifest) : [''];
+  const innermostFirst = projects.toSorted((a, b) => b.length - a.length);
+  const inventory = await packageInventory(directory, manifest);
+  const groups = Map.groupBy(inventory.filter(({ top, dir, link }) => top || link || dir.split(/[\\/]/).includes('node_modules')),
+    ({ dir }) => {
+      const path = dir.split('\\').join('/');
+      return innermostFirst.find(project => !project || path === project || path.startsWith(project + '/'));
+    });
+  for (const project of projects) {
+    const cwd = join(directory, project);
+    const packages = groups.get(project) ?? [];
+    const selected = packages.filter(({ pkg, events }) => events.length && NPM_NAME.test(pkg.name ?? '') && allowed.has(pkg.name));
+    if (!installed && selected.length && await pathExists(join(cwd, '.npmrc'))) {
+      throw new Error('The release contains an unsupported npm configuration file.');
+    }
+    if (installed) {
+      // npm 10 rebuild can run linked prepare hooks even with --ignore-scripts.
+      const linked = new Map();
+      try {
+        for (const { link, events, file, pkg } of packages) {
+          if (!link || !events.includes('prepare')) continue;
+          const path = await realpath(join(directory, file));
+          if (linked.has(path)) continue;
+          linked.set(path, await readFile(path));
+          const { prepare, ...scripts } = pkg.scripts;
+          await writeFile(path, JSON.stringify({ ...pkg, scripts }));
+        }
+        await npm(['rebuild', '--ignore-scripts', '--rebuild-bundle=false', '--no-audit', '--no-fund'], cwd, execute, node, npmCache,
+          'The hub could not finish linking dependency commands.');
+      } finally {
+        for (const [path, bytes] of linked) await writeFile(path, bytes);
+      }
+    }
+    const rebuild = selectors => npm(['rebuild', '--ignore-scripts=false', '--rebuild-bundle=false', '--foreground-scripts',
+      '--no-audit', '--no-fund', '--', ...selectors], cwd, execute, node, npmCache, 'An approved install script failed.');
+    // Exact installed paths avoid matching an unrelated package under an npm alias.
+    const dependencies = selected.filter(pkg => !pkg.top)
+      .map(({ dir }) => './' + relative(cwd, join(directory, dir)).split('\\').join('/'));
+    if (dependencies.length) await rebuild(dependencies);
+    const root = selected.find(pkg => pkg.top);
+    if (root?.events.some(event => INSTALL_EVENTS.includes(event))) await rebuild(['.']);
+    for (const event of ROOT_EVENTS.filter(event => root?.events.includes(event))) {
+      await npm(['run-script', '--ignore-scripts', event], cwd, execute, node, npmCache, 'An approved install script failed.');
+    }
+  }
+}

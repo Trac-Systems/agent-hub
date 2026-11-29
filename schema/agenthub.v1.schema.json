@@ -1,0 +1,834 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agenthub.v1.schema.json",
+  "title": "AgentHub app manifest version 1",
+  "type": "object",
+  "required": [
+    "spec",
+    "id",
+    "name",
+    "version",
+    "source",
+    "run",
+    "mcp"
+  ],
+  "if": {
+    "type": "object",
+    "required": ["runtime"],
+    "properties": { "runtime": { "type": "object", "required": ["type"], "properties": { "type": { "const": "container" } } } }
+  },
+  "then": {
+    "type": "object",
+    "properties": {
+      "run": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "start": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "argv": true, "env": true, "mode": { "const": "background" } }
+          },
+          "health": true,
+          "stopGuard": true,
+          "logs": { "type": "object", "properties": { "captured": false } }
+        }
+      },
+      "mcp": { "type": "object", "properties": { "startsApp": { "const": false } } }
+    }
+  },
+  "else": {
+    "type": "object",
+    "if": {
+      "type": "object",
+      "required": ["runtime"],
+      "properties": { "runtime": { "type": "object", "required": ["type"], "properties": { "type": { "const": "binary" } } } }
+    },
+    "then": {
+      "type": "object",
+      "properties": { "source": { "type": "object", "properties": { "type": { "const": "github" } } } }
+    },
+    "properties": {
+      "run": {
+        "type": "object",
+        "required": ["start", "stop", "status"],
+        "properties": { "start": { "type": "object", "required": ["argv", "mode"] } }
+      }
+    }
+  },
+  "properties": {
+    "spec": {
+      "const": 1
+    },
+    "kind": {
+      "enum": ["app", "hub"]
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{2,40}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 24
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-(?:(?:0|[1-9]\\d*)|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:(?:0|[1-9]\\d*)|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\\+[0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*)?$"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 140
+    },
+    "toolPrefix": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,15}$"
+    },
+    "publisher": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^ed25519:[a-zA-Z0-9+/]+={0,2}$"
+        }
+      }
+    },
+    "homepage": {
+      "type": "string",
+      "pattern": "^https?://[^/\\s?#]+(?:[/?#][^\\s]*)?$"
+    },
+    "license": {
+      "type": "string"
+    },
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "repo",
+            "tag",
+            "sha256"
+          ],
+          "properties": {
+            "type": {
+              "const": "github"
+            },
+            "repo": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]*/(?!\\.{1,2}$)[a-zA-Z0-9_.-]+$"
+            },
+            "tag": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "$ref": "#/$defs/digest"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "url",
+            "sha256"
+          ],
+          "properties": {
+            "type": {
+              "const": "url"
+            },
+            "url": {
+              "type": "string",
+              "pattern": "^https://[^/\\s?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "sha256": {
+              "$ref": "#/$defs/digest"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "path"
+          ],
+          "properties": {
+            "type": {
+              "const": "local"
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^(?:/|[A-Za-z]:[\\\\/])"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "runtime": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "node" },
+            "node": { "type": "string", "minLength": 1 },
+            "install": { "enum": ["npm-ci", "none"] },
+            "npmProjects": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 8,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$",
+                "maxLength": 256
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "assets"],
+          "properties": {
+            "type": { "const": "binary" },
+            "attestation": { "$ref": "#/$defs/githubRepo" },
+            "assets": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "enum": ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64"] },
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["file", "sha256"],
+                    "properties": {
+                      "file": { "$ref": "#/$defs/assetName" },
+                      "sha256": { "$ref": "#/$defs/digest" }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "required": ["file", "sha256", "archive", "executable"],
+                    "properties": {
+                      "file": { "$ref": "#/$defs/assetName" },
+                      "sha256": { "$ref": "#/$defs/digest" },
+                      "archive": { "enum": ["tar.gz", "zip"] },
+                      "executable": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$",
+                        "maxLength": 512
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "python"],
+          "properties": {
+            "type": { "const": "python" },
+            "python": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "lockfile": { "enum": ["requirements.txt", "uv.lock"] }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "image"],
+          "properties": {
+            "type": { "const": "container" },
+            "image": {
+              "type": "string",
+              "pattern": "^(?:[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]{1,5})?/)?[a-z0-9]+(?:[._-]+[a-z0-9]+)*(?:/[a-z0-9]+(?:[._-]+[a-z0-9]+)*)*@sha256:[a-f0-9]{64}$",
+              "maxLength": 320
+            },
+            "dataTarget": {
+              "type": "string",
+              "pattern": "^/(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*)(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$",
+              "maxLength": 256
+            },
+            "ports": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "object",
+                "required": ["host", "container"],
+                "properties": {
+                  "host": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                  "container": { "type": "integer", "minimum": 1, "maximum": 65535 },
+                  "protocol": { "enum": ["tcp", "udp"] }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "paths": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string",
+          "pattern": "^(?!.*\\{(?!(?:app|data|config|node|binary|python|home)\\})[a-zA-Z_][\\w.-]*\\})[\\s\\S]+$"
+        },
+        "config": {
+          "type": "string",
+          "pattern": "^(?!.*\\{(?!(?:app|data|config|node|binary|python|home)\\})[a-zA-Z_][\\w.-]*\\})[\\s\\S]+$"
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "object",
+          "properties": {
+            "argv": {
+              "$ref": "#/$defs/argv"
+            },
+            "env": {
+              "$ref": "#/$defs/env"
+            },
+            "mode": {
+              "enum": [
+                "background",
+                "foreground"
+              ]
+            }
+          }
+        },
+        "stop": {
+          "type": "object",
+          "required": [
+            "argv"
+          ],
+          "properties": {
+            "argv": {
+              "$ref": "#/$defs/argv"
+            },
+            "forceArgv": {
+              "$ref": "#/$defs/argv"
+            },
+            "env": {
+              "$ref": "#/$defs/env"
+            }
+          }
+        },
+        "status": {
+          "type": "object",
+          "required": [
+            "argv",
+            "json"
+          ],
+          "properties": {
+            "argv": {
+              "$ref": "#/$defs/argv"
+            },
+            "env": {
+              "$ref": "#/$defs/env"
+            },
+            "json": {
+              "const": true
+            },
+            "running": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][\\w]*(?:\\.[\\w]+)*$"
+            }
+          }
+        },
+        "logs": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "argv"
+              ],
+              "properties": {
+                "argv": {
+                  "$ref": "#/$defs/argv"
+                },
+                "env": {
+                  "$ref": "#/$defs/env"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "files"
+              ],
+              "properties": {
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(?!.*\\{(?!(?:app|data|config|node|binary|python)\\})[a-zA-Z_][\\w.-]*\\})[\\s\\S]*$"
+                  },
+                  "minItems": 1
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "captured"
+              ],
+              "properties": {
+                "captured": {
+                  "const": true
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "health": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "argv"
+              ],
+              "properties": {
+                "argv": {
+                  "$ref": "#/$defs/argv"
+                },
+                "env": {
+                  "$ref": "#/$defs/env"
+                },
+                "expect": {
+                  "type": "string",
+                  "pattern": "^\\s*(?:!?[A-Za-z_][\\w]*(?:\\.[\\w]+)*|[A-Za-z_][\\w]*(?:\\.[\\w]+)*\\s*(?:==|!=)\\s*.+)\\s*$"
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "http"
+              ],
+              "properties": {
+                "http": {
+                  "type": "string",
+                  "pattern": "^(?!.*\\{(?!(?:app|data|config|node|binary|python)\\})[a-zA-Z_][\\w.-]*\\})[\\s\\S]*$"
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "stopGuard": {
+          "type": "object",
+          "required": [
+            "argv",
+            "expect",
+            "label"
+          ],
+          "properties": {
+            "argv": {
+              "$ref": "#/$defs/argv"
+            },
+            "env": {
+              "$ref": "#/$defs/env"
+            },
+            "expect": {
+              "type": "string",
+              "pattern": "^\\s*(?:!?[A-Za-z_][\\w]*(?:\\.[\\w]+)*|[A-Za-z_][\\w]*(?:\\.[\\w]+)*\\s*(?:==|!=)\\s*.+)\\s*$"
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "required": [
+        "transport",
+        "argv"
+      ],
+      "properties": {
+        "transport": {
+          "const": "stdio"
+        },
+        "argv": {
+          "$ref": "#/$defs/argv"
+        },
+        "env": {
+          "$ref": "#/$defs/env"
+        },
+        "startsApp": {
+          "type": "boolean"
+        }
+      }
+    },
+    "skill": {
+      "type": "string",
+      "pattern": "^(?!/|[a-zA-Z]:)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$"
+    },
+    "dashboard": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "pattern": "^(?!.*\\{(?!(?:app|data|config|node|binary|python)\\})[a-zA-Z_][\\w.-]*\\})[\\s\\S]*$"
+        },
+        "fromStatus": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][\\w]*(?:\\.[\\w]+)*$"
+        },
+        "ticket": {
+          "$ref": "#/$defs/argv"
+        }
+      }
+    },
+    "secrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "env",
+          "label",
+          "required"
+        ],
+        "properties": {
+          "env": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "help": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "properties": {
+        "network": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 254,
+                "pattern": "^(?:(?:\\*\\.)?[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.?|\\[[A-Fa-f0-9.:]+\\]|[A-Fa-f0-9.]*:[A-Fa-f0-9.:]+)$"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "fromFile",
+                  "jsonPath"
+                ],
+                "properties": {
+                  "fromFile": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^\\\\:\\x00-\\x1f\\x7f/]+(?:/[^\\\\:\\x00-\\x1f\\x7f/]+)*$"
+                  },
+                  "jsonPath": {
+                    "type": "string",
+                    "maxLength": 256,
+                    "pattern": "^\\$(?:\\.(?:[A-Za-z_][A-Za-z0-9_-]*|\\*)|\\[(?:[0-9]{1,9}|\\*)\\])*$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "money": {
+          "type": "boolean"
+        },
+        "moneyTools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "installScripts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(?:@[a-z0-9][a-z0-9_.-]*/)?[a-z0-9][a-z0-9_.-]*$"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "tabs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(?!(?:overview|dashboard|logs|settings)$)[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "label": { "type": "string", "minLength": 1 },
+          "count": { "type": "integer", "minimum": 0 },
+          "tone": { "enum": ["ok", "warn", "bad", "info", "off", "money"] }
+        }
+      }
+    },
+    "panels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "type",
+          "title",
+          "source"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "number",
+              "chart",
+              "table",
+              "list",
+              "timeline",
+              "form",
+              "kv",
+              "status",
+              "checks"
+            ]
+          },
+          "$id": "agenthub.v1.schema.json",
+  "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tab": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "wide": { "type": "boolean" },
+          "source": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][\\w]*(?:\\.[\\w]+)*$"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "tool"
+                ],
+                "properties": {
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "args": {
+                    "type": "object"
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][\\w]*(?:\\.[\\w]+)*$"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "http"
+                ],
+                "properties": {
+                  "http": {
+                    "type": "string",
+                    "pattern": "^https?://[^/\\s?#]+(?:[/?#][^\\s]*)?$"
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][\\w]*(?:\\.[\\w]+)*$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      }
+    },
+    "install": {
+      "type": "object",
+      "properties": {
+        "agentGuide": {
+          "type": "string",
+          "pattern": "^(?!/|[a-zA-Z]:)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "argv"
+            ],
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "argv": {
+                "$ref": "#/$defs/argv"
+              },
+              "env": {
+                "$ref": "#/$defs/env"
+              },
+              "expect": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^\\s*(?:!?[A-Za-z_][\\w]*(?:\\.[\\w]+)*|[A-Za-z_][\\w]*(?:\\.[\\w]+)*\\s*(?:==|!=)\\s*.+)\\s*$"
+                  },
+                  {
+                    "const": null
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "update": {
+      "type": "object",
+      "properties": {
+        "agentGuide": {
+          "type": "string",
+          "pattern": "^(?!/|[a-zA-Z]:)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$"
+        },
+        "channel": {
+          "enum": [
+            "github-releases",
+            "registry"
+          ]
+        },
+        "keepPrevious": {
+          "type": "boolean"
+        },
+        "whenIdle": {
+          "type": "boolean"
+        }
+      }
+    },
+    "compatibility": {
+      "type": "object",
+      "properties": { "agentHub": { "type": "string", "minLength": 1 } }
+    },
+    "compat": {
+      "type": "object",
+      "properties": {
+        "hub": {
+          "type": "string",
+          "minLength": 1
+        },
+        "peers": {
+          "type": "string"
+        },
+        "breaking": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "githubRepo": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]*/(?!\\.{1,2}$)[a-zA-Z0-9_.-]+$"
+    },
+    "assetName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*[A-Za-z0-9_-]$|^[A-Za-z0-9_]$",
+      "maxLength": 255
+    },
+    "argv": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(?!.*\\{(?!(?:app|data|config|node|binary|python)\\})[a-zA-Z_][\\w.-]*\\})[\\s\\S]*$"
+      },
+      "minItems": 1,
+      "prefixItems": [
+        {
+          "type": "string",
+          "pattern": "^(?!.*\\{(?!(?:app|data|config|node|binary|python)\\})[a-zA-Z_][\\w.-]*\\})[\\s\\S]*$",
+          "minLength": 1
+        }
+      ]
+    },
+    "env": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^(?!.*\\{(?!(?:app|data|config|node|binary|python)\\})[a-zA-Z_][\\w.-]*\\})[\\s\\S]*$"
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$"
+    }
+  }
+}

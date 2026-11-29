@@ -1,0 +1,525 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { InstallService } from '../src/install/service.mjs';
+import { installDependencies } from '../src/install/npm.mjs';
+import { run } from '../src/exec.mjs';
+import { StateStore } from '../src/state.mjs';
+import { SourceStore } from '../src/sources/index.mjs';
+import { releaseSignatureBytes, sha256 } from '../src/sources/signatures.mjs';
+import { fixtureManifest, emptyLock, json, tarFixture, tempHub } from './helpers/fixtures.mjs';
+
+const PASS = { verdict: 'pass', summary: 'Fixture checked', checked: ['manifest', 'index.mjs'], findings: [] };
+const CONFIRM = { userConfirmed: true };
+
+function fakeSupervisor(state) {
+  const calls = [];
+  const running = new Set();
+  return {
+    calls, running, failHealth: false,
+    status(id) { calls.push(['status', id]); return { running: running.has(id) }; },
+    start(id) { calls.push(['start', state.read().apps[id]?.version]); running.add(id); return { ok: true }; },
+    stop(id) {
+      calls.push(['stop', state.read().apps[id]?.version]);
+      if (this.refuseStop) return { ok: false, message: 'Still busy' };
+      running.delete(id);
+      return { ok: true };
+    },
+    health(id) { calls.push(['health', state.read().apps[id]?.version]); return { healthy: !this.failHealth }; },
+  };
+}
+
+async function localApp(directory, overrides = {}) {
+  await mkdir(directory, { recursive: true });
+  const manifest = fixtureManifest({ type: 'local', path: directory }, overrides);
+  await json(join(directory, 'agenthub.json'), manifest);
+  await json(join(directory, 'package.json'), { name: manifest.id, version: manifest.version });
+  await json(join(directory, 'package-lock.json'), emptyLock);
+  await writeFile(join(directory, 'index.mjs'), 'export const fixture = true;\n');
+  return 'local:' + directory;
+}
+
+async function setup(t, options = {}) {
+  const { paths, directory } = await tempHub(t);
+  const state = new StateStore(paths);
+  const supervisor = fakeSupervisor(state);
+  const activity = [];
+  const fetch = options.fetch ?? (async () => { assert.fail('Unexpected network request.'); });
+  const init = { paths, state, supervisor, activity: entry => activity.push(entry), offline: true, fetch, ...options };
+  const service = new InstallService(init);
+  return { paths, directory, state, supervisor, service, activity, init };
+}
+
+async function reviewed(service, ref, review = PASS) {
+  const plan = await service.plan(ref);
+  await service.scan(plan.stagingId);
+  await service.submitReview(plan.stagingId, review);
+  return plan;
+}
+
+test('confirmation requires the scan, review, matching staging ID, tree and explicit user consent', async t => {
+  const { directory, service, supervisor, init } = await setup(t);
+  const ref = await localApp(join(directory, 'fixture'));
+  const plan = await service.plan(ref);
+  assert.equal((await service.sources.add(ref)).type, 'local');
+  assert.equal((await service.search('fixture'))[0].id, plan.manifest.id);
+  await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /run the security scan/i);
+  await assert.rejects(service.submitReview(plan.stagingId, PASS), /run the security scan/i);
+  await service.scan(plan.stagingId);
+  await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /agent security review/i);
+  const secondPlan = await service.plan(ref);
+  await service.scan(secondPlan.stagingId);
+  await service.submitReview(secondPlan.stagingId, PASS);
+  await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /agent security review/i);
+  await service.submitReview(plan.stagingId, { ...PASS, verdict: 'fail' });
+  await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /agent security review failed/i);
+  await service.submitReview(plan.stagingId, PASS);
+  await assert.rejects(service.confirm(plan.stagingId), /explicitly confirm/i);
+  await writeFile(join(plan.stagingPath, 'index.mjs'), 'export const changed = true;');
+  await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /staged files changed/i);
+  assert.deepEqual(supervisor.calls, []);
+  const thirdPlan = await reviewed(service, ref);
+  const nextService = new InstallService(init);
+  const installed = await nextService.confirm(thirdPlan.stagingId, CONFIRM);
+  assert.equal(installed.data, join(init.paths.data, 'fixture-app'));
+  assert.deepEqual(supervisor.calls, [['start', '1.0.0'], ['health', '1.0.0']]);
+});
+
+test('a failing security scan prevents activation even after a passing agent review', async t => {
+  const { directory, state, service, supervisor } = await setup(t);
+  const path = join(directory, 'fixture');
+  const ref = await localApp(path);
+  await writeFile(join(path, 'index.mjs'), "import fs from 'node:fs';\nfs.readFileSync('~/.ssh/fixture-only');");
+  const { stagingId } = await service.plan(ref);
+  assert.equal((await service.scan(stagingId)).status, 'fail');
+  await service.submitReview(stagingId, PASS);
+  await assert.rejects(service.confirm(stagingId, { ...CONFIRM, acceptWarnings: true }), /scan failed/i);
+  assert.deepEqual(state.read().apps, {});
+  assert.deepEqual(supervisor.calls, []);
+});
+
+async function lifecycleFixture(directory, allowed, own = false) {
+  const ref = await localApp(directory, { runtime: { install: 'npm-ci' }, permissions: { installScripts: allowed, files: ['{app}'] } });
+  const name = 'fixture-marker';
+  const dep = 'packages/' + name;
+  await mkdir(join(directory, dep), { recursive: true });
+  const root = { name: 'fixture-app', version: '1.0.0', workspaces: ['packages/*'], dependencies: { [name]: '1.0.0' } };
+  if (own) root.scripts = { postinstall: 'node marker.cjs' };
+  await json(join(directory, 'package.json'), root);
+  await json(join(directory, dep, 'package.json'), { name, version: '1.0.0', scripts: { postinstall: 'node marker.cjs' } });
+  await json(join(directory, 'package-lock.json'), {
+    name: root.name, version: root.version, lockfileVersion: 3, requires: true,
+    packages: { '': root, ['node_modules/' + name]: { resolved: dep, link: true },
+      [dep]: { name, version: '1.0.0', hasInstallScript: true } },
+  });
+  const script = "require('node:fs').writeFileSync('marker.txt', 'ran after confirmation');\n";
+  await writeFile(join(directory, dep, 'marker.cjs'), script);
+  if (own) await writeFile(join(directory, 'marker.cjs'), script);
+  return { ref, dep };
+}
+
+for (const allowed of [true, false]) {
+  test('real npm preserves the review boundary for a ' + (allowed ? 'declared' : 'undeclared') + ' dependency', async t => {
+    const { directory, service, supervisor } = await setup(t, { execute: run });
+    const { ref, dep } = await lifecycleFixture(join(directory, 'fixture'), allowed ? ['fixture-marker'] : []);
+    const plan = await service.plan(ref);
+    const marker = join(plan.stagingPath, dep, 'marker.txt');
+    assert.equal(plan.installScripts.some(item => item.name === 'fixture-marker'), true);
+    await assert.rejects(stat(marker), { code: 'ENOENT' });
+    const report = await service.scan(plan.stagingId);
+    assert.equal(report.status, allowed ? 'pass' : 'warn', JSON.stringify(report));
+    await assert.rejects(stat(marker), { code: 'ENOENT' });
+    if (!allowed) await assert.rejects(service.submitReview(plan.stagingId, PASS), /SEC-INSTALL-DEP/);
+    await service.submitReview(plan.stagingId, allowed ? PASS : { ...PASS, checked: ['SEC-INSTALL-DEP'] });
+    await assert.rejects(stat(marker), { code: 'ENOENT' });
+    assert.deepEqual(supervisor.calls, []);
+    if (!allowed) await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /accept the security warnings/);
+    const installed = await service.confirm(plan.stagingId, { ...CONFIRM, acceptWarnings: !allowed });
+    if (allowed) assert.equal(await readFile(join(installed.app, dep, 'marker.txt'), 'utf8'), 'ran after confirmation');
+    else await assert.rejects(stat(join(installed.app, dep, 'marker.txt')), { code: 'ENOENT' });
+    await assert.rejects(stat(join(directory, 'fixture', dep, 'marker.txt')), { code: 'ENOENT' });
+  });
+}
+
+test('a verified release with reviewed warnings can install, and finding pages survive a restart', async t => {
+  const code = [
+    "import {spawn} from 'node:child_process';",
+    "spawn('fixture-process');",
+    ...Array.from({ length: 23 }, (_, i) => "fetch('https://host" + i + ".fixture.invalid');"),
+  ].join('\n');
+  const archive = tarFixture([
+    { path: 'index.mjs', contents: code },
+    { path: 'package-lock.json', contents: JSON.stringify(emptyLock) },
+  ]);
+  const manifest = fixtureManifest({ type: 'url', url: 'https://fixture.invalid/release.tar.gz', sha256: sha256(archive) });
+  const { service, init } = await setup(t, {
+    fetch: async () => new Response(archive),
+    sources: { resolve: async () => ({ manifest, sourceId: 'trac', trust: 'verified' }) },
+  });
+  const { stagingId } = await service.plan(manifest.id);
+  await assert.rejects(service.scan(stagingId, { page: 1 }), /run the security scan/i);
+  const summary = await service.scan(stagingId);
+  assert.equal(summary.status, 'warn');
+  assert.deepEqual(summary.counts, { fail: 0, warn: 24, info: 1 });
+  const network = summary.groups.find(group => group.rule === 'SEC-NETWORK');
+  assert.equal(network.count, 23);
+  assert.equal(network.examples.length, 5);
+  assert.deepEqual(network.runtime, { reachable: 23, unreachable: 0 });
+  const restarted = new InstallService(init);
+  const first = await restarted.scan(stagingId, { rule: 'SEC-NETWORK', page: 1 });
+  assert.equal(first.nextPage, 2);
+  assert.equal(first.findings.length, 20);
+  const second = await restarted.scan(stagingId, { rule: 'SEC-NETWORK', page: first.nextPage });
+  assert.equal(second.findings.length, 3);
+  assert.equal(second.nextPage, null);
+  assert.ok(second.findings.every(item => item.runtime && item.rule === 'SEC-NETWORK'));
+  await assert.rejects(restarted.submitReview(stagingId, { ...PASS, checked: ['SEC-NETWORK'] }), /SEC-PROCESS/);
+  await restarted.submitReview(stagingId, { ...PASS, checked: ['SEC-NETWORK', 'SEC-PROCESS'] });
+  assert.equal((await restarted.confirm(stagingId, CONFIRM)).trust, 'verified');
+});
+
+test('a declared root lifecycle script runs only after confirmation', async t => {
+  const { directory, service } = await setup(t);
+  const { ref } = await lifecycleFixture(join(directory, 'fixture'), ['fixture-app'], true);
+  const plan = await reviewed(service, ref, { ...PASS, checked: ['SEC-INSTALL-DEP'] });
+  assert.ok(plan.installScripts.some(item => item.name === 'fixture-app'));
+  await assert.rejects(stat(join(plan.stagingPath, 'marker.txt')), { code: 'ENOENT' });
+  const installed = await service.confirm(plan.stagingId, { ...CONFIRM, acceptWarnings: true });
+  assert.equal(await readFile(join(installed.app, 'marker.txt'), 'utf8'), 'ran after confirmation');
+  await assert.rejects(stat(join(installed.app, 'packages/fixture-marker/marker.txt')), { code: 'ENOENT' });
+});
+
+test('staging refuses Git preparation and npm config before invoking npm', async t => {
+  const { directory } = await tempHub(t);
+  await json(join(directory, 'package.json'), { name: 'fixture', dependencies: { marker: 'git+https://fixture.invalid/fixture.git' } });
+  await json(join(directory, 'package-lock.json'), emptyLock);
+  const options = { execute: () => { assert.fail('npm must not run for this input.'); } };
+  const manifest = fixtureManifest({ type: 'local', path: directory }, { runtime: { install: 'npm-ci' } });
+  await assert.rejects(installDependencies(directory, manifest, options), /public GitHub/);
+  await writeFile(join(directory, '.npmrc'), 'ignore-scripts=false\n');
+  await assert.rejects(installDependencies(directory, manifest, options), /npm configuration/);
+});
+
+test('npm preflight checks active workspaces and leaves standalone nested packages alone', async t => {
+  const { directory } = await tempHub(t);
+  await mkdir(join(directory, 'standalone'));
+  await json(join(directory, 'package.json'), { name: 'fixture' });
+  await json(join(directory, 'standalone', 'package.json'), {
+    name: 'standalone', dependencies: { marker: 'github:owner/marker' },
+  });
+  await json(join(directory, 'package-lock.json'), emptyLock);
+  const manifest = fixtureManifest({ type: 'local', path: directory }, { runtime: { install: 'npm-ci' } });
+  let runs = 0;
+  const options = { npmCache: join(directory, 'cache'), execute: argv => {
+    runs++;
+    assert.ok(argv.includes('ci') && argv.includes('--ignore-scripts'));
+    return { code: 0 };
+  } };
+  assert.equal(await installDependencies(directory, manifest, options), true);
+  await json(join(directory, 'package.json'), { name: 'fixture', workspaces: ['standalone'] });
+  await assert.rejects(installDependencies(directory, manifest, options), /full 40-character commit SHA/);
+  assert.equal(runs, 1);
+});
+
+const COMMIT = 'a'.repeat(40);
+const PIN = 'github:fixture/marker#' + COMMIT;
+const GIT_URL = 'https://codeload.github.com/fixture/marker/tar.gz/' + COMMIT;
+const GIT_RESOLVED = 'git+ssh://git@github.com/fixture/marker.git#' + COMMIT;
+
+test('npm accepts a full GitHub commit archive URL only with a locked integrity digest', async t => {
+  const { directory } = await tempHub(t);
+  const manifest = fixtureManifest({ type: 'local', path: directory }, { runtime: { install: 'npm-ci' } });
+  const writeInputs = async (resolved, integrity) => {
+    const pkg = { name: 'fixture', version: '1.0.0', dependencies: { marker: resolved } };
+    await json(join(directory, 'package.json'), pkg);
+    await json(join(directory, 'package-lock.json'), { ...emptyLock, packages: {
+      '': pkg, 'node_modules/marker': { version: '1.0.0', resolved, integrity },
+    } });
+  };
+  let calls = 0;
+  const options = { npmCache: join(directory, 'cache'), execute: async argv => {
+    calls++;
+    assert.ok(argv.includes('ci') && argv.includes('--ignore-scripts'));
+    return { code: 0 };
+  } };
+  const integrity = 'sha512-' + Buffer.alloc(64, 1).toString('base64');
+  await writeInputs(GIT_URL, integrity);
+  assert.equal(await installDependencies(directory, manifest, options), true);
+  await writeInputs(GIT_URL, undefined);
+  await assert.rejects(installDependencies(directory, manifest, options), /strong integrity digest/);
+  await writeInputs(GIT_URL.replace(COMMIT, 'main'), integrity);
+  await assert.rejects(installDependencies(directory, manifest, options), /unsafe npm dependency source/);
+  assert.equal(calls, 1);
+});
+
+async function gitFixture(directory, { installScripts = ['fixture-marker', 'fixture-peer'], integrity, spec = PIN,
+  resolved = GIT_RESOLVED } = {}) {
+  const ref = await localApp(directory, {
+    runtime: { install: 'npm-ci', npmProjects: ['peer'] },
+    permissions: { installScripts, files: ['{app}'] },
+  });
+  const peer = join(directory, 'peer');
+  await mkdir(peer);
+  const packages = { name: 'fixture-peer', version: '1.0.0', dependencies: { 'fixture-marker': spec },
+    scripts: { postinstall: 'node marker.cjs', prepare: 'node after.cjs' } };
+  await json(join(peer, 'package.json'), packages);
+  await json(join(peer, 'package-lock.json'), {
+    lockfileVersion: 2, packages: { '': packages, 'node_modules/fixture-marker': {
+      version: '1.0.0', resolved, integrity, hasInstallScript: true,
+    } },
+    dependencies: { 'fixture-marker': { version: GIT_RESOLVED } },
+  });
+  await writeFile(join(peer, 'marker.cjs'), [
+    "const fs = require('node:fs');",
+    "if (fs.readFileSync('node_modules/fixture-marker/marker.txt', 'utf8') !== 'installed\\n') process.exit(2);",
+    "fs.appendFileSync('peer.txt', 'postinstall\\n');",
+  ].join('\n'));
+  await writeFile(join(peer, 'after.cjs'), "require('node:fs').appendFileSync('peer.txt', 'prepare\\n');\n");
+  return ref;
+}
+
+function gitArchive(scripts = { postinstall: 'node marker.cjs', test: 'node never.cjs' }, dependencies) {
+  const dir = 'marker-' + COMMIT + '/';
+  return tarFixture([
+    { path: dir + 'package.json', contents: JSON.stringify({ name: 'fixture-marker', version: '1.0.0', scripts, dependencies }) },
+    { path: dir + 'marker.cjs', contents: "require('node:fs').appendFileSync('marker.txt', 'installed\\n');\n" },
+    { path: dir + 'never.cjs', contents: 'process.exit(1);' },
+  ]);
+}
+
+test('a GitHub commit stages as a local tarball and runs its declared hooks after confirmation', async t => {
+  const calls = [];
+  const { directory, service } = await setup(t, { execute: run, fetch: async (url, options) => {
+    calls.push(url);
+    assert.equal(options.redirect, 'manual');
+    return new Response(gitArchive());
+  } });
+  const source = join(directory, 'fixture');
+  const ref = await gitFixture(source);
+  const original = await readFile(join(source, 'peer/package-lock.json'));
+  const plan = await service.plan(ref);
+  assert.deepEqual(calls, [GIT_URL]);
+  const [pin] = plan.gitDependencies;
+  assert.equal(pin.commit, COMMIT);
+  assert.equal(pin.source, GIT_RESOLVED);
+  assert.equal(pin.path, 'peer/node_modules/fixture-marker');
+  assert.match(pin.integrity, /^sha512-/);
+  assert.deepEqual(pin.rewrittenFiles, ['peer/package-lock.json', 'peer/package.json']);
+  const stagedLock = JSON.parse(await readFile(join(plan.stagingPath, 'peer/package-lock.json')));
+  assert.equal(stagedLock.lockfileVersion, 3);
+  assert.equal(stagedLock.dependencies, undefined);
+  assert.equal(stagedLock.packages['node_modules/fixture-marker'].resolved, 'file:' + pin.archive.slice('peer/'.length));
+  assert.equal(stagedLock.packages['node_modules/fixture-marker'].integrity, pin.integrity);
+  assert.deepEqual(plan.installScripts.map(({ name, events }) => [name, events]),
+    [['fixture-marker', ['postinstall']], ['fixture-peer', ['postinstall', 'prepare']]]);
+  const marker = 'peer/node_modules/fixture-marker/marker.txt';
+  for (const path of [marker, 'peer/peer.txt']) await assert.rejects(stat(join(plan.stagingPath, path)), { code: 'ENOENT' });
+  await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /Run the security scan/);
+  await service.scan(plan.stagingId);
+  const { findings } = await service.scan(plan.stagingId, { rule: 'SEC-LOCK-URL' });
+  assert.ok(findings.some(item => item.file === 'peer/package-lock.json' && item.evidence.startsWith('fixture-marker git+ssh:')));
+  await service.submitReview(plan.stagingId, { ...PASS, checked: ['SEC-LOCK-URL'] });
+  await assert.rejects(stat(join(plan.stagingPath, marker)), { code: 'ENOENT' });
+  const installed = await service.confirm(plan.stagingId, { ...CONFIRM, acceptWarnings: true });
+  assert.equal(await readFile(join(installed.app, marker), 'utf8'), 'installed\n');
+  assert.equal(await readFile(join(installed.app, 'peer/peer.txt'), 'utf8'), 'postinstall\nprepare\n');
+  assert.deepEqual(await readFile(join(source, 'peer/package-lock.json')), original);
+  await assert.rejects(stat(join(source, marker)), { code: 'ENOENT' });
+});
+
+test('staging refuses mutable Git references and requires the declared commit to match the lockfile', async t => {
+  const { directory, service } = await setup(t, { execute: async () => ({ code: 0 }) });
+  const source = join(directory, 'fixture');
+  for (const ref of ['main', 'v1.0.0', 'abc1234']) {
+    const specification = 'github:fixture/marker#' + ref;
+    await assert.rejects(service.plan(await gitFixture(join(source, ref), { spec: specification })), /full 40-character commit SHA/);
+    await assert.rejects(service.plan(await gitFixture(join(source, ref + '-lock'), {
+      resolved: 'git+ssh://git@github.com/fixture/marker.git#' + ref,
+    })), /full 40-character commit SHA/);
+  }
+  await assert.rejects(service.plan(await gitFixture(join(source, 'missing'), {
+    spec: 'github:fixture/marker#' + 'b'.repeat(40),
+  })), /missing its exact commit/);
+});
+
+test('staging a GitHub package also resolves its transitive GitHub dependency from a local archive', async t => {
+  const leaf = 'b'.repeat(40);
+  const dependencies = { 'fixture-leaf': 'github:fixture/leaf#' + leaf };
+  const { directory, service } = await setup(t, { fetch: async url => {
+    if (url === GIT_URL) return new Response(gitArchive({}, dependencies));
+    assert.equal(url, 'https://codeload.github.com/fixture/leaf/tar.gz/' + leaf);
+    return new Response(tarFixture([{
+      path: 'leaf-' + leaf + '/package.json',
+      contents: JSON.stringify({ name: 'fixture-leaf', version: '1.0.0' }),
+    }]));
+  } });
+  const source = join(directory, 'fixture');
+  const ref = await gitFixture(source);
+  const file = join(source, 'peer/package-lock.json');
+  const lock = JSON.parse(await readFile(file));
+  Object.assign(lock.packages['node_modules/fixture-marker'], { dependencies, hasInstallScript: false });
+  lock.packages['node_modules/fixture-leaf'] = { version: '1.0.0', resolved: dependencies['fixture-leaf'] };
+  await json(file, lock);
+  const plan = await service.plan(ref);
+  assert.deepEqual(plan.gitDependencies.map(({ commit, rewrittenFiles }) => [commit, rewrittenFiles]), [
+    [COMMIT, ['peer/package-lock.json', 'peer/package.json']],
+    [leaf, ['peer/package-lock.json']],
+  ]);
+  for (const { name, path } of plan.gitDependencies) {
+    const installed = JSON.parse(await readFile(join(plan.stagingPath, path, 'package.json')));
+    assert.equal(installed.name, name);
+  }
+});
+
+test('GitHub staging rejects redirects, oversized archives, preparation hooks and digest mismatches', async t => {
+  const { directory, init } = await setup(t);
+  const source = join(directory, 'fixture');
+  const ref = await gitFixture(source, { integrity: 'sha512-' + Buffer.alloc(64).toString('base64') });
+  const cases = [
+    [() => Response.redirect('https://fixture.invalid/archive', 302), /redirected away from GitHub/],
+    [() => new Response(null, { headers: { 'content-length': String(32 * 1024 * 1024) } }), /size limit/],
+    [() => new Response(gitArchive({ prepare: 'node never.cjs' })), /needs preparation before packaging/],
+    [() => new Response(gitArchive()), /does not match its locked integrity/],
+  ];
+  for (const [fetch, message] of cases) {
+    const service = new InstallService({ ...init, fetch: async url => {
+      assert.equal(url, GIT_URL);
+      return fetch();
+    } });
+    await assert.rejects(service.plan(ref), message);
+  }
+});
+
+test('npm bin linking never runs an undeclared workspace prepare script', async t => {
+  const { directory, service } = await setup(t, { execute: run });
+  const source = join(directory, 'fixture');
+  const { ref, dep } = await lifecycleFixture(source, []);
+  const file = join(source, dep, 'package.json');
+  const pkg = JSON.parse(await readFile(file));
+  await json(file, { ...pkg, scripts: { prepare: 'node marker.cjs' } });
+  const plan = await reviewed(service, ref, { ...PASS, checked: ['SEC-INSTALL-DEP'] });
+  const marker = join(dep, 'marker.txt');
+  await assert.rejects(stat(join(plan.stagingPath, marker)), { code: 'ENOENT' });
+  const installed = await service.confirm(plan.stagingId, { ...CONFIRM, acceptWarnings: true });
+  await assert.rejects(stat(join(installed.app, marker)), { code: 'ENOENT' });
+  assert.equal(JSON.parse(await readFile(join(installed.app, dep, 'package.json'))).scripts.prepare, 'node marker.cjs');
+});
+
+test('upgrade keeps one previous release, rolls back a failed check and logs why', async t => {
+  let fail = false;
+  const execute = async (argv, options) => {
+    assert.equal(argv[0], process.execPath);
+    assert.match(argv[1], /index\.mjs$/);
+    assert.equal(argv[2], join(options.cwd, 'config.json'));
+    return { code: 0, stdout: 'check output\n' + JSON.stringify({ ready: !fail }) };
+  };
+  const { directory, service, state, supervisor, activity } = await setup(t, { execute });
+  const path = join(directory, 'fixture');
+  const first = await reviewed(service, await localApp(path));
+  const v1 = await service.confirm(first.stagingId, CONFIRM);
+  const second = await reviewed(service, await localApp(path, { version: '1.1.0' }));
+  const v2 = await service.confirm(second.stagingId, CONFIRM);
+  assert.equal(v2.previous, v1.version);
+  assert.ok((await stat(v1.app)).isDirectory());
+  const check = { label: 'Fixture readiness', argv: ['{node}', '{app}/index.mjs', '{app}/config.json'], expect: 'ready == true' };
+  const third = await reviewed(service, await localApp(path, { version: '1.2.0', install: { checks: [check] } }));
+  const beforeCalls = supervisor.calls.length;
+  fail = true;
+  await assert.rejects(service.confirm(third.stagingId, CONFIRM), /Fixture readiness/);
+  assert.equal(state.read().apps['fixture-app'].version, '1.1.0');
+  assert.equal(state.read().apps['fixture-app'].previous, '1.0.0');
+  assert.deepEqual(supervisor.calls.slice(beforeCalls), [['status', 'fixture-app'], ['stop', '1.1.0'], ['start', '1.1.0']]);
+  assert.ok(activity.some(entry => entry.kind === 'rollback' && entry.text.includes('Fixture readiness')));
+  assert.ok((await stat(v1.app)).isDirectory());
+  await assert.rejects(stat(join(v2.app, '..', '1.2.0')), { code: 'ENOENT' });
+
+  fail = false;
+  const retry = await reviewed(service, 'local:' + path);
+  const v3 = await service.confirm(retry.stagingId, CONFIRM);
+  assert.equal(v3.previous, '1.1.0');
+  await assert.rejects(stat(v1.app), { code: 'ENOENT' });
+  assert.ok((await stat(v2.app)).isDirectory());
+  await service.hold(v3.manifest.id, true);
+  await service.skip(v3.manifest.id, '1.2.0');
+  const rolledBack = await service.rollback(v3.manifest.id);
+  assert.equal(rolledBack.version, '1.1.0');
+  assert.equal(rolledBack.previous, '1.2.0');
+  assert.equal(rolledBack.hold, true);
+  assert.deepEqual(rolledBack.skip, ['1.2.0']);
+  await mkdir(rolledBack.data, { recursive: true });
+  await service.uninstall(v3.manifest.id);
+  assert.deepEqual(state.read().apps, {});
+  assert.ok((await stat(rolledBack.data)).isDirectory());
+});
+
+test('a stop guard refuses an upgrade and a health failure restores the running version', async t => {
+  const { directory, service, state, supervisor } = await setup(t);
+  const path = join(directory, 'fixture');
+  await service.confirm((await reviewed(service, await localApp(path))).stagingId, CONFIRM);
+  const ref = await localApp(path, { version: '1.1.0' });
+  const busy = await reviewed(service, ref);
+  supervisor.refuseStop = true;
+  await assert.rejects(service.confirm(busy.stagingId, CONFIRM), /Still busy/);
+  assert.equal(state.read().apps['fixture-app'].version, '1.0.0');
+  assert.equal(supervisor.running.has('fixture-app'), true);
+  supervisor.refuseStop = false;
+  supervisor.failHealth = true;
+  const retry = await reviewed(service, ref);
+  const before = supervisor.calls.length;
+  await assert.rejects(service.confirm(retry.stagingId, CONFIRM), /health check/);
+  assert.deepEqual(supervisor.calls.slice(before), [
+    ['status', 'fixture-app'], ['stop', '1.0.0'], ['start', '1.1.0'], ['health', '1.1.0'],
+    ['stop', '1.1.0'], ['start', '1.0.0'],
+  ]);
+  assert.equal(state.read().apps['fixture-app'].version, '1.0.0');
+});
+
+function signedFixture(version, keys, flags = {}) {
+  const key = 'ed25519:' + keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const source = { type: 'url', url: 'https://fixture.invalid/release.tar.gz' };
+  const manifest = fixtureManifest(source, { publisher: { name: 'Fixture', key }, version });
+  const archive = tarFixture([
+    { path: 'agenthub.json', contents: JSON.stringify(manifest) },
+    { path: 'index.mjs', contents: 'export const checked = true;' },
+    { path: 'package-lock.json', contents: JSON.stringify(emptyLock) },
+  ]);
+  source.sha256 = sha256(archive);
+  const signature = flags.unsigned ? undefined : sign(null, releaseSignatureBytes(manifest), keys.privateKey);
+  return { archive, manifest, signature, releaseNotes: 'Security maintenance', sourceId: 'fixture', trust: 'community' };
+}
+
+test('publisher pin blocks a rotated key until the user explicitly accepts a signed update', async t => {
+  const keys = generateKeyPairSync('ed25519');
+  const nextKeys = generateKeyPairSync('ed25519');
+  let current = signedFixture('1.0.0', keys);
+  const sources = {
+    list: () => [{ id: 'fixture', type: 'url', url: current.manifest.source.url }],
+    releases: () => [current],
+    resolve: () => current,
+    fetch: async url => {
+      assert.equal(url, current.manifest.source.url);
+      return new Response(current.archive);
+    },
+  };
+  const { state, service } = await setup(t, { sources });
+  await service.confirm((await reviewed(service, 'fixture-app')).stagingId, CONFIRM);
+  assert.equal(state.read().apps['fixture-app'].publisherKey, current.manifest.publisher.key);
+  current = signedFixture('1.1.0', nextKeys);
+  const [listed] = await service.checkUpdates();
+  assert.equal(listed.security, true);
+  assert.equal(listed.publisherKeyChanged, true);
+  assert.equal(state.read().apps['fixture-app'].version, '1.0.0');
+  const plan = await service.updatePlan('fixture-app');
+  assert.ok(plan.diff.sections.includes('publisher'));
+  await service.scan(plan.stagingId);
+  await service.submitReview(plan.stagingId, PASS);
+  await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /publisher key changed/);
+  const v2 = await service.confirm(plan.stagingId, { ...CONFIRM, acceptNewPublisherKey: true });
+  assert.equal(v2.publisherKey, current.manifest.publisher.key);
+
+  current = signedFixture('1.2.0', nextKeys, { unsigned: true });
+  const unsigned = await reviewed(service, 'fixture-app');
+  await assert.rejects(service.confirm(unsigned.stagingId, CONFIRM), /prove its publisher key/);
+});

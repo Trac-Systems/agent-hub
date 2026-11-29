@@ -1,0 +1,266 @@
+# agenthub.json, spec version 1
+
+An app describes itself in one file, `agenthub.json`, at the root of its release. The hub reads it to install,
+review, run, connect and update the app. The manifest only describes what the app already does on its own. A
+app that has a manifest still works without the hub, exactly as before.
+
+For an app whose repo must not change (for example a frozen kit), the manifest lives in the hub registry
+(`registry/manifests/<id>.json`) instead.
+
+The machine-readable schema is `schema/agenthub.v1.schema.json`. This page explains each field.
+
+## Placeholders
+
+String values in `run`, `mcp`, `dashboard`, `install.checks`, `update` and `paths` may use these placeholders. The hub
+expands them before it runs anything. Nothing else is expanded, and no value is ever passed through a shell.
+
+| Placeholder | Value |
+|---|---|
+| `{app}` | Absolute folder of the installed version, e.g. `~/.agent-hub/apps/intercom-dex/0.1.64` |
+| `{data}` | Absolute data folder of this app (`paths.data`, after the user's choice) |
+| `{config}` | Absolute path from `paths.config`, if the app declares one |
+| `{node}` | Absolute path of the Node binary the hub chose for this app |
+| `{binary}` | Installed executable selected by the binary runtime |
+| `{python}` | Interpreter in the Python app's virtual environment |
+| `{home}` | The user's home folder (only allowed inside `paths.*` defaults) |
+
+Inside container commands, `{app}` is `.` in the image's working directory, `{data}` is the container mount
+target, `{config}` is relative to that target and `{node}` is the image's `node` command. HTTP probes and
+host log file paths use host values.
+
+## Fields
+
+### Identity
+
+- `spec` (required): `1`. AgentHub selects the schema using this number and keeps support for older versions.
+- `id` (required): lowercase, `[a-z0-9-]`, 2-40 characters. Unique per publisher. Used as the tool prefix (`dex.` comes
+  from `toolPrefix`, see below).
+- `name` (required): short display name, at most 24 characters.
+- `kind` is optional. `hub` is reserved for the `agent-hub` release in the signed Trac app list.
+- `version` (required): semver of this release.
+- `description`: one sentence, at most 140 characters.
+- `toolPrefix`: prefix for the app's MCP tools in the hub, `[a-z][a-z0-9]{1,15}`. Default: `id` with dashes removed.
+- `publisher`: `{ "name": "...", "key": "ed25519:<base64>" }`. The key signs release checksums (see Sources). On the first
+  install the hub pins it; a different key later blocks updates until the user confirms.
+- `homepage`, `license`.
+
+### Source
+
+`source` says where this exact version comes from:
+
+- `{ "type": "github", "repo": "owner/name", "tag": "v0.1.64", "sha256": "<archive digest>" }` — the hub downloads the
+  tag's tarball from GitHub and checks the digest.
+- `{ "type": "url", "url": "https://...tar.gz", "sha256": "..." }` — any release archive.
+- `{ "type": "local", "path": "/abs/path" }` — development only; marked Community and never offered for updates.
+
+`sha256` is required for `github` and `url`. A registry entry or a release may add a detached signature
+(`agenthub.sig`, ed25519 over the canonical manifest JSON plus the archive digest).
+
+### Runtime
+
+- `runtime.type`: `"node"` (default), `"binary"`, `"python"` or `"container"`. All four use spec 1. Manifests
+  with no `runtime.type` keep the existing Node behavior.
+
+#### Node
+
+- `runtime.node`: semver range the app needs, e.g. `">=23.11.0"`. The install check fails with a plain message if the
+  daemon's Node and installed Node versions do not match. If the daemon's Node is outside the range,
+  the hub uses the highest matching version it finds in supported version managers, Homebrew, or PATH.
+- `runtime.install`: how dependencies are installed, `"npm-ci"` (default when a `package-lock.json` exists) or `"none"`.
+  The hub always runs `npm ci --ignore-scripts` first; lifecycle scripts run only after the security review passes.
+- `runtime.npmProjects`: optional list of up to eight independent npm project folders inside the release. The hub
+  installs the root project and each listed folder from its own `package.json` and `package-lock.json`. Use npm's
+  `workspaces` for packages that share the root lockfile. DEX declares `["peer"]`.
+
+#### Binary
+
+- `runtime.assets` maps supported platforms to a GitHub release asset. Supported keys are `darwin-arm64`,
+  `darwin-x64`, `linux-x64`, `linux-arm64` and `win32-x64`. List the platforms the release supports.
+  Each platform has a `file` (exact release asset name) and `sha256` (64 hex digits).
+- For a packaged asset, set `archive` to `"tar.gz"` or `"zip"` and set `executable` to the path inside it.
+  For a single program, declare `file` and `sha256`. The hub verifies the selected asset, stages it under
+  `{app}/.agenthub-bin`, and makes the selected program executable. Commands can refer to it as `{binary}`.
+- `runtime.attestation` optionally names `owner/repo` and matches `source.repo`. The hub calls
+  `gh attestation verify <file> --repo <repo>` on the original asset. Failure stops the plan. If `gh` is unavailable,
+  the plan and scan include an informational note.
+- Use a GitHub `source` with the exact tag and source archive checksum. The agent reads that tag and compares the build
+  with the declared asset. The scanner sends crates.io entries in `Cargo.lock` and Go module versions in `go.sum`
+  from the source archive to OSV and reports unknown reachability.
+
+#### Python
+
+- `runtime.python` is a numeric Python version range, for example `">=3.11,<3.15"`. Comparisons can be separated
+  by commas or spaces. The hub selects a matching installed Python 3 interpreter from PATH.
+- `runtime.lockfile` is optional and selects `"requirements.txt"` or `"uv.lock"` at the source root. If omitted, the
+  hub uses `uv.lock` when present and `requirements.txt` otherwise. Use exact PyPI pins with SHA-256 hashes in
+  `requirements.txt`. The hub runs `pip install --require-hashes --no-deps` with wheels and includes those pins
+  in the OSV scan. A `uv.lock` release also carries `pyproject.toml` and requires `uv` on PATH. The hub runs
+  `uv sync --frozen` with builds and local project installation disabled and scans the locked PyPI dependencies.
+- The hub creates `{app}/.agenthub-venv` after confirmation. Use `{python}` for the interpreter in commands.
+  The app can run its source files directly from `{app}`.
+
+#### Container
+
+- `runtime.image` is an OCI image reference pinned to `@sha256:<64 lowercase hex digits>`. Tags are refused.
+  Unqualified image names resolve through Docker Hub. The hub selects a running Docker or Podman engine at planning
+  and uses the same engine for that installation.
+- `runtime.dataTarget` is the absolute container path for the app data bind mount and defaults to `"/data"`.
+  The chosen host data folder must be accessible to the engine.
+- `runtime.ports` is an optional list of `{ "host": 7420, "container": 8080, "protocol": "tcp" }`. Protocol defaults
+  to TCP and can also be UDP. Every declared host port binds to `127.0.0.1`.
+- The hub configures bridge networking and a single bind mount for the app data, with privileged mode disabled.
+  It checks the mount and port bindings before starting. An image volume declaration is allowed for the data target.
+- OSV checks supported source lockfiles when present, including npm, Cargo, Go and pinned PyPI requirements or
+  `uv.lock`. The scan adds an informational note when no readable dependency lockfile is found.
+
+Builds can add digests to the detached GitHub release manifest after publishing the source tag. In the
+tagged manifest, a binary asset may omit its `sha256` and a container may give its image repository name alone.
+Set every digest in the published manifest. Existing declarations in the source manifest, including any digests
+already recorded there, must match.
+
+### Paths
+
+- `paths.data`: default data folder, e.g. `"{home}/.intercom-gator"`. Use the same default as the standalone app, so
+  the hub and standalone use share one data folder and the user can switch freely. The user may pick another folder.
+- `paths.config`: optional file inside the data folder that the app's commands take, e.g. `"{data}/trader.json"`.
+
+### Run
+
+Every command is an argv array. Use the runtime's executable or interpreter as the first item.
+
+- `run.start` (required): `{ "argv": [...], "mode": "background" | "foreground", "env": {...} }`.
+  `background` means the command starts the app and returns (DEX). `foreground` means the command is the app and
+  keeps running; the hub supervises it as a child process and keeps its logs (Gator).
+- `run.stop` (required): `{ "argv": [...] }`. Must respect the app's own guards. Exit code 0 = stopped.
+  Optional `forceArgv` gives the app’s own forced stop command when the caller explicitly requests it.
+- `run.status` (required): `{ "argv": [...], "json": true, "running": "<json path>" }`. Prints JSON. `running` names the
+  boolean that says the app is up (default: exit code 0 means running). The hub uses status to attach to a copy that is
+  already running standalone instead of starting a second one. A status command that exits unsuccessfully
+  with empty stdout also indicates that startup has yet to complete or the app has stopped.
+- `run.logs`: `{ "argv": [...] }`, `{ "files": ["{data}/logs/*.log"] }`, or `{ "captured": true }` for a foreground
+  app that logs to stdout and stderr (the hub keeps the output in rotating files).
+- `run.health`: `{ "argv": [...], "expect": "<json path>" }` or `{ "http": "http://127.0.0.1:<port>/health" }`.
+- `run.stopGuard`: `{ "argv": [...], "expect": "<json path that must be true before stop or update>", "label": "no unfinished trades" }`.
+  Without a guard, `run.stop` itself is trusted to refuse.
+
+For containers, keep the `run` object and omit `run.stop` and `run.status`. The engine stops and inspects the
+app, and defaults to reading its logs. An optional `run.start.argv` supplies the in-image executable and arguments.
+Omitting it uses the image's default command. `run.start.env` can supply environment values in either case.
+If `mode` is present, use `"background"`.
+`run.stopGuard`, argv health checks and argv log commands run inside the container. An HTTP health check runs
+from the hub and can use a published loopback port. The hub waits for the declared health check at container startup.
+
+### Expectations
+
+Wherever a field says `expect`, the value is one of: a JSON path (`running`, `network.peers`) that must be truthy, `!path`
+that must be falsy, or `path == <JSON literal>` / `path != <JSON literal>` (`blockers.length == 0`). `.length` works on
+arrays and strings. Anything else is a schema error.
+
+### MCP
+
+The app's own MCP server. The hub starts it and passes every tool, prompt and resource through to the user's agent,
+unchanged except for the prefix.
+
+Tool names in the hub are `<toolPrefix>_<name>`, because agents only accept `[A-Za-z0-9_-]` in tool names. A tool whose
+name already starts with `<toolPrefix>_` keeps its name (DEX's `dex_take` stays `dex_take`; Gator's `node_status` becomes
+`gator_node_status`). Prompts are prefixed the same way. Resources keep their URIs.
+
+- `mcp.transport`: `"stdio"` (required in spec 1).
+- `mcp.argv`: argv array, e.g. `["{node}", "{app}/src/mcp/server.mjs"]`.
+- `mcp.env`: environment for the server, e.g. `{ "DEX_CONFIG": "{config}" }`.
+- `mcp.startsApp`: `true` if connecting the MCP server starts the app by itself when it is not running.
+
+For containers, `mcp.argv` runs inside the running container through engine stdio, and `mcp.startsApp` defaults
+to `false`.
+
+### Skill
+
+- `skill`: path of the agent manual inside the release, default `"SKILL.md"`. The hub serves it to agents as the MCP
+  resource `agent-hub://<id>/skill` and links it in the hub's instructions.
+
+### Dashboard
+
+An app's own page, shown as a tab in the hub.
+
+- `dashboard.url`: fixed URL, e.g. `"http://127.0.0.1:7420/"`, or
+- `dashboard.fromStatus`: JSON path in the status output that holds the URL (DEX prints its private link there), or
+- `dashboard.ticket`: argv that prints JSON `{ "url": "..." }` with a one-time sign-in link for the local owner.
+  It may return `expiresIn` in seconds. Tickets and private status URLs must point to loopback, and the hub's owner
+  dashboard service is the only caller that receives them.
+
+### Secrets
+
+`secrets`: list of `{ "env": "NAME", "label": "Short label", "required": true|false, "help": "tooltip text" }`.
+The hub stores them in the OS keychain and passes them only as environment variables to the app's own processes.
+No tool, log, panel or agent ever sees a secret value.
+
+### Permissions
+
+What the app needs. The security scan compares these with what the code actually does; anything found but not declared
+is a finding.
+
+- `permissions.network` lists exact hosts, host globs like `"*.infura.io"`, `"p2p"` for peer connections such as
+  Hyperswarm, or `"localhost"` for local connections. A glob matches subdomains of its suffix. List the suffix itself
+  separately if the app connects to it. Use hostnames or IP addresses without a scheme, port or path.
+- A network item can also be an object such as
+  `{"fromFile":"data/chains.json","jsonPath":"$[*].endpoints[*].url"}`.
+  The scan reads the JSON file inside the staged release. Paths start with `$` and support `.field`, `[0]`, `[*]`
+  for all array items, and `.*` for all object fields. Selected strings can be hosts or HTTP(S) and WebSocket URLs.
+  The scan uses the host from each URL. It also accepts a selected array of strings. Missing optional fields are
+  skipped. If the file cannot be read or the path yields no hosts, the scan reports `SEC-NETWORK-DATA`.
+- `permissions.money`: `true` if any tool can move funds. Such tools are listed in `permissions.moneyTools`
+  (unprefixed names) and need the user's click in the page unless the user allowed the agent to decide.
+- `permissions.files`: folders it writes outside `{data}` (should be empty).
+- `permissions.processes`: programs it starts besides Node, e.g. `["circom"]`.
+- `permissions.installScripts`: lifecycle scripts it needs after the review, e.g. `["sodium-native"]`.
+  Name the npm package declaring each hook, including the root of an additional npm project and each pinned
+  GitHub dependency that needs a hook.
+
+### Panels
+
+- `tabs` is an optional ordered list of `{ "id": "node", "label": "Node", "count": 2, "tone": "bad" }`. IDs use lowercase
+  letters and digits separated by hyphens. They are unique, with `overview`, `dashboard`, `logs` and `settings` reserved.
+  `count` is an optional nonnegative integer badge. Both page state and app detail include the tabs.
+- `panels` is a list of `{ "type": "...", "title": "...", "source": {...}, "tab": "node", "wide": true }`. Types are
+  `number`, `chart`, `table`, `list`, `timeline`, `form`, `kv`, `status` and `checks`. Omit `tab` for Overview, or
+  name Overview or a declared tab by ID. `wide` is an optional boolean for a full-width panel.
+- `source` is `{ "status": "<json path>" }`, `{ "tool": "<tool name>", "args": {...}, "path": "<json path>" }` or
+  `{ "http": "...", "path": "..." }`. The resolved JSON becomes the panel's `data`. For a form, put `layout: "row"` and
+  the optional `meter` in that JSON. See [panel payloads](../page/API.md#panels).
+- A `status` payload can contain `action`. A `list` item can contain `actions`. Each action names a tool of this app
+  and its exact arguments. `disabled` gives the reason the button is unavailable. `confirm` gives the plain confirmation
+  prompt. `money` supplies the value, unit and explanation for an amount confirmation. The page's inline confirmation
+  counts as the owner's approval through the gateway. Agent calls follow the app's `moneyApproval` setting.
+
+### Install
+
+- `install.agentGuide`: file with the steps an agent follows after the hub has fetched and reviewed the release (for
+  example creating a wallet with the app's own CLI).
+- `install.checks`: list of `{ "label": "...", "argv": [...], "expect": "<json path>" | null }` (exit code 0 and, if
+  given, a truthy value at the JSON path). They decide whether an install worked.
+
+### Update
+
+- `update.agentGuide`: file with update notes for agents (data migration, things to check).
+- `update.channel`: `"github-releases"` (default for `github` sources) or `"registry"`.
+- `update.keepPrevious`: default `true`; the previous version stays on disk for rollback.
+- `update.whenIdle` means the app's stop guard must report idle before an app or hub update can proceed.
+  The original DEX manifest uses its `trades` status list for hub updates.
+
+### Compatibility
+
+- `compatibility.agentHub` is the semver range the release requires, for example `">=0.1.1"`.
+  When the running hub falls outside the range, AgentHub offers its own applicable update first.
+- `compat.hub` is the original spelling. AgentHub continues to read it. If both fields are present, both must match.
+- `compat.peers`: plain sentence about network compatibility, shown on the update sheet.
+- `compat.breaking`: `true` if this version cannot talk to older peers. The update sheet says so plainly.
+
+## What "hub-ready" means
+
+1. A valid manifest (schema check passes).
+2. Lifecycle commands for native apps, with JSON status. Container apps use the engine lifecycle.
+3. A stdio MCP server with a parity test for the app's tools.
+4. A data folder the app uses both standalone and through the hub. Keep database files in that folder.
+5. Secrets only from the environment.
+6. A health check.
+7. Its own test suite passes standalone and through the hub.

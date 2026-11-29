@@ -1,0 +1,37 @@
+{
+  "spec": 1,
+  "id": "echo-app",
+  "name": "Echo",
+  "description": "Exercises the AgentHub gateway.",
+  "version": "1.0.0",
+  "toolPrefix": "echo",
+  "source": { "type": "local", "path": "/echo-app" },
+  "runtime": { "node": ">=22.13", "install": "none" },
+  "paths": { "data": "{home}/.agent-hub-echo-test" },
+  "run": {
+    "start": {
+      "argv": ["{node}", "{app}/cli.mjs", "foreground", "{data}"],
+      "mode": "foreground"
+    },
+    "stop": { "argv": ["{node}", "{app}/cli.mjs", "stop", "{data}"] },
+    "status": {
+      "argv": ["{node}", "{app}/cli.mjs", "status", "{data}"],
+      "json": true,
+      "running": "running"
+    },
+    "logs": { "captured": true },
+    "health": { "argv": ["{node}", "{app}/cli.mjs", "status", "{data}"], "expect": "running" },
+    "stopGuard": {
+      "argv": ["{node}", "{app}/cli.mjs", "status", "{data}"],
+      "expect": "blockers.length == 0",
+      "label": "the fixture has unfinished work"
+    }
+  },
+  "mcp": {
+    "transport": "stdio",
+    "argv": ["{node}", "{app}/server.mjs"],
+    "env": { "ECHO_TEST_DATA": "{data}" }
+  },
+  "secrets": [{ "env": "ECHO_TOKEN", "label": "Fixture token", "required": false }],
+  "permissions": { "money": true, "moneyTools": ["echo_ping"] }
+}

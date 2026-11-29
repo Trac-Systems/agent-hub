@@ -1,0 +1,362 @@
+import { isDeepStrictEqual } from 'node:util';
+import { version } from '../version.mjs';
+import { hubToolNames } from '../tools/hub-tools.mjs';
+import { isMoneyTool, prefixedName } from '../gateway/index.mjs';
+import { reviewPrompt } from '../instructions.mjs';
+import { hideCredentials } from '../secrets/public-data.mjs';
+import { connectionInstructions } from '../connector/connect.mjs';
+import { BundledRegistryError } from '../sources/registry.mjs';
+import { HUB_ID } from '../updates/index.mjs';
+import { createDashboard } from './dashboard.mjs';
+import { body, httpError, json, object } from './server.mjs';
+import { activityView, appSummary, logsView, panelActions, panelViews, settingsView, toolData, updateView } from './views.mjs';
+
+const appIdPattern = /^[a-z0-9-]{2,40}$/;
+const params = /^[\w-]+$/;
+const decimal = value => (typeof value === 'string' || typeof value === 'number') && /^\d+(?:\.\d+)?$/.test(String(value));
+
+function sourceView(source, count = 0) {
+  const builtIn = source.id === 'trac';
+  return { id: source.id, name: source.name ?? (builtIn ? 'Trac Systems' : source.repo ?? source.path ?? new URL(source.url).hostname),
+    url: source.url ?? (builtIn ? 'Bundled with AgentHub' : source.repo ? 'https://github.com/' + source.repo : 'local:' + source.path),
+    trust: builtIn ? 'verified' : 'community', builtIn, count };
+}
+
+function needBool(value, name) {
+  if (value !== undefined && typeof value !== 'boolean') throw httpError(400, `Choose whether to ${name}.`);
+}
+
+export function createPageApi({
+  state, supervisor, gateway, keychain, activity, install, installs, inbox, approvals, events, agents, synchronize,
+  redact, log, hubUpdateStatus = () => undefined, runAppWork = (_entry, run) => run(), fetch = globalThis.fetch,
+}) {
+  function entryFor(id) {
+    const { apps } = state.read();
+    if (!Object.hasOwn(apps, id)) throw httpError(404, 'This app is not installed.');
+    return apps[id];
+  }
+  const dashboard = createDashboard({ supervisor, entryFor, fetch });
+
+  function service() {
+    if (!install) throw httpError(503, 'Installs and updates are unavailable in this build.');
+    return install;
+  }
+
+  async function updates() {
+    const rows = await install?.updates() ?? [];
+    const status = hubUpdateStatus();
+    return rows.map(row => updateView(row.kind === 'hub' && status?.version === row.version ? { ...row, ...status } : row));
+  }
+
+  let lastUpdates;
+  let currentUpdates;
+  async function stateUpdates() {
+    if (!currentUpdates) currentUpdates = updates().then(rows => {
+      const fingerprint = JSON.stringify(rows);
+      if (lastUpdates !== undefined && lastUpdates !== fingerprint) events.emit('update', {});
+      lastUpdates = fingerprint;
+      return rows;
+    }).catch(() => []).finally(() => { currentUpdates = undefined; });
+    return currentUpdates;
+  }
+
+  async function processFor(entry) {
+    try { return await supervisor.status(entry); }
+    catch { return {}; }
+  }
+
+  function summary(entry, process, update) {
+    const id = entry.manifest.id;
+    const attention = approvals.list().filter(item => item.appId === id)
+      .map(item => ({ kind: 'money', text: item.summary, action: 'review' }));
+    return appSummary(entry, process, gateway.status(id).mcp, update, attention, supervisor.isStarting(id));
+  }
+
+  async function readState() {
+    const entries = Object.values(state.read().apps);
+    const sessions = agents();
+    const [available, processes, toolCount] = await Promise.all([
+      stateUpdates(), Promise.all(entries.map(processFor)), sessions.length ? gateway.toolCount() : 0,
+    ]);
+    const connected = sessions.map(({ name, kind, connectedAt }) => ({ name, kind, tools: toolCount + hubToolNames.length, connectedAt }));
+    const apps = entries.map((entry, index) => summary(entry, processes[index], available.find(item => item.id === entry.manifest.id)));
+    const stages = installs.list().map(({ stagingId, id, name, kind, step, requiresAgentHub, hubUpdate }) => ({
+      stagingId, id, name, kind, step, ...(requiresAgentHub && { requiresAgentHub, hubUpdate }),
+    }));
+    const update = available.find(item => item.kind === 'hub') ??
+      (hubUpdateStatus() && updateView({ kind: 'hub', name: 'AgentHub', ...hubUpdateStatus(), currentVersion: version }));
+    return { hub: { version, ...(update && { update }) }, apps, agents: connected, inbox: inbox.read().length, installs: stages };
+  }
+  events.setStateReader(readState);
+
+  async function detail(entry, origin) {
+    const { manifest, data } = entry;
+    const { id, description, publisher, permissions } = manifest;
+    const process = await processFor(entry);
+    const status = hideCredentials(process.details ?? {});
+    const [available, tools, panels, logs, secrets] = await Promise.all([
+      stateUpdates(), gateway.toolCount(id), panelViews(entry, status, { gateway, fetch }),
+      supervisor.logs(id).catch(() => ''),
+      Promise.all((manifest.secrets ?? []).map(async ({ env, label }) => {
+        const set = await keychain.get(id, env).then(value => value !== undefined).catch(() => false);
+        return { env, label, set };
+      })),
+    ]);
+    return { ...summary(entry, process, available.find(item => item.id === id)), description: description ?? '',
+      publisher: publisher?.name ?? '', toolPrefix: manifest.toolPrefix ?? id.replaceAll('-', ''), tools, dataDir: data,
+      settings: settingsView(entry), secrets, permissions: { network: permissions?.network ?? [], money: permissions?.money ?? false },
+      status, panels, dashboardUrl: process.running && manifest.dashboard ? dashboard.navigationLink(entry, origin) : undefined, logsTail: logsView(logs), approvals: approvals.list().filter(item => item.appId === id) };
+  }
+
+  async function settings(id, patch) {
+    needBool(patch.autostart, 'start the app automatically');
+    needBool(patch.hold, 'hold app updates');
+    if (patch.moneyApproval !== undefined && !['ask', 'agent'].includes(patch.moneyApproval)) {
+      throw httpError(400, 'Choose who approves money tools.');
+    }
+    if (patch.hold !== undefined) await service().hold(id, patch.hold);
+    if (patch.autostart !== undefined || patch.moneyApproval !== undefined) {
+      const snapshot = state.read();
+      const entry = snapshot.apps[id];
+      if (!entry) throw httpError(404, 'This app is not installed.');
+      const current = entry.settings ?? {};
+      snapshot.apps[id] = { ...entry, settings: { ...current, autostart: patch.autostart ?? current.autostart, moneyApproval: patch.moneyApproval ?? current.moneyApproval } };
+      state.write(snapshot);
+      await synchronize();
+    }
+    if (patch.hold !== undefined) events.emit('update', {});
+    events.changed();
+    return { ok: true, settings: settingsView(entryFor(id)) };
+  }
+
+  async function callPanelTool(entry, input, res) {
+    const { manifest } = entry;
+    const args = input.args ?? {};
+    if (typeof input.tool !== 'string' || !params.test(input.tool) || (input.args !== undefined && !object(input.args))) {
+      throw httpError(400, 'Enter an app tool and its arguments.');
+    }
+    const name = prefixedName(manifest, input.tool);
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    res.once('close', cancel);
+    try {
+      const { details } = await processFor(entry);
+      const panels = await panelViews(entry, hideCredentials(details ?? {}), { gateway, fetch, actionsOnly: true });
+      const declared = panelActions(panels).filter(action => prefixedName(manifest, action.tool) === name);
+      const money = isMoneyTool(manifest, name);
+      // A form reaches a money tool only when it names the field that carries the amount; the owner confirms that amount.
+      const matches = declared.filter(action => action.form ? !money || typeof action.money?.field === 'string'
+        : isDeepStrictEqual(action.args ?? {}, args))
+        .map(action => action.form && action.money
+          ? { ...action, money: { value: String(args[action.money.field] ?? ''), unit: action.money.unit } } : action);
+      if (!matches.length && (money || declared.length || input.confirm !== undefined)) {
+        throw httpError(409, 'This panel action is no longer available.');
+      }
+      const disabled = matches.find(action => typeof action.disabled === 'string' && action.disabled);
+      if (disabled) throw httpError(409, disabled.disabled);
+      let amount;
+      if (money || matches.some(action => action.money)) {
+        const quote = matches[0].money;
+        if (!object(quote) || !decimal(quote.value) ||
+            typeof quote.unit !== 'string' || !quote.unit.trim() ||
+            !matches.every(action => decimal(action.money?.value) &&
+              String(action.money.value) === String(quote.value) && action.money.unit === quote.unit)) {
+          throw httpError(409, 'This panel has no matching amount to confirm.');
+        }
+        amount = String(quote.value) + ' ' + quote.unit;
+        if (!object(input.confirm) || !decimal(input.confirm.value) ||
+            String(input.confirm.value) !== String(quote.value) || input.confirm.unit !== quote.unit) {
+          throw httpError(409, 'Confirm ' + amount + ' first.');
+        }
+      } else if (matches.some(action => action.confirm) && input.confirm !== true) {
+        throw httpError(409, 'Confirm this action first.');
+      }
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]);
+      let result;
+      try {
+        result = await gateway.callTool({ name, arguments: args }, {
+          appId: manifest.id, page: { entry, amount }, signal,
+        });
+      } catch (error) { throw httpError(400, error.message); }
+      const text = toolData(result);
+      const message = hideCredentials(typeof text === 'string' ? text : typeof text?.message === 'string' ? text.message : undefined);
+      return { ok: !result.isError, message: message ?? (result.isError ? 'The app could not run this tool.' : 'The app ran the tool.') };
+    } finally { res.removeListener('close', cancel); }
+  }
+
+  async function appRoute(req, res, id, action, origin) {
+    const entry = entryFor(id);
+    const { manifest } = entry;
+    if (req.method === 'GET') {
+      if (!action) return detail(entry, origin);
+      if (action === 'dashboard') return dashboard.ownerLink(id, origin);
+    }
+    if (req.method === 'POST' && ['start', 'stop', 'settings', 'call'].includes(action)) {
+      const input = await body(req);
+      if (action === 'start') {
+        if (!supervisor.isStarting(id)) {
+          const start = supervisor.start(id);
+          events.changed();
+          void start.then(() => activity.logActivity({ kind: 'user', appId: id, text: `You started ${manifest.name}.` }),
+            error => activity.logActivity({ kind: 'app', appId: id, text: error.message })).catch(error => log(error.message))
+            .finally(() => events.changed());
+        }
+        return { ok: true, message: `Starting ${manifest.name}…` };
+      }
+      if (action === 'stop') {
+        needBool(input.force, 'force the app to stop');
+        try { await supervisor.stop(id, { force: input.force }); }
+        catch (error) { throw httpError(409, error.message, error.blocked ? { blocked: true, guard: error.guard, canForce: error.canForce } : undefined); }
+        await activity.logActivity({ kind: 'user', appId: id, text: `You stopped ${manifest.name}.` });
+        return { ok: true, message: `${manifest.name} stopped.` };
+      }
+      if (action === 'settings') return settings(id, input);
+      return runAppWork(entry, () => callPanelTool(entry, input, res));
+    }
+    throw httpError(404, 'Page not found.');
+  }
+
+  let catalogWork;
+  function catalog() {
+    if (catalogWork) return catalogWork;
+    const instance = service();
+    const request = (async () => {
+      const [rows, upstream, sources] = await Promise.all([
+        instance.search(), instance.sources.catalog?.() ?? [], instance.sources.list(),
+      ]);
+      const { apps } = state.read();
+      const items = rows.map(row => {
+        const release = upstream.find(({ manifest, sourceId }) => manifest.id === row.id && manifest.version === row.version && sourceId === row.sourceId);
+        return { ...row, publisher: release?.manifest.publisher?.name ?? row.publisher
+          ?? (Object.hasOwn(apps, row.id) ? apps[row.id].manifest.publisher?.name : undefined)
+          ?? sources.find(source => source.id === row.sourceId)?.repo?.split('/')[0] ?? '',
+        installed: row.kind === 'hub' || Object.hasOwn(apps, row.id) };
+      });
+      return { items, sources: sources.map(source => sourceView(source, items.filter(item => item.sourceId === source.id).length)) };
+    })().catch(error => {
+      if (error instanceof BundledRegistryError) throw httpError(503, error.message);
+      throw error;
+    }).finally(() => { if (catalogWork === request) catalogWork = undefined; });
+    catalogWork = request;
+    return request;
+  }
+
+  async function route(req, res, url, origin) {
+    const path = url.pathname;
+    const method = req.method;
+    const get = method === 'GET';
+    const post = method === 'POST';
+    const remove = method === 'DELETE';
+    const query = url.searchParams;
+    if (get && path === '/api/events') return events.connect(res);
+    if (get && path === '/api/state') return readState();
+    const appMatch = /^\/api\/app\/([a-z0-9-]+)(?:\/([a-z]+))?$/.exec(path);
+    if (appMatch) return appRoute(req, res, appMatch[1], appMatch[2], origin);
+    if (get && path === '/api/activity') {
+      const raw = query.get('limit');
+      const limit = raw === null ? 200 : Number(raw);
+      if (!Number.isSafeInteger(limit) || limit < 0 || limit > 1000) throw httpError(400, 'Enter an activity limit from 0 to 1000.');
+      const kinds = query.get('kind')?.split(',');
+      const appId = query.get('appId');
+      const filter = row => (!appId || row.appId === appId) && (!kinds || kinds.includes(activityView(row).kind));
+      return (await activity.readActivity({ limit, filter })).map(activityView);
+    }
+    if (get && path === '/api/library') return (await catalog()).items;
+    if (get && path === '/api/sources') return (await catalog()).sources;
+    if (post && path === '/api/sources') {
+      const { url } = await body(req);
+      if (typeof url !== 'string' || !url.trim()) throw httpError(400, 'Enter a source URL.');
+      let input = url.trim();
+      if (/^github\.com\//i.test(input)) input = 'https://' + input;
+      let source;
+      try { source = sourceView(await service().sources.add(input)); }
+      catch (error) { throw httpError(400, error.message); }
+      catalogWork = undefined;
+      await activity.logActivity({ kind: 'security', text: `You added the source ${source.name}.` });
+      return { ok: true, source };
+    }
+    const source = /^\/api\/sources\/([\w-]+)$/.exec(path);
+    if (remove && source) {
+      try { await service().sources.remove(source[1]); }
+      catch (error) { throw httpError(400, error.message); }
+      catalogWork = undefined;
+      return { ok: true };
+    }
+    const staged = /^\/api\/installs\/([\w-]+)(\/confirm)?$/.exec(path);
+    if (staged && get && !staged[2]) {
+      const stage = installs.get(staged[1]);
+      if (!stage) throw httpError(404, 'That staged release could not be found.');
+      return stage;
+    }
+    if (staged && post && staged[2]) {
+      const input = await body(req);
+      needBool(input.acceptWarnings, 'accept the warnings');
+      return { ok: true, message: installs.confirmFromPage(service(), staged[1], input) };
+    }
+    if (get && path === '/api/updates') return updates();
+    if (post && path === '/api/updates/agent-hub/plan') {
+      try {
+        const plan = await installs.plan(() => service().updatePlan(HUB_ID), { id: HUB_ID });
+        return { stagingId: plan.stagingId };
+      } catch (error) { throw httpError(409, error.message); }
+    }
+    const update = /^\/api\/updates\/([a-z0-9-]+)\/(hold|skip)$/.exec(path);
+    if (post && update) {
+      const [, id, action] = update;
+      const available = (await updates()).find(item => item.id === id);
+      if (!available || available.kind === 'hub') throw httpError(404, 'This app has no update available.');
+      if (action === 'hold') await service().hold(id, true);
+      else await service().skip(id, available.to);
+      await activity.logActivity({ kind: 'update', appId: id, text: action === 'hold' ? `You put ${available.name} updates on hold.` : `You skipped ${available.name} ${available.to}.` });
+      events.emit('update', {});
+      return { ok: true };
+    }
+    if (get && path === '/api/inbox') return inbox.read();
+    if (post && path === '/api/inbox') {
+      const { text, appId } = await body(req);
+      if (typeof text !== 'string' || !text.trim() || text.length > 16_000 || (appId != null && (typeof appId !== 'string' || !appIdPattern.test(appId)))) {
+        throw httpError(400, 'Enter a request for your agent.');
+      }
+      const { id } = inbox.enqueue({ text: redact(text.trim()), appId });
+      return { ok: true, id };
+    }
+    const queued = /^\/api\/inbox\/([\w-]+)$/.exec(path);
+    if (remove && queued) {
+      inbox.remove(queued[1]);
+      return { ok: true };
+    }
+    if (get && path === '/api/prompt') {
+      const action = query.get('action');
+      const id = query.get('id');
+      if (!['install', 'update', 'uninstall'].includes(action) || typeof id !== 'string' || !appIdPattern.test(id)) {
+        throw httpError(400, 'Choose an app and what your agent should do.');
+      }
+      return { text: action === 'uninstall' ? `Uninstall ${id} with hub_uninstall. Keep its data folder.` : reviewPrompt(action, id) };
+    }
+    if (get && path === '/api/connect') return connectionInstructions();
+    if (get && path === '/api/approvals') return approvals.list();
+    const approval = /^\/api\/approvals\/([\w-]+)$/.exec(path);
+    if (post && approval) {
+      const { approve } = await body(req);
+      if (typeof approve !== 'boolean') throw httpError(400, 'Choose Approve or Decline.');
+      const entry = approvals.answer(approval[1], approve);
+      await activity.logActivity({ kind: 'money', appId: entry.appId, text: `You ${approve ? 'approved' : 'declined'} ${entry.tool}.`,
+        amount: [entry.amount.value, entry.amount.unit].filter(Boolean).join(' ') || undefined });
+      return { ok: true, message: approve ? 'Approved.' : 'Declined.' };
+    }
+    throw httpError(404, 'Page not found.');
+  }
+
+  return {
+    async api(req, res, url, origin) {
+      try {
+        const result = await route(req, res, url, origin);
+        if (!res.headersSent && !res.destroyed) json(res, redact(result));
+      } catch (error) {
+        if (error.status) error.message = hideCredentials(redact(error.message));
+        throw error;
+      }
+    },
+    navigate: dashboard.navigate,
+  };
+}

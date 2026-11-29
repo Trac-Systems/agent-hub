@@ -1,0 +1,247 @@
+{
+  "id": "intercom-dex",
+  "tools": {
+    "dex_book": {
+      "status": "proven",
+      "scope": "The standalone and hub calls returned the same result from a loopback trader."
+    },
+    "dex_cancel": {
+      "status": "proven",
+      "scope": "Standalone and hub returned the same DEX input-validation error. The live write path was excluded."
+    },
+    "dex_chat": {
+      "status": "proven",
+      "scope": "The standalone and hub calls returned the same result from a loopback trader. The mutating action was called with invalid inputs and its refusal matched."
+    },
+    "dex_lock_cancel": {
+      "status": "proven",
+      "scope": "Standalone and hub returned the same DEX input-validation error. The live write path was excluded."
+    },
+    "dex_lock_events": {
+      "status": "proven",
+      "scope": "The standalone and hub calls returned the same result from a loopback trader."
+    },
+    "dex_lock_pay": {
+      "status": "proven",
+      "scope": "Standalone and hub returned the same DEX input-validation error. The live write path was excluded."
+    },
+    "dex_lock_post": {
+      "status": "proven",
+      "scope": "Standalone and hub returned the same DEX input-validation error. The live write path was excluded."
+    },
+    "dex_lock_status": {
+      "status": "proven",
+      "scope": "The standalone and hub calls returned the same result from a loopback trader. The mutating action was called with invalid inputs and its refusal matched."
+    },
+    "dex_lock_take": {
+      "status": "proven",
+      "scope": "Standalone and hub returned the same DEX input-validation error. The live write path was excluded."
+    },
+    "dex_locks": {
+      "status": "proven",
+      "scope": "The standalone and hub calls returned the same result from a loopback trader."
+    },
+    "dex_offer": {
+      "status": "proven",
+      "scope": "Standalone and hub returned the same DEX input-validation error. The live write path was excluded."
+    },
+    "dex_rewards": {
+      "status": "proven",
+      "scope": "The standalone and hub calls returned the same result from a loopback trader."
+    },
+    "dex_stake": {
+      "status": "proven",
+      "scope": "The standalone and hub calls returned the same result from a loopback trader. The mutating action was called with invalid inputs and its refusal matched."
+    },
+    "dex_status": {
+      "status": "proven",
+      "scope": "The standalone and hub calls returned the same result from a loopback trader."
+    },
+    "dex_take": {
+      "status": "proven",
+      "scope": "Standalone and hub returned the same DEX input-validation error. The live write path was excluded."
+    },
+    "dex_wallets": {
+      "status": "proven",
+      "scope": "The standalone and hub calls returned the same result from a loopback trader."
+    },
+    "dex_withdraw": {
+      "status": "proven",
+      "scope": "Standalone and hub returned the same DEX input-validation error. The live write path was excluded."
+    }
+  },
+  "cli": {
+    "balances": {
+      "status": "proven",
+      "scope": "The original CLI and both MCP paths returned the same balance view."
+    },
+    "export": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "fee platform": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "fee set": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "fee withdraw-platform": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "help": {
+      "status": "skipped",
+      "reason": "Standalone help was outside the parity scope."
+    },
+    "keys check": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "logs": {
+      "status": "proven",
+      "scope": "Matched the original CLI log output."
+    },
+    "logs peer": {
+      "status": "skipped",
+      "reason": "The loopback fixture has no Pear peer process."
+    },
+    "logs trader": {
+      "status": "skipped",
+      "reason": "Combined logs were compared. The hub logs tool has no role selector."
+    },
+    "mcp": {
+      "status": "proven",
+      "scope": "The original stdio server connected directly and through the hub."
+    },
+    "peer start": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "restore": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "rewards status": {
+      "status": "proven",
+      "scope": "The original CLI and both MCP paths returned the same rewards view."
+    },
+    "run": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "setup": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "setup --import-reset-keystore": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "setup --import-solana": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "setup --import-trac-mnemonic": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "signer-backup export": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "signer-backup restore": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "signer-backup verify": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "stake deposit": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "stake status": {
+      "status": "proven",
+      "scope": "The original CLI and both MCP paths returned the same staking view."
+    },
+    "stake withdraw": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "start": {
+      "status": "skipped",
+      "reason": "The install test substitutes the loopback trader at the production start call to avoid live peer and chain connections."
+    },
+    "status": {
+      "status": "proven",
+      "scope": "Matched the original CLI status from the loopback trader, with its dashboard credential reserved for the owner."
+    },
+    "stop": {
+      "status": "proven",
+      "scope": "Hub invoked the original guarded stop CLI against DEX’s lifecycle handler."
+    },
+    "stop --force": {
+      "status": "skipped",
+      "reason": "Forced interruption was not exercised."
+    },
+    "strikes clear": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "strikes list": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    },
+    "withdraw": {
+      "status": "skipped",
+      "reason": "This standalone administrative or write command was outside the disposable read-only trader test."
+    }
+  },
+  "dashboard": {
+    "owner sign-in": {
+      "status": "proven",
+      "scope": "The hub owner service recovered the original authenticated loopback link."
+    },
+    "embedded view": {
+      "status": "skipped",
+      "reason": "The app sends X-Frame-Options DENY and frame-ancestors none. Browser integration is outside the non-visual test."
+    },
+    "trader, market, and locks views": {
+      "status": "skipped",
+      "reason": "Browser-level trade, order book, chat, locks, wallet, and settings interactions were outside the non-visual run."
+    },
+    "venue and signer views": {
+      "status": "skipped",
+      "reason": "The isolated test starts only a trader role."
+    }
+  },
+  "background": {
+    "attach to an existing trader": {
+      "status": "proven",
+      "scope": "Hub start recognized the loopback trader from DEX lifecycle status."
+    },
+    "reviewed local install": {
+      "status": "proven",
+      "scope": "Hub staged both npm projects, verified both GitHub packages against their lockfile digests, and applied both Hypercore stall fixes and the DEX peer patch after confirmation."
+    },
+    "full local launch": {
+      "status": "skipped",
+      "reason": "The test starts the loopback trader with fixtures for peer and chain connections."
+    },
+    "CLI supervised peer and trader restart": {
+      "status": "skipped",
+      "reason": "Pear, RESET/MSB and Solana validator processes were not started."
+    },
+    "stop with unfinished work": {
+      "status": "skipped",
+      "reason": "The test never opened trades, withdrawals or locks positions."
+    },
+    "market, chat, trade, locks and staking network workflows": {
+      "status": "skipped",
+      "reason": "The loopback test uses DEX’s fixtures with no public chain connections."
+    }
+  }
+}

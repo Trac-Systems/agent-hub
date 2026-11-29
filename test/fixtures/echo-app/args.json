@@ -1,0 +1,5 @@
+{
+  "echo": { "text": "first line\nsecond line", "nested": { "values": [1, false, null, "雪"] } },
+  "echo_ping": {},
+  "progress": { "steps": 3 }
+}

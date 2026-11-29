@@ -1,0 +1,269 @@
+# AgentHub local API (page ⇄ hub)
+
+The contract between the page in `page/` and the hub. The mock in `page/dev/mock-server.mjs` implements all of it;
+the real hub must implement the same. Fields marked **(added)** are additions to the brief's draft, needed by the page.
+
+## Basics
+
+- The hub listens on `127.0.0.1` only. `agent-hub open` opens `http://127.0.0.1:<port>/#t=<token>`.
+- The page moves the token to `sessionStorage` and strips it from the URL at once (`history.replaceState`).
+- Every `/api/*` request sends `X-Hub-Token: <token>`. Wrong or missing token → `401 { error }`.
+- **(added)** `GET /api/events` takes the token as `?token=` because `EventSource` cannot send headers. Only this route
+  accepts the query form.
+- JSON in, JSON out. Errors: non-2xx with `{ ok: false, message }` (or `{ error }`). `message` is shown to the user as is,
+  so write it as a plain sentence.
+- The page sends a strict CSP (`script-src 'self'`, `connect-src 'self'`, frames only from `127.0.0.1`/`localhost`).
+  The hub should also send `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` on API responses.
+
+## State
+
+### `GET /api/state`
+
+```jsonc
+{
+  "hub": { "version": "0.1.0" },
+  "agents": [{ "name": "Claude Code", "kind": "terminal" | "extension", "tools": 61, "connectedAt": "ISO" }],
+  "apps": [{
+    "id": "weather-station", "name": "Weather Station", "version": "0.2.0",
+    "trust": "verified" | "community",
+    "running": true,
+    "phase": "Monitoring",             // short status word(s); "Starting" and "Stopped" are special
+    "mcp": "ok" | "failing" | "off",
+    "keyNumber": { "label": "Calibrated", "value": 46, "of": 47, "unit": "passed today",
+                   "segments": [{ "label": "Rain gauge", "tone": "bad", "text": "failing" }] },  // of, segments: (added, round 2)
+    "tabs": [{ "id": "alerts", "label": "Alerts", "count": 1, "tone": "bad" }],   // (added, round 2) optional, see below
+    "panels": [{ "type": "kv", "title": "Rain gauge stopped reporting", "tab": "alerts", "wide": true }],  // optional layout metadata
+    "trend": [392.1, 401.7, ...],      // (added) optional, last ~24 values of keyNumber for the Home sparkline
+    "update": { "version": "0.1.18", "security": true, "summary": "one line" },   // optional
+    "attention": [{ "kind": "error", "text": "1 sensor alert needs review", "action": "review",
+                    "tab": "alerts" }]  // optional; tab (added, round 2): where Review leads
+  }],
+  "inbox": 0,                          // requests waiting for the agent
+  "installs": [{ "stagingId": "stg_…", "id": "pixel-oracle", "name": "pixel-oracle",
+                 "kind": "install" | "update", "step": "fetch" | "scan" | "review" | "confirm" | "start" | "done" | "failed" }]  // (added)
+}
+```
+
+`installs` lists running installs/updates (and ones finished in the last minute) so the page can reopen their sheet.
+`hub.update` uses the hub row from `/api/updates` when a signed AgentHub upgrade is available.
+`apps[].update` and install progress can include `requiresAgentHub` with the required range and user-facing message.
+`keyNumber.label` should not repeat `value`/`unit`; the page shows `phase · label` under the number and drops a phase
+that contains a digit. **(added, round 2)** `keyNumber.of` draws `46 /47`. `keyNumber.segments` replaces the Home
+sparkline with one bar per part (for example, each sensor check) and a line naming the parts with tone `bad`/`warn`.
+State includes panel layout metadata when the manifest supplies a panel tab or width. App detail supplies the
+resolved panel data.
+
+## App
+
+### `GET /api/app/:id`
+
+Everything in the state entry, plus:
+
+```jsonc
+{
+  "description": "…", "publisher": "Trac Systems", "toolPrefix": "dex", "tools": 23, "dataDir": "~/.intercom-dex",
+  "settings": { "autostart": true, "moneyApproval": "ask" | "agent" | null, "hold": false },          // (added)
+  "secrets": [{ "env": "DEX_KEY_PASSWORD", "label": "Wallet password", "set": true }],              // (added) never values
+  "permissions": { "network": ["p2p", "localhost", "api.mainnet-beta.solana.com"], "money": true },  // (added)
+  "status": { /* the app's own status JSON */ },
+  "tabs": [Tab],                              // (added, round 2) the app's own tabs; optional
+  "panels": [Panel],
+  "dashboardUrl": "http://127.0.0.1:4720/",   // optional; shown as the Dashboard tab (iframe + open in browser)
+  "logsTail": [{ "t": "15:41:02", "level": "info" | "warn" | "error", "msg": "…" }],   // (added: structured lines)
+  "approvals": [Approval]                     // (added) this app's waiting money actions
+}
+```
+
+#### Tabs (added, round 2)
+
+`Tab` = `{ id, label, count?, tone? }`. The page shows **Overview**, then the app's own tabs in manifest order, then
+the hub's tabs (**Dashboard** if `dashboardUrl`, **Logs**, **Settings**). Ids `overview`, `dashboard`, `logs`, `settings`
+are reserved. `count` draws a badge (`tone: 'bad'` makes it red). The same `tabs` may also be sent in `/api/state` so
+they appear before the detail loads. Route: `#/app/<id>/<tab>`.
+
+#### Panels
+
+The hub resolves each manifest panel's `source` and sends the result as `data`. A panel may carry `tab` (default
+`overview`) and `wide: true`. The page draws each tab's panels with one component set:
+
+1. `number` panels as a row of tiles;
+2. `kv` and `status` panels as a row of compact cards (up to three across; a single one spreads across the row);
+3. `table`, `checks`, `form` with `layout: 'row'` and any `wide` panel at full width;
+4. everything else in two columns.
+
+| type | data |
+|---|---|
+| `number` | `{ value, unit?, of?, ratio? (0–1, draws a bar), caption?, trend?: number[], tone?: 'ok'|'warn'|'bad'|'money', tip? }` |
+| `chart` | `{ unit, window: '30 min', series: [{ name, points: [[iso, value], …] }], tip? }` — one series, one axis |
+| `table` | `{ columns: [{ key, label, align?: 'end', format?: 'mono'|'pct'|'trust'|'chip', tip? }], rows: [{…}], empty? }` (`chip` cells are `{ text, tone }`, `trust` is 0–5) |
+| `list` | `{ items: [{ id?, title, text, tone?, badge?, detail?: { text?, code?, note? }, actions?: [Action] }], more?, empty?, tip? }` |
+| `timeline` | `{ items: [{ at, text, kind }] }` |
+| `form` | `{ fields: [{ name, label, type: 'select'|'text'|'number', options?, value? }], submit: { label, to: 'inbox', template: 'Sample {sensor} every {interval} minutes' } or { label, to: 'tool', tool, money?: { field, unit, text } } (calls that tool with the field values, numbers as numbers; a money tool needs `money`: the page shows `text` with {field} filled in and the hub runs it only with a confirm equal to that field's value), tip?, layout?: 'row', meter?: { label, value, caption?, ratio } }` — `layout`, `meter` **(added, round 2)** |
+| `kv` **(added, round 2)** | `{ lead?: { value, unit?, tone?, dot?, caption? }, items: [{ label, value, mono?, copy?: true \| string, short?, tone?, tip? }], link?: { label, href, primary? }, more?: { label, tab }, tip? }` |
+| `status` **(added, round 2)** | `{ state, label, tone?, busy?, off?, since?, sinceText?, text?, facts?: [{ label, value }], steps?: [string], step?, action?: Action, tip? }` |
+| `checks` **(added, round 2)** | `{ items: [{ id, label, state: 'pass'|'fail'|'running'|'blocked'|'idle', passed?, total?, text?, lastRun?, tab?, tip? }], tip? }` |
+
+`Action` = `{ label, tool, args, primary?, tip?, money?, confirm?, disabled? }`: a button that calls that app tool
+directly (below). **(added, round 2)** `money: { value, unit, text }` makes the button show the amount and ask for an
+inline confirm (amber, `text` says what moves); `confirm: "sentence"` asks for a plain inline confirm; `disabled:
+"reason"` greys it out and shows the reason.
+
+- **`kv`**: labelled values. `lead` is the one big value (a word like "Synced" with a status `dot`, or an amount with a
+  `unit`); `tone: 'warn'` turns it amber. `copy` adds a copy button (`true` copies `value`, a string copies that);
+  `short` shows the middle of a long value as `…` (full value on hover and in the copy). `link` is one external link
+  (opens in the browser). Set `primary` to show an amber button. `more`
+  links to one of the app's tabs.
+- **`status`**: a state machine with **one** action per state. `steps` draws a stepper with `step` (0-based) as the
+  current one. `busy` pulses it. `off` marks a state off the normal path, such as an expired calibration
+  (`tone: 'warn'`) or sensor error (`tone: 'bad'`). `text` describes the state and `facts` can show values such
+  as the temperature offset in its place.
+  `sinceText` is the hub's "2 h" so the page does not need the app's clock.
+- **`checks`**: one cell per area with pass/fail, `passed/total`, the last run and a one-line `text` (the failure, or
+  why it waits). A cell with `tab` links there. The header sums `passed/total` over cells that ran (`pass`, `fail`,
+  `running`) and have a total; `blocked` and `idle` cells have missions but no result yet, so they do not count. **(round 3)**
+
+#### Weather Station (`GET /api/app/weather-station`)
+
+Weather Station is a fictional app in the page preview. Its tabs show invented sensor readings and exercise the
+same panel types used by installed apps.
+
+| tab | panels |
+|---|---|
+| Overview | `kv` Current readings and Station balance, `status` Temperature sensor, `checks` Sensor checks |
+| Sensors | `kv` Sensor details, including a copyable station ID |
+| Sampling | `form` Sampling request with a daily readings meter |
+| Alerts | `kv` Rain gauge status, linked from Home and the failing check |
+
+Temperature sensor states can expose one action each.
+
+| state | label | action |
+|---|---|---|
+| `disconnected` | Sensor disconnected | Pair sensor (`weather_pair_sensor`) |
+| `pairing` | Pairing… | — |
+| `ready` | Ready to calibrate | Calibrate sensor (`weather_calibrate_sensor`, confirms 2.50 USD, disabled below that balance) |
+| `calibrating` | Calibrating… | — |
+| `calibrated` | Calibrated | Disconnect sensor (`weather_disconnect_sensor`, plain confirmation) |
+| `expired` | Calibration expired | Calibrate sensor |
+| `fault` | Sensor error | — |
+
+The app's `status` contains `{ mode, balance, temperature }`. On Home, `keyNumber` shows checks passed out of checks
+run. Its `label` is the calibration state and `segments` show each sensor check.
+
+### `POST /api/app/:id/start` → `{ ok, message }`
+
+Answers at once; progress arrives as `state` events (`phase: "Starting"`, then `running: true`).
+
+### `POST /api/app/:id/stop` `{ force? }` → `{ ok, message }`
+
+If the stop guard fails: `409 { ok: false, blocked: true, guard: "no unfinished trades", canForce: false, message }`.
+**(added)** `blocked`, `guard`, `canForce`. The page shows `message` next to the Stop button.
+
+### `POST /api/app/:id/settings` `{ autostart?, moneyApproval?, hold? }` → `{ ok, settings }` (added)
+
+### `POST /api/app/:id/call` `{ tool, args, confirm? }` → `{ ok, message }` (added)
+
+Runs one app tool through the gateway. For a declared action the tool and arguments must match the current panel.
+A `disabled` action answers `409` with its reason. A plain confirmation sends `confirm: true`. A money action must
+be declared with `money` and send the matching amount and unit, for example `confirm: { value: "2.50", unit: "USD" }`.
+An amount mismatch returns `409 { ok: false, message: "Confirm 2.50 USD first." }`. The inline confirmation satisfies
+the user's approval for a page action and Activity records the confirmed amount. Money calls initiated through the
+agent connector use `moneyApproval`. The page reloads the app detail right after a call.
+
+## Activity
+
+### `GET /api/activity?kind=&appId=&limit=`
+
+`kind` may be a comma list. Newest first.
+
+```jsonc
+[{ "at": "ISO", "appId": "intercom-dex" | null, "kind": "agent"|"user"|"money"|"finding"|"update"|"security"|"app",
+   "text": "plain sentence", "agent": "Claude Code", "amount": "61.25 USDC" }]
+```
+
+**(added)** `app` kind (the app did it by itself), optional `amount`, `appId` query filter.
+
+## Library and sources
+
+- `GET /api/library` → `[{ id, name, description, version, trust, sourceId, publisher, installed }]` (`publisher` added)
+- `GET /api/sources` → `[{ id, name, url, trust, builtIn, count }]`
+- `POST /api/sources { url }` → `{ ok, source }`; `400 { message }` for an unusable URL
+- `DELETE /api/sources/:id` → `{ ok }` **(added)**; built-in sources cannot be removed
+
+## Installs and updates
+
+The page never installs anything. The agent drives `hub_install_plan` → `hub_security_scan` → `hub_submit_review`;
+the page shows progress and sends the user's OK.
+
+### `GET /api/installs/:stagingId`
+
+```jsonc
+{
+  "stagingId": "stg_…", "id": "pixel-oracle", "name": "pixel-oracle", "kind": "install" | "update",
+  "version": "0.3.1", "from": "0.1.17",                 // from: updates only
+  "step": "fetch" | "scan" | "review" | "confirm" | "start" | "done" | "failed",   // (added)
+  "trust": "community",
+  "manifest": { "id", "name", "version", "publisher", "description" },
+  "fetch": { "status": "done", "summary": "Checksum matches the release. Publisher key seen for the first time." },  // (added)
+  "permissions": { "network": [], "secrets": ["labels"], "money": false, "moneyTools": [], "files": [], "installScripts": [] },
+  "scan": { "status": "running" | "pass" | "warn" | "fail", "packages": 318,
+            "findings": [{ "severity": "info" | "warn" | "fail", "rule": "network.undeclared",
+                           "title": "Talks to a server it does not declare: cdn.pxl-assets.io",   // (added) plain words
+                           "file": "src/thumbs.js", "line": 41, "evidence": "…" }] },
+  "review": { "verdict": "pass" | "warn" | "fail", "agent": "Claude Code", "summary": "…",
+              "findings": [{ "severity", "title", "file", "line" }] },
+  "ready": true                                          // scan done, review in, nothing failed
+}
+```
+
+### `POST /api/installs/:stagingId/confirm { acceptWarnings }` → `{ ok, message }`
+
+The user's click. `409` unless `ready`; `409` if there are warnings and `acceptWarnings` is not true. Progress
+(`start` → `done`) arrives as `install` events. Same endpoint for updates.
+
+### `GET /api/updates` → `[{ id, name, from, to, security, breaking, notes, compat }]`
+
+`notes` **(changed)** is a list: `[{ kind: "security" | "new" | "fix" | "breaking", text }]`. `breaking` is `false` or
+a sentence. `compat` **(added)** is one sentence. The hub release has `kind: "hub"` and appears first, followed by security updates.
+A queued hub release has status `waiting` or `switching`. A waiting release also lists its blockers in `waitingFor`.
+An incompatible app update includes `requiresAgentHub` and an applicable `hubUpdate` when available.
+
+### `POST /api/updates/agent-hub/plan` → `{ stagingId }`
+
+Verifies and stages the signed AgentHub release. The owner approves it through the same install confirmation endpoint.
+
+### `POST /api/updates/:id/hold` · `POST /api/updates/:id/skip` → `{ ok }`
+
+## Agent hand-off
+
+- `POST /api/inbox { appId?, text }` → `{ ok, id }`: queued for the agent (`hub_inbox`). With no agent connected the page
+  shows the request as one short line to paste into a new agent chat (`Use AgentHub to install <id>`, `Use AgentHub: <text>`).
+- `GET /api/inbox` → `[{ id, at, appId, text }]` **(added)**, `DELETE /api/inbox/:id` **(added)**.
+- `GET /api/prompt?action=install|update|uninstall&id=` → `{ text }` (`id` **added**), e.g. `Install RESET with AgentHub.`
+- `GET /api/connect` → `[{ agent, command, note }]` **(added)**: the one-line connect command per agent for the Agents view.
+  The hub owns these so they stay right as agents change their CLIs.
+
+## Money approvals
+
+- `GET /api/approvals` → `[{ id, appId, tool, summary, amount: { value: "250", unit: "TNK" }, at }]`
+  (`amount` **structured**, `at` **added**)
+- `POST /api/approvals/:id { approve: bool }` → `{ ok, message }`
+
+## Events — `GET /api/events?token=` (SSE)
+
+| event | data |
+|---|---|
+| `state` | the full `/api/state` body; sent on connect and on every change |
+| `activity` | one new activity entry |
+| `install` | the full `/api/installs/:stagingId` body on every step change |
+| `update` | `{}` — refetch `/api/updates` |
+| `approval` | `{ id, done? }` — refetch `/api/approvals` |
+
+The page reconnects with backoff (1 s → 15 s) and shows "Lost the hub. Reconnecting…" meanwhile.
+
+## Dev-only (mock)
+
+`POST /api/dev/stage/:libraryId` creates an install staged up to "Your OK" at once (screenshots). Not part of the hub.
+`POST /api/dev/weather-station { mode?, balance? }` sets the fictional sensor state and balance for screenshots and
+the flow test.
+`POST /api/dev/agents { connected, count?, drop? }` disconnects every agent, or connects them again (only the first
+`count`); connected agents pick up the inbox. `drop` empties the inbox first (screenshots and the flow test).

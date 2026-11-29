@@ -1,0 +1,584 @@
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, readdir, realpath, rename, rm } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { run } from '../exec.mjs';
+import { requireManifest } from '../manifest/validate.mjs';
+import { checkCompatibility, HubCompatibilityError, unmetHubRequirement } from '../manifest/compatibility.mjs';
+import { satisfiesNodeRange } from '../manifest/node-range.mjs';
+import { compareVersions } from '../manifest/semver.mjs';
+import { binaryAsset, stageBinary } from '../runtime/binary.mjs';
+import { installContainer, removeContainer, selectContainerEngine } from '../runtime/container.mjs';
+import { selectNode } from '../runtime/node.mjs';
+import { installPython, planPython } from '../runtime/python.mjs';
+import { findTool, pythonCandidates } from '../runtime/tools.mjs';
+import { runtimeReview } from '../instructions.mjs';
+import { ensureHome } from '../paths.mjs';
+import { SourceStore } from '../sources/index.mjs';
+import { readJson, StateStore, writeJsonAtomic } from '../state.mjs';
+import { pageScan, summarizeScan } from '../security/report.mjs';
+import { readReview, requireGate, saveReview } from '../security/review.mjs';
+import { maskEvidence } from '../security/rules.mjs';
+import { scan as scanRelease } from '../security/scan.mjs';
+import { applyKnownFindings } from '../security/known.mjs';
+import { HUB_ID, hubUpdateView, publisherChanged, scheduleUpdates, selectHubUpdate, trustedHubRelease,
+  UpdateTracker, updateView } from '../updates/index.mjs';
+import { requireHubApproval } from '../updates/hub.mjs';
+import { stageRelease } from './archive.mjs';
+import { releaseVars, runInstallChecks } from './checks.mjs';
+import { installDependencies, packageInventory, runApprovedScripts } from './npm.mjs';
+import { inside, treeSnapshot } from './tree.mjs';
+
+const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url))).version;
+const STAGING_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const APP_ID = /^[a-z0-9-]{2,40}$/;
+const get = (entries, id) => Object.hasOwn(entries, id) ? entries[id] : undefined;
+const refused = result => result === false || result?.ok === false || result?.success === false;
+const wasRunning = result => result === true || result?.running === true || result?.status === 'running' || result?.status === 'attached';
+const settingsFrom = (release, current) => release && current ? {
+  ...release, hold: current.hold ?? false, skip: current.skip ?? [], settings: current.settings ?? release.settings,
+} : release;
+
+const CHECKLIST = [
+  'Read the scan findings and the install scripts named in the staged packages.',
+  'Check which files the code reads or writes and where it sends network requests.',
+  'Check startup commands, executable files, and access to wallets or credentials.',
+  'Name every warning rule in checked, include file and line references, then ask the user to confirm.',
+];
+
+async function exists(path) {
+  try { return await lstat(path); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+function manifestDiff(before, after) {
+  const compare = key => JSON.stringify(before[key]) !== JSON.stringify(after[key]);
+  const sections = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter(key => !['version', 'description', 'source'].includes(key) && compare(key)).sort();
+  return { sections, permissionsChanged: sections.includes('permissions'), checksChanged: sections.includes('install') };
+}
+
+export class InstallService {
+  #tail = Promise.resolve();
+  #checkedUpdates = false;
+
+  constructor({
+    paths, state, sources, activity, supervisor, now = Date.now, fetch = globalThis.fetch,
+    offline = false, execute = run, hubVersion = VERSION, hubUpdater, node = process.execPath,
+    nodeVersion = process.versions.node, archiveLimits,
+    toolFinder = findTool, availablePython = pythonCandidates,
+  } = {}) {
+    this.paths = ensureHome(paths);
+    this.state = state ?? new StateStore(this.paths);
+    this.sources = sources ?? new SourceStore({ paths: this.paths, fetch, activity });
+    this.activity = activity;
+    this.supervisor = supervisor;
+    this.now = now;
+    this.fetch = this.sources.fetch ?? fetch;
+    this.offline = offline;
+    this.execute = execute;
+    this.hubVersion = hubVersion;
+    this.hubUpdater = hubUpdater;
+    this.node = node;
+    this.nodeVersion = nodeVersion;
+    this.archiveLimits = archiveLimits;
+    this.toolFinder = toolFinder;
+    this.availablePython = availablePython;
+    this.updateTracker = new UpdateTracker({ state: this.state, sources: this.sources, hubVersion });
+  }
+
+  #serial(work) {
+    const next = this.#tail.then(work);
+    this.#tail = next.catch(() => {});
+    return next;
+  }
+
+  async #log(kind, appId, text) {
+    try {
+      const entry = { kind, appId, text };
+      if (typeof this.activity === 'function') await this.activity(entry);
+      else await this.activity?.logActivity(entry);
+    } catch {}
+  }
+
+  async #active(id) {
+    if (!APP_ID.test(id)) throw new Error('Enter a valid app ID.');
+    const state = await this.state.read();
+    return { state, active: get(state.apps, id) };
+  }
+
+  async #writeEntry(id, replace) {
+    let entry;
+    const change = state => {
+      const apps = { ...state.apps };
+      entry = replace(get(apps, id));
+      if (entry) apps[id] = entry;
+      else delete apps[id];
+      return { ...state, apps };
+    };
+    if (typeof this.state.update === 'function') await this.state.update(change);
+    else await this.state.write(change(await this.state.read()));
+    return entry;
+  }
+
+  #staging(stagingId) {
+    if (typeof stagingId !== 'string' || !STAGING_ID.test(stagingId)) throw new Error('The staged release ID is invalid.');
+    return join(this.paths.staging, stagingId);
+  }
+
+  async #pending(stagingId) {
+    const root = this.#staging(stagingId);
+    const pending = readJson(join(root, 'pending.json'), null);
+    if (!pending || pending.stagingId !== stagingId || typeof pending.directory !== 'string') throw new Error('The staged release could not be found.');
+    const dir = resolve(root, pending.directory);
+    if (!inside(join(root, 'release'), dir) || !inside(await realpath(root), await realpath(dir))) {
+      throw new Error('The staged release folder is invalid.');
+    }
+    requireManifest(pending.manifest);
+    return { ...pending, root, dir };
+  }
+
+  async search(query = '') {
+    const text = String(query).trim().toLowerCase();
+    const catalog = await this.sources.catalog();
+    const hubCandidate = selectHubUpdate(catalog, this.hubVersion);
+    const matches = new Map();
+    for (const release of catalog) {
+      const { id, name, description, version, kind } = release.manifest;
+      if (kind === 'hub' && !trustedHubRelease(release)) continue;
+      if (![id, name, description ?? ''].some(value => value.toLowerCase().includes(text))) continue;
+      const key = release.sourceId + '/' + id;
+      const existing = matches.get(key);
+      if (existing && compareVersions(existing.version, version) >= 0) continue;
+      const range = unmetHubRequirement(release.manifest, this.hubVersion);
+      const requiresAgentHub = range && new HubCompatibilityError(release.manifest, range, this.hubVersion).requirement;
+      const hubUpdate = requiresAgentHub && hubCandidate && !unmetHubRequirement(release.manifest, hubCandidate.manifest.version)
+        ? hubUpdateView(this.hubVersion, hubCandidate) : undefined;
+      matches.set(key, { id, name, description: description ?? '', version, sourceId: release.sourceId, trust: release.trust,
+        ...(kind === 'hub' && { kind, updateAvailable: Boolean(hubCandidate) }),
+        ...(requiresAgentHub && { requiresAgentHub, hubUpdate }),
+      });
+    }
+    return [...matches.values()].sort((a, b) => Number(b.trust === 'verified') - Number(a.trust === 'verified') ||
+      a.id.localeCompare(b.id, 'en') || a.sourceId.localeCompare(b.sourceId, 'en'));
+  }
+
+  plan(ref) {
+    return this.#serial(async () => this.#plan(await this.sources.resolve(ref, /^agent-hub(?:@|$)/.test(ref) ? 'trac' : undefined)));
+  }
+
+  async #checkCompatibility(manifest) {
+    try { checkCompatibility(manifest, this.hubVersion); }
+    catch (error) {
+      if (!(error instanceof HubCompatibilityError)) throw error;
+      await this.updates().catch(() => {});
+      const candidate = await this.updateTracker.candidate(HUB_ID);
+      if (candidate && !unmetHubRequirement(manifest, candidate.manifest.version)) {
+        error.hubUpdate = hubUpdateView(this.hubVersion, candidate);
+      }
+      throw error;
+    }
+  }
+
+  async #plan(release) {
+    const manifest = requireManifest(release.manifest);
+    const hub = manifest.kind === 'hub';
+    if (!['community', 'verified'].includes(release.trust)) throw new Error('The release has no source trust information.');
+    if (hub && !trustedHubRelease(release)) throw new Error('AgentHub updates require a verified release from the signed Trac app list.');
+    if (hub && compareVersions(manifest.version, this.hubVersion) <= 0) throw new Error('AgentHub is already on this version or newer.');
+    await this.#checkCompatibility(manifest);
+    if (hub && manifest.runtime?.node && !satisfiesNodeRange(this.nodeVersion, manifest.runtime.node)) {
+      throw new Error('Update the Node.js used to launch AgentHub to ' + manifest.runtime.node + ' first.');
+    }
+    const type = manifest.runtime?.type ?? 'node';
+    const asset = type === 'binary' ? binaryAsset(manifest) : undefined;
+    const node = selectNode(manifest, { path: this.node, version: this.nodeVersion });
+    const { active } = hub ? {} : await this.#active(manifest.id);
+    if (active && compareVersions(manifest.version, active.version) <= 0) {
+      throw new Error('This release is already installed or older than the active version. Use rollback to switch back.');
+    }
+    if (!hub && await exists(join(this.paths.apps, manifest.id, manifest.version))) {
+      throw new Error('This release is already on disk. Use rollback to switch to the previous version.');
+    }
+    const stagingId = randomUUID();
+    const root = this.#staging(stagingId);
+    await mkdir(root, { mode: 0o700 });
+    try {
+      const staged = await stageRelease(release, join(root, 'release'), { fetch: this.fetch, archiveLimits: this.archiveLimits });
+      // Check paths while the release is still data. No commands from the manifest run during planning.
+      if (!hub) releaseVars(manifest, { app: staged.dir, paths: this.paths, node, data: active?.data });
+      const npmCache = join(root, 'npm-cache');
+      const gitDependencies = [];
+      const runtimeTools = { execute: this.execute, findTool: this.toolFinder, pythonCandidates: this.availablePython };
+      const runtime = {};
+      let installed;
+      let runtimeNotes = [];
+      if (type === 'node') {
+        installed = await installDependencies(staged.dir, manifest, {
+          execute: this.execute, node, npmCache, fetch: this.fetch, gitDependencies,
+        });
+      } else if (type === 'binary') {
+        runtimeNotes = await stageBinary(manifest, asset, staged.dir, {
+          ...runtimeTools, root, fetch: this.fetch, archiveLimits: this.archiveLimits,
+        });
+      } else if (type === 'python') {
+        runtime.pythonSetup = await planPython(staged.dir, manifest, runtimeTools);
+      } else {
+        runtime.containerEngine = await selectContainerEngine(this.execute, this.toolFinder);
+      }
+      const { treeHash, files } = await treeSnapshot(staged.dir);
+      const packages = type === 'node' ? await packageInventory(staged.dir, manifest) : [];
+      const record = {
+        stagingId, directory: relative(root, staged.dir), manifest, trust: release.trust, sourceId: release.sourceId,
+        verified: staged.verified, publisherVerified: staged.publisherVerified, installed,
+        plannedTreeHash: treeHash, activeVersion: hub ? this.hubVersion : active?.version ?? null, gitDependencies, ...runtime,
+        ...(runtimeNotes.length && { runtimeNotes }),
+        knownFindings: release.trust === 'verified' ? release.knownFindings ?? [] : [],
+      };
+      writeJsonAtomic(join(root, 'pending.json'), record);
+      const publisherKeyChanged = publisherChanged(active, manifest);
+      return {
+        stagingId, manifest, trust: release.trust, sourceId: release.sourceId, stagingPath: staged.dir,
+        files: files.filter(file => !file.includes('node_modules/')),
+        installScripts: packages.filter(pkg => pkg.events.length).map(({ pkg, file, events }) => ({ name: pkg.name, file, events })),
+        ...(hub ? { kind: 'hub', verified: true, message: 'Verified the signed AgentHub release. Ask the user to confirm the update.' }
+          : { reviewChecklist: [CHECKLIST[0], ...runtimeReview[type], ...CHECKLIST.slice(1)] }),
+        permissions: manifest.permissions ?? {}, publisherKeyChanged, gitDependencies,
+        ...(runtimeNotes.length && { runtimeNotes }),
+      };
+    } catch (error) {
+      await rm(root, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  async #unchanged(stage) {
+    const snapshot = await treeSnapshot(stage.dir);
+    if (snapshot.treeHash !== stage.plannedTreeHash) throw new Error('The staged files changed. Create a new plan and review it again.');
+    return snapshot.treeHash;
+  }
+
+  scan(stagingId, options) {
+    return this.#serial(async () => {
+      const stage = await this.#pending(stagingId);
+      if (stage.manifest.kind === 'hub') throw new Error('AgentHub releases are verified through the signed app list and run their own self-check.');
+      const treeHash = await this.#unchanged(stage);
+      const scanPath = join(stage.root, 'scan.json');
+      if (options?.rule !== undefined || options?.page !== undefined) {
+        const report = readJson(scanPath, null);
+        if (report?.stagingId !== stagingId || report.treeHash !== treeHash) {
+          throw new Error('Run the security scan before opening a page of findings.');
+        }
+        return pageScan(report, options);
+      }
+      const { active, state } = await this.#active(stage.manifest.id);
+      const otherData = Object.entries(state.apps).filter(([id]) => id !== stage.manifest.id).map(([, entry]) => entry.data);
+      const result = applyKnownFindings(await scanRelease(stage.dir, stage.manifest, {
+        fetch: this.fetch, now: this.now, offline: this.offline, previousDir: active?.app, otherData,
+        gitDependencies: stage.gitDependencies,
+        selectedLock: stage.pythonSetup?.lockfile, runtimeNotes: stage.runtimeNotes,
+      }), stage.knownFindings);
+      await this.#unchanged(stage);
+      const report = { stagingId, treeHash, ...result };
+      writeJsonAtomic(scanPath, report);
+      return summarizeScan(report);
+    });
+  }
+
+  submitReview(stagingId, review) {
+    return this.#serial(async () => {
+      const stage = await this.#pending(stagingId);
+      if (stage.manifest.kind === 'hub') throw new Error('AgentHub releases are verified through the signed app list and run their own self-check.');
+      const treeHash = await this.#unchanged(stage);
+      const scan = readJson(join(stage.root, 'scan.json'), null);
+      if (scan?.stagingId !== stagingId || scan.treeHash !== treeHash) {
+        throw new Error('Run the security scan before submitting a review.');
+      }
+      return saveReview(this.paths, stage.manifest, stagingId, treeHash, review, this.now, scan);
+    });
+  }
+
+  confirm(stagingId, options = {}) {
+    return this.#serial(async () => {
+      const stage = await this.#pending(stagingId);
+      const treeHash = await this.#unchanged(stage);
+      await this.#checkCompatibility(stage.manifest);
+      if (stage.manifest.kind === 'hub') {
+        requireHubApproval(stage, options);
+        if (!this.hubUpdater) throw new Error('Start AgentHub to install this update.');
+        if (stage.activeVersion !== this.hubVersion || compareVersions(stage.manifest.version, this.hubVersion) <= 0) {
+          throw new Error('The AgentHub version changed. Check for updates again.');
+        }
+        try { return await this.hubUpdater.activate(stage); }
+        finally {
+          try { await rm(stage.root, { recursive: true, force: true }); }
+          catch { await this.#log('cleanup', HUB_ID, 'The staged AgentHub files could not be removed.'); }
+        }
+      }
+      const scan = readJson(join(stage.root, 'scan.json'), null);
+      const review = readReview(this.paths, stage.manifest);
+      requireGate({ ...stage, treeHash, scan, review, userConfirmed: options.userConfirmed, acceptWarnings: options.acceptWarnings });
+      const { active } = await this.#active(stage.manifest.id);
+      if ((active?.version ?? null) !== stage.activeVersion) throw new Error('The installed version changed. Create a new plan.');
+      const changedPublisher = publisherChanged(active, stage.manifest);
+      if (changedPublisher && options.acceptNewPublisherKey !== true) {
+        throw new Error('The publisher key changed. The user must explicitly accept the new key before updating.');
+      }
+      if ((active?.publisherKey ?? active?.manifest.publisher?.key) && !stage.publisherVerified) {
+        throw new Error('The update must prove its publisher key with a release or Trac registry signature.');
+      }
+      return this.#activate(stage, active, options);
+    });
+  }
+
+  #releaseFile(id, version) {
+    return join(this.paths.apps, id, '.releases', version + '.json');
+  }
+
+  async #start(id) {
+    const result = await this.supervisor.start(id);
+    if (refused(result) || result?.running === false || result?.status === 'stopped') throw new Error('The app did not start.');
+    return result;
+  }
+
+  async #health(id) {
+    const result = await this.supervisor.health(id);
+    if (result == null || refused(result) || result?.healthy === false || result?.running === false ||
+        ['stopped', 'unhealthy', 'failing', 'error'].includes(result?.status)) {
+      throw new Error('The app failed its health check.');
+    }
+  }
+
+  async #stop(id) {
+    const result = await this.supervisor.stop(id, {});
+    if (refused(result) || result?.running === true || result?.status === 'running') {
+      throw new Error(maskEvidence(result?.message ?? 'The app refused to stop.'));
+    }
+  }
+
+  async #activate(stage, active, options) {
+    const manifest = stage.manifest;
+    const type = manifest.runtime?.type ?? 'node';
+    const { id, version } = manifest;
+    const app = join(this.paths.apps, id, version);
+    const node = selectNode(manifest, { path: this.node, version: this.nodeVersion });
+    const vars = releaseVars(manifest, { app, paths: this.paths, node, data: options.data ?? active?.data });
+    let release = {
+      manifest, version, previous: active?.version ?? null, app, data: vars.data, source: manifest.source,
+      sourceId: stage.sourceId, trust: stage.trust, publisherKey: manifest.publisher?.key ?? null,
+      installedAt: new Date(this.now()).toISOString(), hold: active?.hold ?? false, skip: active?.skip ?? [],
+      settings: active?.settings ?? { autostart: true, moneyApproval: 'agent' },
+      ...(stage.containerEngine && { containerEngine: stage.containerEngine }),
+    };
+    if (await exists(app)) throw new Error('An application folder already exists for this version.');
+    let stopped = false, moved = false, selected = false, attemptedStart = false;
+    try {
+      const npmCache = join(stage.root, 'npm-cache');
+      if (type === 'node') {
+        await runApprovedScripts(stage.dir, manifest, { execute: this.execute, installed: stage.installed, node, npmCache });
+      } else if (type === 'container') {
+        await installContainer(release, this.execute);
+      }
+      await mkdir(join(this.paths.apps, id), { recursive: true, mode: 0o700 });
+      // Venv launchers embed absolute paths. Create them in the final version folder.
+      if (type === 'python') {
+        await rename(stage.dir, app);
+        moved = true;
+        await installPython(app, stage.pythonSetup, this.execute);
+      }
+      if (active) {
+        const running = wasRunning(await this.supervisor.status(id));
+        if (running || active.manifest.update?.whenIdle || manifest.update?.whenIdle) {
+          await this.#stop(id);
+          stopped = running;
+        }
+      }
+      if (active) writeJsonAtomic(this.#releaseFile(id, active.version), active);
+      if (!moved) {
+        await rename(stage.dir, app);
+        moved = true;
+      }
+      selected = true;
+      release = await this.#writeEntry(id, current => {
+        const next = settingsFrom(release, current);
+        writeJsonAtomic(this.#releaseFile(id, version), next);
+        return next;
+      });
+      await runInstallChecks(release, vars, { execute: this.execute });
+      attemptedStart = true;
+      await this.#start(id);
+      await runInstallChecks(release, vars, { execute: this.execute, afterStart: true });
+      await this.#health(id);
+    } catch (error) {
+      const recoveryErrors = [];
+      const recover = async action => { try { await action(); } catch (failure) { recoveryErrors.push(failure); } };
+      if (attemptedStart) await recover(() => this.#stop(id));
+      if (attemptedStart && type === 'container' && !recoveryErrors.length) {
+        await recover(() => removeContainer(release, this.execute));
+      }
+      if (selected) await recover(() => this.#writeEntry(id, current => current?.version === version ? settingsFrom(active, current) : current));
+      if (moved && !recoveryErrors.length) {
+        await recover(() => rm(app, { recursive: true, force: true }));
+        await recover(() => rm(this.#releaseFile(id, version), { force: true }));
+      }
+      if (stopped && !recoveryErrors.length) await recover(() => this.#start(id));
+      await this.#log(active && (moved || stopped) ? 'rollback' : 'install-failed', id, maskEvidence(error.message));
+      if (recoveryErrors.length) throw new Error(maskEvidence(error.message) + ' The hub could not fully restore the previous installation.');
+      throw error;
+    } finally {
+      try { await rm(stage.root, { recursive: true, force: true }); }
+      catch { await this.#log('cleanup', id, 'The staged files could not be removed.'); }
+    }
+
+    try { await this.#prune(id, [version, active?.version]); }
+    catch { await this.#log('cleanup', id, 'Older application versions could not be removed.'); }
+    this.updateTracker.forget(id);
+    this.#checkedUpdates = false;
+    await this.#log(active ? 'update' : 'install', id, manifest.name + ' ' + version + ' is running.');
+    return release;
+  }
+
+  async #prune(id, versions) {
+    const directory = join(this.paths.apps, id);
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === '.releases' || versions.includes(entry.name)) continue;
+      try { compareVersions(entry.name, entry.name); } catch { continue; }
+      const obsolete = readJson(this.#releaseFile(id, entry.name), null);
+      if (obsolete?.containerEngine) await removeContainer(obsolete, this.execute);
+      await rm(join(directory, entry.name), { recursive: true, force: true });
+      await rm(this.#releaseFile(id, entry.name), { force: true });
+    }
+  }
+
+  async updates() {
+    return this.#checkedUpdates ? this.updateTracker.pending() : this.checkUpdates();
+  }
+
+  async checkUpdates() {
+    const updates = await this.updateTracker.check();
+    this.#checkedUpdates = true;
+    return updates;
+  }
+
+  scheduleUpdates(options) { return scheduleUpdates(this, options); }
+
+  updatePlan(id) {
+    return this.#serial(async () => {
+      if (id === HUB_ID) {
+        await this.updates();
+        const candidate = await this.updateTracker.candidate(id);
+        if (!candidate) throw new Error('AgentHub is up to date.');
+        const plan = await this.#plan(candidate);
+        return { ...hubUpdateView(this.hubVersion, candidate), ...plan };
+      }
+      const { active } = await this.#active(id);
+      if (!active) throw new Error('This app is not installed.');
+      if (active.hold) throw new Error('Updates are on hold for this app.');
+      await this.updates();
+      const candidate = await this.updateTracker.candidate(id);
+      if (!candidate) throw new Error('No compatible update is available for this app.');
+      const plan = await this.#plan(candidate);
+      return { ...plan, ...updateView(active, candidate), diff: manifestDiff(active.manifest, candidate.manifest) };
+    });
+  }
+
+  rollback(id) {
+    return this.#serial(async () => {
+      const { active } = await this.#active(id);
+      if (!active?.previous) throw new Error('There is no previous version to restore.');
+      compareVersions(active.previous, active.previous);
+      const previous = readJson(this.#releaseFile(id, active.previous), null);
+      if (!previous || previous.version !== active.previous || previous.manifest?.id !== id ||
+          previous.app !== join(this.paths.apps, id, active.previous) || !(await exists(previous.app))?.isDirectory()) {
+        throw new Error('The previous version’s files are missing.');
+      }
+      requireManifest(previous.manifest);
+      await this.#checkCompatibility(previous.manifest);
+      selectNode(previous.manifest, { path: this.node, version: this.nodeVersion });
+      const running = wasRunning(await this.supervisor.status(id));
+      let restored = { ...previous, previous: active.version };
+      if (running) await this.#stop(id);
+      let switched = false, attemptedStart = false;
+      try {
+        writeJsonAtomic(this.#releaseFile(id, active.version), active);
+        switched = true;
+        restored = await this.#writeEntry(id, current => settingsFrom(restored, current));
+        attemptedStart = true;
+        await this.#start(id);
+        await this.#health(id);
+      } catch (error) {
+        let recoveryFailed = false;
+        if (attemptedStart) {
+          try { await this.#stop(id); } catch { recoveryFailed = true; }
+        }
+        if (switched) {
+          try {
+            await this.#writeEntry(id, current => current?.version === restored.version ? settingsFrom(active, current) : current);
+          } catch { recoveryFailed = true; }
+        }
+        if (running && !recoveryFailed) {
+          try { await this.#start(id); } catch { recoveryFailed = true; }
+        }
+        await this.#log('rollback-failed', id, maskEvidence(error.message));
+        if (recoveryFailed) throw new Error('The rollback failed and the hub could not restart the original version.');
+        throw error;
+      }
+      this.updateTracker.forget(id);
+      this.#checkedUpdates = false;
+      await this.#log('rollback', id, 'Restored version ' + restored.version + ' at the user’s request.');
+      return restored;
+    });
+  }
+
+  uninstall(id, { keepData = true } = {}) {
+    return this.#serial(async () => {
+      const { state, active } = await this.#active(id);
+      if (!active) throw new Error('This app is not installed.');
+      const managedData = join(this.paths.data, id);
+      if (!keepData && (resolve(active.data) !== resolve(managedData) ||
+          (await exists(managedData))?.isSymbolicLink() ||
+          Object.entries(state.apps).some(([other, entry]) => other !== id &&
+            (inside(managedData, entry.data) || inside(entry.data, managedData))))) {
+        throw new Error('This data folder is shared or outside the hub. Uninstall with keepData enabled.');
+      }
+      const running = wasRunning(await this.supervisor.status(id));
+      if (running) await this.#stop(id);
+      try {
+        if (active.containerEngine) await removeContainer(active, this.execute);
+        const previous = active.previous && readJson(this.#releaseFile(id, active.previous), null);
+        if (previous?.containerEngine) await removeContainer(previous, this.execute);
+        await this.#writeEntry(id, () => undefined);
+      }
+      catch (error) {
+        if (running) await this.#start(id);
+        throw error;
+      }
+      await rm(join(this.paths.apps, id), { recursive: true, force: true });
+      if (!keepData) await rm(managedData, { recursive: true, force: true });
+      this.updateTracker.forget(id);
+      await this.#log('uninstall', id, 'Removed ' + active.manifest.name + '.');
+      return { id, keptData: keepData };
+    });
+  }
+
+  hold(id, value) {
+    if (typeof value !== 'boolean') throw new Error('Choose whether updates are on hold.');
+    return this.#settings(id, active => ({ ...active, hold: value }));
+  }
+
+  skip(id, version) {
+    compareVersions(version, version);
+    return this.#settings(id, active => ({ ...active, skip: [...new Set([...(active.skip ?? []), version])] }));
+  }
+
+  #settings(id, update) {
+    return this.#serial(async () => {
+      if (typeof id !== 'string' || !APP_ID.test(id)) throw new Error('Enter a valid app ID.');
+      const next = await this.#writeEntry(id, active => {
+        if (!active) throw new Error('This app is not installed.');
+        return update(active);
+      });
+      this.#checkedUpdates = false;
+      return next;
+    });
+  }
+}

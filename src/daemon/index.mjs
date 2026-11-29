@@ -1,0 +1,271 @@
+import { createServer } from 'node:net';
+import { appendFileSync, chmodSync, readFileSync, rmSync, renameSync, watch, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { basename, join } from 'node:path';
+import { version } from '../version.mjs';
+import { ensureHome, hubPaths } from '../paths.mjs';
+import { createActivity } from '../activity.mjs';
+import { createKeychain } from '../secrets/keychain.mjs';
+import { createRedactor } from '../secrets/redact.mjs';
+import { Gateway, prefixedName } from '../gateway/index.mjs';
+import { Supervisor } from '../supervisor/index.mjs';
+import { createHubTools, hubPromptNames, hubToolNames } from '../tools/hub-tools.mjs';
+import { acquirePid, clearStaleSocket } from './instance.mjs';
+import { RpcError, RpcPeer } from './rpc.mjs';
+import { loadInstall, loadState } from './services.mjs';
+import { writeJsonAtomic } from '../state.mjs';
+import { listenPage } from '../page/server.mjs';
+import { createPageEvents } from '../page/events.mjs';
+import { createApprovals } from '../page/approvals.mjs';
+import { createInbox } from '../page/inbox.mjs';
+import { createPageInstalls } from '../page/installs.mjs';
+import { createPageApi } from '../page/api.mjs';
+import { hidePrivateLinks } from '../secrets/public-data.mjs';
+import { activityView } from '../page/views.mjs';
+import { HubUpdater, launchHandoff } from '../updates/hub.mjs';
+import { pendingHandoff } from '../updates/hub-launch.mjs';
+
+const ELICITATION = 'elicitation/create';
+
+export async function startDaemon({
+  paths = hubPaths(), keychain = createKeychain({ paths }), installFactory = loadInstall,
+  supervisorOptions = {}, pageOptions = {}, handoffId,
+} = {}) {
+  ensureHome(paths);
+  const release = acquirePid(paths);
+  if (!release) return undefined;
+  const redactor = createRedactor();
+  function log(message) {
+    try {
+      appendFileSync(join(paths.logs, 'hub.log'), new Date().toISOString() + ' ' + hidePrivateLinks(redactor.text(message)) + '\n', { mode: 0o600 });
+    } catch {}
+  }
+
+  let server, gateway, supervisor, watcher, install, updateSchedule, closing, starting;
+  let page, events, approvals, hubUpdater, handoff, ready, pagePublished = false;
+  const peers = new Set();
+  const agents = new Map();
+  const mutations = new Set();
+  let gatingWork = 0, epoch = 0;
+  const stopSignals = ['SIGTERM', 'SIGINT'];
+  const shutdown = () => { void close().catch(error => log(error.message)); };
+
+  function close() {
+    if (!closing) closing = (async () => {
+      for (const signal of stopSignals) process.removeListener(signal, shutdown);
+      watcher?.close();
+      updateSchedule?.stop();
+      hubUpdater?.close();
+      approvals?.close();
+      events?.close();
+      const pageClosed = page?.close();
+      const closed = new Promise(resolve => server ? server.close(resolve) : resolve());
+      for (const peer of peers) peer.close();
+      try {
+        await Promise.allSettled([...mutations]);
+        const results = await Promise.allSettled([
+          gateway?.close(), supervisor?.close(), starting, Promise.resolve().then(() => install?.close?.()),
+        ]);
+        for (const result of results) if (result.status === 'rejected') log(result.reason.message);
+        await Promise.all([closed, pageClosed]);
+        log('AgentHub stopped.');
+      } finally {
+        try {
+          if (pagePublished && !handoff && !(handoffId && pendingHandoff(paths)?.id === handoffId)) {
+            rmSync(paths.page, { force: true });
+            rmSync(paths.pageToken, { force: true });
+          }
+        } finally { release(); }
+      }
+    })();
+    return closing;
+  }
+
+  function runMutation(operation) {
+    if (closing) throw new Error('AgentHub is stopping.');
+    epoch++;
+    const mutation = Promise.resolve().then(operation);
+    mutations.add(mutation);
+    return mutation.finally(() => mutations.delete(mutation));
+  }
+
+  async function runAppWork(entry, operation) {
+    if (!entry?.manifest.update?.whenIdle) return operation();
+    epoch++;
+    gatingWork++;
+    try { return await operation(); }
+    finally { gatingWork--; }
+  }
+
+  try {
+    if (!await clearStaleSocket(paths.socket)) {
+      release();
+      return undefined;
+    }
+    const state = await loadState(paths);
+    const getEntry = id => {
+      const { apps } = state.read();
+      return Object.hasOwn(apps, id) ? apps[id] : undefined;
+    };
+    const pending = handoffId && pendingHandoff(paths);
+    const previous = pending?.id === handoffId ? pending : undefined;
+    let previousToken;
+    if (previous) {
+      try { previousToken = readFileSync(paths.pageToken, 'utf8').trim(); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    page = await listenPage({ defaultPort: previous?.pagePort ?? pageOptions.defaultPort, token: previousToken, log });
+    const redactPage = value => redactor.json(value);
+    events = createPageEvents({ log, redact: redactPage, interval: pageOptions.eventInterval });
+    const emit = (type, value) => events.emit(type, value);
+    approvals = createApprovals({ emit, redact: redactPage, timeout: pageOptions.approvalTimeout });
+    const inbox = createInbox(paths, events.changed);
+    const activity = createActivity(paths, {
+      redact: redactor.json, onAppend: row => emit('activity', activityView(row)),
+    });
+    supervisor = new Supervisor({ paths, getEntry, keychain, redactor, log, ...supervisorOptions, hubOrigin: page.origin });
+    supervisor.reattach(state.read().apps);
+    gateway = new Gateway({
+      keychain, redactor, activity, version, log, reservedTools: hubToolNames, reservedPrompts: hubPromptNames,
+    });
+    hubUpdater = new HubUpdater({
+      paths, state, supervisor, activity, changed: events.changed,
+      switchEpoch: () => closing || gatingWork || mutations.size ? undefined : epoch,
+      startSwitch(target) {
+        handoff = launchHandoff(paths, { target, pagePort: page.port });
+        shutdown();
+      },
+    });
+    install = await installFactory({ paths, state, activity, supervisor, hubUpdater, now: Date.now });
+    const synchronize = async () => {
+      // The install service selects the release in state before its startup and health checks finish.
+      if (closing || mutations.size) return;
+      try { await gateway.reconcile(state.read().apps); }
+      catch (error) { log('Could not refresh the app list. ' + error.message); }
+      events.changed();
+    };
+    const pageInstalls = createPageInstalls({ paths, state, emit, redact: hidePrivateLinks, log, mutate: operation =>
+      runMutation(operation).finally(synchronize) });
+    const tools = createHubTools({
+      supervisor, gateway, activity, state, install: () => install,
+      hubUpdateStatus: () => hubUpdater.status,
+      agents: () => [...agents.values()].map(({ name, version, pid }) => ({ name, version, pid })),
+      readInbox: inbox.read, takeInbox: inbox.take, onChange: synchronize, runMutation, pageInstalls,
+    });
+    page.setHandler(createPageApi({
+      state, supervisor, gateway, keychain, activity, install, installs: pageInstalls, inbox, approvals, events,
+      hubUpdateStatus: () => hubUpdater.status,
+      agents: () => [...agents.values()], synchronize, runAppWork, redact: redactPage, log, fetch: pageOptions.fetch,
+    }));
+    pagePublished = true;
+    const tokenFile = paths.pageToken + '.' + randomUUID() + '.tmp';
+    try {
+      writeFileSync(tokenFile, page.token + '\n', { mode: 0o600, flag: 'wx' });
+      renameSync(tokenFile, paths.pageToken);
+    } finally { rmSync(tokenFile, { force: true }); }
+    writeJsonAtomic(paths.page, { port: page.port });
+    await synchronize();
+    watcher = watch(paths.home, (_event, filename) => {
+      if (filename === null || filename === basename(paths.state)) void synchronize();
+    });
+    watcher.on('error', () => log('Could not watch the installed app list.'));
+    gateway.on('notification', method => {
+      for (const peer of agents.keys()) peer.notify(method);
+      events.changed();
+    });
+
+    server = createServer(socket => {
+      let session;
+      const peer = new RpcPeer(socket, {
+        redact: redactor.json,
+        handle: async (method, params, context) => {
+          if (method === 'hello' && !session) {
+            const { agent, pid, role, elicitation } = params;
+            if (typeof agent?.name !== 'string' || typeof agent.version !== 'string' || !Number.isSafeInteger(pid) || pid < 1) {
+              throw new RpcError(-32602, 'Send the agent name, version, and process ID.');
+            }
+            session = { name: agent.name, version: agent.version, pid, role, elicitation: elicitation === true };
+            if (role !== 'cli') {
+              const kind = /desktop|extension|vscode|cursor/i.test(session.name) ? 'extension' : 'terminal';
+              agents.set(peer, { name: session.name, version: session.version, pid, kind, connectedAt: new Date().toISOString() });
+              events.changed();
+            }
+            return { version };
+          }
+          if (!session) throw new RpcError(-32600, 'Send hello to AgentHub first.');
+          const { id, signal } = context;
+          const progress = params?._meta?.progressToken !== undefined
+            ? value => peer.notify('notifications/progress', { requestId: id, value })
+            : undefined;
+          switch (method) {
+            case 'daemon/health':
+              return { ready: ready === true && !closing, pid: process.pid, version };
+            case 'daemon/status':
+              return redactor.json({ running: true, pid: process.pid, version, ...await tools.status() });
+            case 'daemon/stop':
+              if (session.role !== 'cli') throw new RpcError(-32601, 'Use agent-hub stop.');
+              if (params.all === true) await runMutation(() => supervisor.stopAll(state.read().apps));
+              setImmediate(shutdown);
+              return { pid: process.pid };
+            case 'tools/list':
+              return { tools: [...tools.tools, ...await gateway.list('tools')] };
+            case 'tools/call': {
+              if (hubToolNames.includes(params.name)) return redactor.json(await tools.call(params, { agent: session.name }));
+              const entry = typeof params.name === 'string' && Object.values(state.read().apps).find(item =>
+                item.manifest.update?.whenIdle && params.name.startsWith(prefixedName(item.manifest, '')));
+              return runAppWork(entry, () => gateway.callTool(params, {
+                signal, progress, agent: session.name,
+                ask: (name, tool, details) => approvals.request({
+                  ...details, name, tool, signal,
+                  ask: session.elicitation ? async (_name, _tool, promptSignal, message) => {
+                    const result = await peer.request(ELICITATION, { requestId: id, message }, { signal: promptSignal });
+                    return result?.action === 'accept' && result.content?.approve === true;
+                  } : undefined,
+                }),
+              }));
+            }
+            case 'prompts/list':
+              return { prompts: [...tools.prompts, ...await gateway.list('prompts')] };
+            case 'prompts/get':
+              return hubPromptNames.includes(params.name) ? tools.getPrompt(params) : gateway.getPrompt(params, { signal, progress });
+            case 'resources/list':
+              return { resources: await gateway.list('resources') };
+            case 'resources/templates/list':
+              return { resourceTemplates: await gateway.list('resourceTemplates') };
+            case 'resources/read':
+              return gateway.readResource(params, { signal, progress });
+            default:
+              throw new RpcError(-32601, 'Unknown AgentHub method.');
+          }
+        },
+      });
+      peers.add(peer);
+      peer.once('close', () => {
+        peers.delete(peer);
+        if (agents.delete(peer)) events.changed();
+      });
+    });
+
+    for (const signal of stopSignals) process.once(signal, shutdown);
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(paths.socket, () => {
+        server.removeListener('error', reject);
+        resolve();
+      });
+    });
+    server.on('error', error => log(error.message));
+    if (process.platform !== 'win32') chmodSync(paths.socket, 0o600);
+    ready = true;
+    log('AgentHub is running.');
+    updateSchedule = install?.scheduleUpdates?.({ onError: error => log('Could not check for updates. ' + error.message) });
+    starting = Promise.allSettled(Object.entries(state.read().apps)
+      .filter(([, entry]) => entry.settings?.autostart && entry.settings?.enabled !== false)
+      .map(([id]) => supervisor.start(id).catch(error => log('Could not start ' + id + '. ' + error.message))));
+    return { close, dashboard: id => supervisor.dashboard(id) };
+  } catch (error) {
+    log(error.message);
+    await close();
+    throw error;
+  }
+}

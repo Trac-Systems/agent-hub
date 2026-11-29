@@ -1,0 +1,379 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import { getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { parseJsonOutput, run } from '../exec.mjs';
+import { evaluateExpect, expandString, getPath } from '../manifest/expand.mjs';
+import { hidePrivateLinks } from '../secrets/public-data.mjs';
+import { appSecrets } from '../secrets/keychain.mjs';
+import { containerLogs, containerStatus, startContainer, stopContainer } from '../runtime/container.mjs';
+import { capturedPath, tailLogs } from './logs.mjs';
+import { prepareCommand, runtimeVars } from './runtime.mjs';
+import { keeperPaths, launchKeeper, readKeeper } from './keeper.mjs';
+
+const backoff = failures => Math.min(60_000, 1000 * 2 ** (failures - 1));
+const isContainer = entry => entry.manifest.runtime?.type === 'container';
+const isForeground = entry => entry.manifest.run.start?.mode === 'foreground';
+const keeperIdentity = entry => JSON.stringify([entry.app, entry.data]);
+
+export class Supervisor {
+  #entries = new Map();
+  #closing = new AbortController();
+
+  constructor({ paths, getEntry, keychain, redactor, execute = run, fetch = globalThis.fetch,
+    log = () => {}, startTimeout = 120_000, stopTimeout = 45_000, pollInterval = 250, hubOrigin }) {
+    Object.assign(this, { paths, getEntry, keychain, redactor, execute, fetch, log, startTimeout, stopTimeout, pollInterval, hubOrigin });
+  }
+
+  #entry(id) {
+    if (typeof id === 'object' && id?.manifest) return id;
+    const entry = this.getEntry(id);
+    if (!entry) throw new Error(`App "${id}" is not installed.`);
+    return entry;
+  }
+
+  #record(id) {
+    if (!this.#entries.has(id)) this.#entries.set(id, {});
+    return this.#entries.get(id);
+  }
+
+  #serialize(record, operation) {
+    const result = (record.pending ?? Promise.resolve()).then(operation);
+    record.pending = result.catch(() => {});
+    return result;
+  }
+
+  async #prepare(entry, command, requireSecrets) {
+    const container = isContainer(entry);
+    const starting = command === entry.manifest.run.start;
+    const prepared = await prepareCommand(entry, command, {
+      keychain: this.keychain, redactor: this.redactor, baseEnv: container ? {} : getDefaultEnvironment(), requireSecrets,
+    });
+    delete prepared.env.AGENT_HUB_ORIGIN;
+    if (starting && this.hubOrigin) {
+      prepared.env.AGENT_HUB_ORIGIN = this.hubOrigin;
+    }
+    return prepared;
+  }
+
+  async #run(entry, command, timeoutMs = 15_000, requireSecrets = false) {
+    const { argv, ...options } = await this.#prepare(entry, command, requireSecrets);
+    return this.execute(argv, { ...options, timeoutMs });
+  }
+
+  #observeKeeper(entry, record, current, owned = false) {
+    if (!current?.pid || current.identity !== keeperIdentity(entry) || this.#closing.signal.aborted) return;
+    if (record.keeper?.token === current.token) {
+      if (owned) record.keeper.owned = true;
+      return;
+    }
+    clearTimeout(record.monitor);
+    record.keeper = { ...current, owned };
+    record.entry = entry;
+    record.wanted = true;
+    const paths = keeperPaths(this.paths, entry.manifest.id);
+    record.monitor = setInterval(() => {
+      if (readKeeper(paths)?.token === current.token) return;
+      clearInterval(record.monitor);
+      record.keeper = undefined;
+      this.#retry(record);
+    }, this.pollInterval).unref();
+  }
+
+  reattach(entries) {
+    for (const entry of Object.values(entries)) {
+      if (!isForeground(entry)) continue;
+      const { id } = entry.manifest;
+      this.#observeKeeper(entry, this.#record(id), readKeeper(keeperPaths(this.paths, id)));
+    }
+  }
+
+  async status(id, timeoutMs, { owner = false } = {}) {
+    const entry = this.#entry(id);
+    if (isContainer(entry)) {
+      const details = await containerStatus(entry, this.paths, this.execute, timeoutMs);
+      return { running: details.running, owned: false, attached: details.running, details };
+    }
+    const runStatus = entry.manifest.run.status;
+    const result = await this.#run(entry, runStatus, timeoutMs);
+    if (result.error || result.timedOut || result.truncated || result.code === null) {
+      throw new Error(`Could not check whether ${entry.manifest.name} is running.`);
+    }
+    let details;
+    if ((runStatus.json || runStatus.running) && (result.code === 0 || result.stdout.trim())) {
+      details = parseJsonOutput(result.stdout);
+    }
+    const running = runStatus.running ? Boolean(getPath(details, runStatus.running)) : result.code === 0;
+    const privatePath = entry.manifest.dashboard?.fromStatus;
+    if (!owner && privatePath && details) {
+      const parts = privatePath.split('.');
+      const key = parts.pop();
+      const object = parts.length ? getPath(details, parts.join('.')) : details;
+      if (object && Object.hasOwn(object, key)) delete object[key];
+    }
+    let keeper, owned = false;
+    if (isForeground(entry)) {
+      const { id } = entry.manifest;
+      const record = this.#record(id);
+      keeper = readKeeper(keeperPaths(this.paths, id));
+      this.#observeKeeper(entry, record, keeper);
+      if (record.keeper?.token !== keeper?.token || !keeper?.pid) keeper = undefined;
+      owned = Boolean(keeper && record.keeper.owned);
+    }
+    return { running, owned, attached: running && !owned, details: this.redactor.json(details),
+      ...(keeper && { keeperPid: keeper.keeperPid, appPid: keeper.pid }) };
+  }
+
+  isStarting(id) {
+    return Boolean(this.#entries.get(id)?.starting);
+  }
+
+  start(id) {
+    const entry = this.#entry(id);
+    const record = this.#record(entry.manifest.id);
+    const operation = this.#serialize(record, () => this.#start(entry, record));
+    record.starting = operation;
+    return operation.finally(() => {
+      if (record.starting === operation) record.starting = undefined;
+    });
+  }
+
+  async #start(entry, record) {
+    this.#closing.signal.throwIfAborted();
+    const { manifest } = entry;
+    const current = await this.status(entry);
+    if (current.running) return current;
+    const command = manifest.run.start;
+    let keeper, keeperFiles;
+    const deadline = Date.now() + this.startTimeout;
+    if (isContainer(entry)) {
+      const prepared = await prepareCommand(entry, command ?? {}, {
+        keychain: this.keychain, redactor: this.redactor, requireSecrets: true, containerStart: true,
+      });
+      delete prepared.env.AGENT_HUB_ORIGIN;
+      if (this.hubOrigin) prepared.env.AGENT_HUB_ORIGIN = this.hubOrigin;
+      this.#closing.signal.throwIfAborted();
+      await startContainer(entry, this.paths, prepared, this.execute, this.startTimeout);
+    } else if (isForeground(entry)) {
+      keeperFiles = keeperPaths(this.paths, manifest.id);
+      clearTimeout(record.timer);
+      record.timer = undefined;
+      keeper = readKeeper(keeperFiles);
+      if (!keeper?.pid) {
+        const prepared = await this.#prepare(entry, command, true);
+        const secrets = (manifest.secrets ?? []).map(({ env }) => prepared.env[env]);
+        this.#closing.signal.throwIfAborted();
+        record.entry = entry;
+        record.wanted = true;
+        try {
+          keeper = await launchKeeper(keeperFiles, { ...prepared, secrets,
+            identity: keeperIdentity(entry), logFile: capturedPath(this.paths, manifest.id),
+          }, this.#closing.signal);
+        } catch (error) {
+          this.#retry(record);
+          throw error;
+        }
+        this.#observeKeeper(entry, record, keeper, keeper.owned);
+      }
+      if (keeper.identity !== keeperIdentity(entry)) throw new Error('Another version of this app is still running.');
+      this.#observeKeeper(entry, record, keeper);
+    } else {
+      const result = await this.#run(entry, command, this.startTimeout, true);
+      if (result.code !== 0) throw this.#commandError(entry, 'start', result);
+    }
+
+    while (Date.now() < deadline) {
+      this.#closing.signal.throwIfAborted();
+      if (keeper && readKeeper(keeperFiles)?.token !== keeper.token) {
+        throw new Error(`${manifest.name} exited before it was ready.`);
+      }
+      const status = await this.status(entry, Math.min(15_000, Math.max(1, deadline - Date.now())));
+      if (isContainer(entry) && !status.running) throw new Error(`${manifest.name}’s container exited before it was ready.`);
+      if (status.running && (!isContainer(entry) || !manifest.run.health || (await this.health(entry)).ok)) {
+        // Keep backoff on crashes immediately after the command reports ready.
+        clearTimeout(record.stable);
+        record.stable = setTimeout(() => { record.failures = 0; }, 30_000).unref();
+        return status;
+      }
+      await delay(Math.min(this.pollInterval, Math.max(0, deadline - Date.now())), undefined, { signal: this.#closing.signal });
+    }
+    throw new Error(`${manifest.name} did not report that it started.`);
+  }
+
+  #retry(record) {
+    clearTimeout(record.stable);
+    if (record.timer || !record.wanted || this.#closing.signal.aborted) return;
+    record.failures = (record.failures ?? 0) + 1;
+    record.timer = setTimeout(() => {
+      record.timer = undefined;
+      this.#serialize(record, async () => {
+        if (record.wanted && !this.#closing.signal.aborted) await this.#start(record.entry, record);
+      }).catch(() => {
+        if (!record.keeper && !this.#closing.signal.aborted) this.#retry(record);
+      });
+    }, backoff(record.failures)).unref();
+  }
+
+  async stopGuard(id) {
+    const entry = this.#entry(id);
+    const guard = entry.manifest.run.stopGuard;
+    if (!guard) return { ok: true };
+    if (isContainer(entry) && !(await this.status(entry)).running) return { ok: true };
+    const result = await this.#run(entry, guard);
+    let ok = false;
+    if (result.code === 0 && !result.truncated) {
+      try { ok = !guard.expect || evaluateExpect(guard.expect, parseJsonOutput(result.stdout)); } catch {}
+    }
+    return { ok, label: guard.label };
+  }
+
+  async idleForHubUpdate(entry) {
+    if (!entry.manifest.update?.whenIdle) return true;
+    const status = await this.status(entry);
+    if (!status.running) {
+      const reported = entry.manifest.run.status?.running;
+      return !reported || getPath(status.details, reported) !== undefined;
+    }
+    if (entry.manifest.run.stopGuard) return (await this.stopGuard(entry)).ok;
+    // The signed spec 1 DEX release exposes its open trades through status.
+    return entry.manifest.id === 'intercom-dex' &&
+      Array.isArray(status.details?.trades) && status.details.trades.length === 0;
+  }
+
+  async stopAll(entries) {
+    const running = await Promise.all(Object.values(entries).map(async entry =>
+      this.isStarting(entry.manifest.id) || (await this.status(entry)).running ? entry : undefined));
+    for (const entry of running.filter(Boolean)) await this.stop(entry);
+  }
+
+  stop(id, options = {}) {
+    const entry = this.#entry(id);
+    const record = this.#record(entry.manifest.id);
+    return this.#serialize(record, () => this.#stop(entry, record, options));
+  }
+
+  async #stop(entry, record, { force = false } = {}) {
+    const { manifest } = entry;
+    const command = manifest.run.stop;
+    const forceArgv = force && command?.forceArgv;
+    const guard = await this.stopGuard(entry);
+    if (!guard.ok && !forceArgv) {
+      const label = guard.label ? ` (${guard.label})` : '';
+      throw Object.assign(new Error(`${manifest.name} cannot stop safely${label}. Try again when it is safe to stop.`), {
+        guard: guard.label, blocked: true, canForce: Boolean(command?.forceArgv),
+      });
+    }
+    const keeperFiles = isForeground(entry) ? keeperPaths(this.paths, manifest.id) : undefined;
+    const keeper = keeperFiles && readKeeper(keeperFiles);
+    this.#observeKeeper(entry, record, keeper);
+    const wanted = record.wanted;
+    record.wanted = false;
+    clearTimeout(record.timer);
+    record.timer = undefined;
+    clearTimeout(record.stable);
+    try {
+      if (isContainer(entry)) {
+        await stopContainer(entry, this.execute, this.stopTimeout);
+      } else {
+        const timeout = manifest.run.start.mode === 'background' ? this.startTimeout : undefined;
+        const result = await this.#run(entry, forceArgv ? { ...command, argv: forceArgv } : command, timeout);
+        if (result.code !== 0) throw this.#commandError(entry, 'stop', result);
+      }
+    } catch (error) {
+      record.wanted = wanted;
+      if (!record.keeper && wanted) this.#retry(record);
+      throw error;
+    }
+    if (keeper) {
+      const deadline = Date.now() + this.stopTimeout;
+      while (readKeeper(keeperFiles)?.keeperPid === keeper.keeperPid) {
+        if (Date.now() >= deadline) throw new Error(`${manifest.name} is still stopping.`);
+        await delay(Math.min(this.pollInterval, deadline - Date.now()));
+      }
+    }
+    return { running: false };
+  }
+
+  #commandError(entry, operation, result) {
+    const detail = hidePrivateLinks(this.redactor.text((result.stderr || result.stdout).trim())).slice(0, 1500);
+    return new Error(`Could not ${operation} ${entry.manifest.name}.${detail ? ' ' + detail : ''}`);
+  }
+
+  async health(id) {
+    const entry = this.#entry(id);
+    const health = entry.manifest.run.health;
+    if (!health) return { ok: (await this.status(entry)).running };
+    if (health.http) {
+      const url = expandString(health.http, runtimeVars(entry));
+      try {
+        const response = await this.fetch(url, {
+          signal: AbortSignal.timeout(5000), redirect: 'error',
+        });
+        await response.body?.cancel();
+        return { ok: response.ok };
+      } catch { return { ok: false }; }
+    }
+    const result = await this.#run(entry, health);
+    if (result.code !== 0 || result.truncated) return { ok: false };
+    try {
+      return { ok: !health.expect || evaluateExpect(health.expect, parseJsonOutput(result.stdout)) };
+    } catch { return { ok: false }; }
+  }
+
+  // Called by the owner's dashboard service, never by MCP.
+  async dashboard(id) {
+    const entry = this.#entry(id);
+    const dashboard = entry.manifest.dashboard;
+    if (!dashboard) return;
+    let link;
+    if (dashboard.ticket) {
+      const result = await this.#run(entry, { argv: dashboard.ticket });
+      if (result.code !== 0 || result.truncated) throw new Error('Could not open the dashboard.');
+      link = parseJsonOutput(result.stdout);
+    } else if (dashboard.fromStatus) {
+      const { details } = await this.status(entry, undefined, { owner: true });
+      link = { url: getPath(details, dashboard.fromStatus) };
+    } else {
+      link = { url: expandString(dashboard.url, runtimeVars(entry)) };
+    }
+    if (typeof link?.url !== 'string') throw new Error('Dashboard is unavailable.');
+    const url = URL.parse(link.url);
+    if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+        ((dashboard.ticket || dashboard.fromStatus) && !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) {
+      throw new Error('Dashboard returned an invalid link.');
+    }
+    return { url: link.url, ...(Number.isSafeInteger(link.expiresIn) && { expiresIn: link.expiresIn }) };
+  }
+
+  async logs(id, lines = 50) {
+    const entry = this.#entry(id);
+    const { manifest } = entry;
+    const command = manifest.run.logs;
+    if (isContainer(entry) && !command) {
+      this.redactor.add(await appSecrets(manifest, this.keychain, { required: false }));
+      return hidePrivateLinks(this.redactor.text(await containerLogs(entry, this.execute, lines)));
+    }
+    const vars = runtimeVars(entry);
+    if (command?.argv) {
+      const result = await this.#run(entry, command);
+      if (result.code !== 0) throw this.#commandError(entry, 'read logs for', result);
+      return hidePrivateLinks(this.redactor.text(result.stdout)).replace(/\r?\n$/, '').split(/\r?\n/).slice(-lines).join('\n');
+    }
+    const useCaptured = command?.captured || (!command && manifest.run.start?.mode === 'foreground');
+    if (!useCaptured) this.redactor.add(await appSecrets(manifest, this.keychain, { required: false }));
+    const result = await tailLogs({
+      captured: useCaptured ? capturedPath(this.paths, manifest.id) : undefined,
+      patterns: command?.files?.map(pattern => expandString(pattern, vars)),
+      cwd: vars.app, lines,
+    });
+    return hidePrivateLinks(this.redactor.text(result));
+  }
+
+  async close() {
+    this.#closing.abort(new Error('AgentHub is stopping.'));
+    await Promise.all([...this.#entries.values()].map(async record => {
+      clearInterval(record.monitor);
+      clearTimeout(record.timer);
+      clearTimeout(record.stable);
+      await record.pending;
+    }));
+  }
+}

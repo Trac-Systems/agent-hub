@@ -1,0 +1,352 @@
+{
+  "id": "intercom-gator",
+  "tools": {
+    "add_token": {
+      "status": "skipped",
+      "invoked": false,
+      "reason": "Can share discovered token pools with public peers."
+    },
+    "added_tokens": {
+      "status": "proven",
+      "invoked": true
+    },
+    "alert_remove": {
+      "status": "proven",
+      "invoked": true
+    },
+    "alert_set": {
+      "status": "proven",
+      "invoked": true
+    },
+    "alerts": {
+      "status": "proven",
+      "invoked": true
+    },
+    "announce_placement": {
+      "status": "skipped",
+      "invoked": false,
+      "reason": "Can broadcast a verified on-chain placement to public peers."
+    },
+    "briefing": {
+      "status": "proven",
+      "invoked": true
+    },
+    "candles": {
+      "status": "proven",
+      "invoked": true
+    },
+    "categories": {
+      "status": "proven",
+      "invoked": true
+    },
+    "chains": {
+      "status": "proven",
+      "invoked": true
+    },
+    "coverage": {
+      "status": "proven",
+      "invoked": true
+    },
+    "derivatives": {
+      "status": "proven",
+      "invoked": true
+    },
+    "directory": {
+      "status": "proven",
+      "invoked": true
+    },
+    "exchanges": {
+      "status": "proven",
+      "invoked": true
+    },
+    "extras": {
+      "status": "proven",
+      "invoked": true
+    },
+    "extras_quote": {
+      "status": "proven",
+      "invoked": true,
+      "scope": "Paired the original read-only quote response. Any unsigned transaction data stayed in memory."
+    },
+    "extras_receipt": {
+      "status": "proven",
+      "invoked": true,
+      "scope": "Paired the original receipt response to a nonexistent transaction hash."
+    },
+    "fear_greed": {
+      "status": "proven",
+      "invoked": true
+    },
+    "feed_post": {
+      "status": "skipped",
+      "invoked": true,
+      "reason": "Would publish a signed post on the public feed. Standalone and hub refusal matched."
+    },
+    "feed_read": {
+      "status": "proven",
+      "invoked": true
+    },
+    "focus": {
+      "status": "proven",
+      "invoked": true
+    },
+    "focus_list": {
+      "status": "proven",
+      "invoked": true
+    },
+    "follow": {
+      "status": "proven",
+      "invoked": true,
+      "scope": "Idempotent follow of the built-in official channel. Following a new peer publishes a signed event and was excluded."
+    },
+    "like": {
+      "status": "skipped",
+      "invoked": true,
+      "reason": "Would publish a signed reaction. Standalone and hub refusal matched."
+    },
+    "markets": {
+      "status": "proven",
+      "invoked": true
+    },
+    "movers": {
+      "status": "proven",
+      "invoked": true
+    },
+    "mute": {
+      "status": "proven",
+      "invoked": true
+    },
+    "new_tokens": {
+      "status": "proven",
+      "invoked": true
+    },
+    "node_status": {
+      "status": "proven",
+      "invoked": true
+    },
+    "overview": {
+      "status": "proven",
+      "invoked": true
+    },
+    "portfolio": {
+      "status": "proven",
+      "invoked": true
+    },
+    "portfolio_holding": {
+      "status": "proven",
+      "invoked": true
+    },
+    "portfolio_watch": {
+      "status": "proven",
+      "invoked": true
+    },
+    "price": {
+      "status": "proven",
+      "invoked": true
+    },
+    "profile": {
+      "status": "proven",
+      "invoked": true
+    },
+    "profile_set": {
+      "status": "skipped",
+      "invoked": true,
+      "reason": "Would broadcast an updated signed profile and directory entry. Standalone and hub refusal matched."
+    },
+    "reply": {
+      "status": "skipped",
+      "invoked": true,
+      "reason": "Would publish a signed reply on the public feed. Standalone and hub refusal matched."
+    },
+    "repost": {
+      "status": "skipped",
+      "invoked": true,
+      "reason": "Would publish a signed repost. Standalone and hub refusal matched."
+    },
+    "risk_check": {
+      "status": "skipped",
+      "invoked": true,
+      "reason": "Checking an EVM token publishes signed risk evidence. Both paths returned the same unsupported result for Bitcoin."
+    },
+    "search": {
+      "status": "proven",
+      "invoked": true
+    },
+    "sentiment": {
+      "status": "proven",
+      "invoked": true
+    },
+    "set_avatar": {
+      "status": "skipped",
+      "invoked": true,
+      "reason": "Would broadcast an updated signed profile card. Standalone and hub refusal matched."
+    },
+    "splits": {
+      "status": "proven",
+      "invoked": true
+    },
+    "token": {
+      "status": "proven",
+      "invoked": true
+    },
+    "token_markets": {
+      "status": "proven",
+      "invoked": true
+    },
+    "trending": {
+      "status": "proven",
+      "invoked": true
+    },
+    "unfollow": {
+      "status": "skipped",
+      "invoked": true,
+      "reason": "The built-in channel rejects unfollow. Changes to a real peer subscription were excluded. Standalone and hub refusal matched."
+    },
+    "watch": {
+      "status": "proven",
+      "invoked": true
+    },
+    "watchlist": {
+      "status": "proven",
+      "invoked": true
+    },
+    "why_trusted": {
+      "status": "proven",
+      "invoked": true
+    }
+  },
+  "cli": {
+    "bundle verify": {
+      "status": "proven",
+      "scope": "Ran as the hub install check."
+    },
+    "doctor": {
+      "status": "proven",
+      "scope": "The CLI verified the bundle and reached the same isolated daemon."
+    },
+    "feed": {
+      "status": "proven",
+      "scope": "The original CLI read the same daemon’s local feed."
+    },
+    "follow": {
+      "status": "proven",
+      "scope": "The original CLI and both MCP paths matched for the built-in channel."
+    },
+    "gator-social": {
+      "status": "skipped",
+      "reason": "Separate companion app. The Gator manifest connects the gator executable."
+    },
+    "help": {
+      "status": "proven",
+      "scope": "Ran the original standalone CLI against the isolated installed release."
+    },
+    "key": {
+      "status": "proven",
+      "scope": "The public identity matched the hub’s status."
+    },
+    "key export": {
+      "status": "skipped",
+      "reason": "Exports the signing key. Owner-only CLI and outside the parity run."
+    },
+    "mcp": {
+      "status": "proven",
+      "scope": "Original stdio server connected directly and through the hub."
+    },
+    "open": {
+      "status": "proven",
+      "scope": "The Gator test suite checks browser handoff and single-use sign-in."
+    },
+    "open --json --for agent-hub": {
+      "status": "proven",
+      "scope": "Owner dashboard service minted and redeemed one ticket, then rejected reuse."
+    },
+    "open --print": {
+      "status": "proven",
+      "scope": "The Gator test suite checks interactive output and non-interactive refusal."
+    },
+    "post": {
+      "status": "skipped",
+      "reason": "Would write a signed post to the public feed."
+    },
+    "price": {
+      "status": "proven",
+      "scope": "The CLI resolved the same canonical asset as MCP."
+    },
+    "root feed": {
+      "status": "skipped",
+      "reason": "Standalone root owner maintenance command. No Hub command is defined."
+    },
+    "root patch": {
+      "status": "skipped",
+      "reason": "Requires the root signing key."
+    },
+    "root publish": {
+      "status": "skipped",
+      "reason": "Requires the root signing key and would publish a root update."
+    },
+    "search": {
+      "status": "proven",
+      "scope": "The CLI resolved a real Bitcoin query against the same daemon."
+    },
+    "start": {
+      "status": "proven",
+      "scope": "Started by the hub after local review."
+    },
+    "status": {
+      "status": "proven",
+      "scope": "Used by the hub to report readiness and ownership."
+    },
+    "stop": {
+      "status": "proven",
+      "scope": "Stopped cleanly through the hub."
+    },
+    "version": {
+      "status": "proven",
+      "scope": "The original CLI reported the staged release version."
+    },
+    "version --latest": {
+      "status": "skipped",
+      "reason": "Calls GitHub to check a later published release."
+    }
+  },
+  "dashboard": {
+    "owner sign-in": {
+      "status": "proven",
+      "scope": "Loopback one-time ticket through the hub owner service."
+    },
+    "embedded view": {
+      "status": "skipped",
+      "reason": "The app sends a frame-ancestors none policy. Browser integration is outside the non-visual test."
+    },
+    "market and intelligence views": {
+      "status": "skipped",
+      "reason": "Browser-level market lists, token views, search, charts and source-health views were outside the non-visual run."
+    },
+    "social and owner settings": {
+      "status": "skipped",
+      "reason": "Browser interaction for the feed, account profile, local lists, alerts, and settings is outside the non-visual run. Owner settings authentication was checked over HTTP."
+    }
+  },
+  "background": {
+    "foreground process": {
+      "status": "proven",
+      "scope": "The hub owns, logs, and stops the real foreground process."
+    },
+    "public P2P startup": {
+      "status": "proven",
+      "scope": "The temporary daemon ran its original public transport for the paired calls."
+    },
+    "reattach to standalone": {
+      "status": "skipped",
+      "reason": "The run used a hub-owned process."
+    },
+    "crash restart and autostart": {
+      "status": "skipped",
+      "reason": "No crash or daemon restart was induced on the public P2P node."
+    },
+    "background market, feed, storage, and bundle updates": {
+      "status": "skipped",
+      "reason": "Long-running and network-dependent behavior was outside the short public-node run."
+    }
+  }
+}

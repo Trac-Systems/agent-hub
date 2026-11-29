@@ -1,0 +1,22 @@
+{
+  "name": "agent-hub",
+  "version": "0.1.0",
+  "description": "Run and operate agent apps from one place, with the agent you already use.",
+  "type": "module",
+  "bin": {
+    "agent-hub": "bin/agent-hub.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:real": "node --test test/real/*.test.mjs",
+    "pack:desktop": "node scripts/pack-desktop.mjs"
+  },
+  "license": "MIT",
+  "private": true,
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2"
+  }
+}

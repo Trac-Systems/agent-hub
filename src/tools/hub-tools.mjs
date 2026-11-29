@@ -1,0 +1,219 @@
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
+import { reviewPrompt } from '../instructions.mjs';
+import { scanSummaryText } from '../security/report.mjs';
+
+const string = { type: 'string', minLength: 1 };
+const bool = { type: 'boolean' };
+const id = { type: 'string', pattern: '^[a-z0-9-]{2,40}$' };
+const choice = (...values) => ({ type: 'string', enum: values });
+const integer = (min, max) => ({ type: 'integer', minimum: min, maximum: max });
+const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
+const array = items => ({ type: 'array', items });
+const staged = { stagingId: string };
+const confirm = { ...staged, userConfirmed: bool, data: string,
+  acceptWarnings: { ...bool, description: 'Set only after the user explicitly accepts warnings for a community release.' } };
+
+const tools = [
+  ['status', 'Show installed apps, pending updates, connected agents, and the inbox count.', {}],
+  ['start', 'Start an app or attach to the running copy.', { id }, ['id']],
+  ['stop', 'Stop an app after checking whether it is safe to stop.', { id, force: bool }, ['id']],
+  ['logs', 'Read recent lines from an app log.', { id, lines: integer(1, 1000) }, ['id']],
+  ['activity', 'Read recent hub activity.', { limit: integer(0, 1000), kind: string }],
+  ['inbox', 'Read the hub inbox.', {}],
+  ['settings', 'Read or change an app’s autostart and money approval settings.', {
+    id, autostart: bool, moneyApproval: choice('agent', 'ask'),
+  }, ['id']],
+  ['search', 'Search the configured sources for apps. Leave the query empty to list every app.', {
+    query: { type: 'string', description: 'Words to match in the id, name or description. Empty lists all.' },
+  }],
+  ['install_plan', 'Stage an app for review before installing it.', { ref: string }, ['ref']],
+  ['security_scan', 'Scan a staged app before review or read a page of findings from its scan.', {
+    ...staged, rule: { ...string, description: 'A rule ID from the scan summary.' },
+    page: { ...integer(1, 1_000_000), description: 'Findings page, starting at 1.' },
+  }, ['stagingId']],
+  ['submit_review', 'Record the security review for this staged release with file and line evidence.', {
+    ...staged,
+    review: object({
+      verdict: choice('pass', 'warn', 'fail'), summary: string,
+      findings: array({
+        type: 'object', properties: { file: string, line: { type: 'integer', minimum: 1 }, evidence: string },
+        required: ['file', 'evidence'],
+        anyOf: [{ required: ['line'] }, { properties: { file: { pattern: ':[1-9][0-9]*$' } } }],
+      }),
+      checked: { ...array(string), minItems: 1, description: 'Include the exact rule ID of every warning group you reviewed.' },
+    }, ['verdict', 'summary', 'findings', 'checked']),
+  }, ['stagingId', 'review']],
+  ['confirm_install', 'Install the reviewed release after the user confirms.', confirm, ['stagingId']],
+  ['update_plan', 'Stage the next release for review and show what changed.', { id }, ['id']],
+  ['confirm_update', 'Update to the reviewed release after the user confirms.', {
+    ...confirm, acceptNewPublisherKey: { ...bool, description: 'Set only after the user approves a changed publisher key.' },
+  }, ['stagingId']],
+  ['rollback', 'Switch to the previously installed release.', { id }, ['id']],
+  ['uninstall', 'Uninstall an app. By default its data folder is kept.', { id, keepData: bool }, ['id']],
+  ['sources', 'List, refresh, add, or remove app sources.', {
+    action: choice('list', 'refresh', 'add', 'remove'), url: string, id: string,
+  }],
+  ['hold', 'Pause or resume update offers for an app.', { id, hold: bool }, ['id', 'hold']],
+  ['skip', 'Skip a specific app update.', { id, version: string }, ['id', 'version']],
+].map(([name, description, properties, required]) => ({
+  name: 'hub_' + name, description, inputSchema: object(properties, required),
+}));
+
+export const hubToolNames = tools.map(tool => tool.name);
+export const hubPromptNames = ['install', 'update'];
+const validator = new AjvJsonSchemaValidator();
+const validations = new Map(tools.map(({ name, inputSchema }) => [name, validator.getValidator(inputSchema)]));
+
+function response(value, compact = false) {
+  const result = Array.isArray(value) ? { items: value } : (value ?? { ok: true });
+  const structuredContent = typeof result === 'object' ? result : { value: result };
+  const text = compact && Array.isArray(structuredContent.groups) && structuredContent.counts
+    ? scanSummaryText(structuredContent) : JSON.stringify(structuredContent, null, compact ? 0 : 2);
+  return { content: [{ type: 'text', text }], structuredContent };
+}
+
+function failure(error) {
+  return { content: [{ type: 'text', text: error.message ?? String(error) }], isError: true,
+    ...(error.requirement && { structuredContent: { requiresAgentHub: error.requirement, hubUpdate: error.hubUpdate } }),
+  };
+}
+
+export function createHubTools({
+  supervisor, gateway, activity, state, install, agents, readInbox, onChange, runMutation = run => run(),
+  takeInbox = readInbox, pageInstalls, hubUpdateStatus = () => undefined,
+}) {
+  const service = async () => {
+    const instance = await install();
+    if (!instance) throw new Error('Install and update support is unavailable in this build.');
+    return instance;
+  };
+  const change = async run => {
+    try { return await runMutation(run); }
+    finally { await onChange(); }
+  };
+  const lookup = (entries, key) => {
+    if (!Object.hasOwn(entries, key)) throw new Error(`App "${key}" is not installed.`);
+    return entries[key];
+  };
+  async function status() {
+    const entries = state.read().apps;
+    const updates = async () => {
+      try { return { pending: await (await install())?.updates() ?? [] }; }
+      catch (error) { return { pending: [], updatesError: error.message }; }
+    };
+    const processes = Object.entries(entries).map(async ([id, entry]) => {
+      let process;
+      try { process = await supervisor.status(entry); }
+      catch (error) { process = { running: null, statusError: error.message }; }
+      return {
+        id, version: entry.version ?? entry.manifest.version, trust: entry.trust,
+        ...process, ...gateway.status(id),
+      };
+    });
+    const [apps, { pending, updatesError }, inbox] = await Promise.all([
+      Promise.all(processes), updates(), readInbox(),
+    ]);
+    const items = Array.isArray(pending) ? pending : pending?.items ?? [];
+    for (const summary of apps) {
+      summary.pendingUpdates = items.filter(update => (update.id ?? update.appId) === summary.id);
+    }
+    const hubUpdate = items.find(update => update.kind === 'hub');
+    const updateStatus = hubUpdateStatus();
+    return { apps, agents: agents(), inboxCount: inbox.length, ...(updatesError && { updatesError }),
+      ...((hubUpdate || updateStatus) && { hubUpdate: { ...hubUpdate, ...updateStatus } }),
+    };
+  }
+
+  const handlers = {
+    hub_status: status,
+    hub_start: ({ id }) => supervisor.start(id),
+    hub_stop: ({ id, force }) => supervisor.stop(id, { force }),
+    hub_logs: async ({ id, lines = 50 }) => ({ id, logs: await supervisor.logs(id, lines) }),
+    hub_activity: args => activity.readActivity(args),
+    hub_inbox: () => takeInbox(),
+    hub_settings: async ({ id, autostart, moneyApproval }) => {
+      const snapshot = state.read();
+      const entry = lookup(snapshot.apps, id);
+      const settings = { autostart: false, moneyApproval: 'agent', ...entry.settings };
+      if (autostart !== undefined || moneyApproval !== undefined) {
+        if (autostart !== undefined) settings.autostart = autostart;
+        if (moneyApproval !== undefined) settings.moneyApproval = moneyApproval;
+        entry.settings = settings;
+        state.write(snapshot);
+        await onChange();
+      }
+      return { id, ...settings };
+    },
+    hub_search: async ({ query = '' }) => (await service()).search(query),
+    hub_install_plan: ({ ref }) => plan(() => service().then(installer => installer.plan(ref)), { ref }),
+    hub_security_scan: ({ stagingId, rule, page }) => track('scan', async () => {
+      const instance = await service();
+      return rule === undefined && page === undefined ? instance.scan(stagingId) : instance.scan(stagingId, { rule, page });
+    }, { stagingId }),
+    hub_submit_review: ({ stagingId, review }, { agent }) =>
+      track('review', async () => (await service()).submitReview(stagingId, review), { stagingId, agent }),
+    hub_confirm_install: confirmRelease,
+    hub_update_plan: ({ id }) => plan(() => service().then(installer => installer.updatePlan(id)), { id }),
+    hub_confirm_update: confirmRelease,
+    hub_rollback: ({ id }) => change(async () => (await service()).rollback(id)),
+    hub_uninstall: ({ id, keepData = true }) => change(async () => (await service()).uninstall(id, { keepData })),
+    hub_sources: async ({ action = 'list', url, id }) => {
+      const { sources } = await service();
+      if (action === 'add') {
+        if (!url) throw new Error('Enter the source URL.');
+        return sources.add(url);
+      }
+      if (action === 'remove') {
+        if (!id) throw new Error('Enter the source ID.');
+        return sources.remove(id);
+      }
+      if (action === 'refresh') {
+        if (!id) throw new Error('Enter the source ID.');
+        return sources.refresh(id);
+      }
+      return sources.list();
+    },
+    hub_hold: async ({ id, hold }) => (await service()).hold(id, hold),
+    hub_skip: async ({ id, version }) => (await service()).skip(id, version),
+  };
+
+  function plan(run, details) {
+    return pageInstalls ? pageInstalls.plan(run, details) : run();
+  }
+
+  function track(step, run, details) {
+    return pageInstalls ? pageInstalls.track(step, run, details) : run();
+  }
+
+  async function confirmRelease({ stagingId, ...options }) {
+    const installer = await service();
+    if (pageInstalls) return pageInstalls.confirm(installer, stagingId, options);
+    if (options.userConfirmed === undefined) throw new Error('The user must explicitly confirm the installation.');
+    return change(() => installer.confirm(stagingId, options));
+  }
+
+  return {
+    tools,
+    status,
+    async call({ name, arguments: args = {} }, context = {}) {
+      const validate = validations.get(name);
+      if (!validate) throw new McpError(ErrorCode.MethodNotFound, 'Unknown hub tool.');
+      const { valid, errorMessage } = validate(args);
+      if (!valid) return failure(new Error('Check the tool arguments. ' + errorMessage));
+      try { return response(await handlers[name](args, context), name === 'hub_security_scan'); }
+      catch (error) { return failure(error); }
+    },
+    prompts: hubPromptNames.map(name => ({
+      name, description: name === 'install' ? 'Review and install an app.' : 'Review and update an app.',
+      arguments: [{ name: 'app', description: 'The app ID or install reference.', required: true }],
+    })),
+    getPrompt({ name, arguments: args }) {
+      if (!hubPromptNames.includes(name)) throw new McpError(ErrorCode.InvalidParams, 'Unknown hub prompt.');
+      if (typeof args?.app !== 'string' || !args.app.trim()) {
+        throw new McpError(ErrorCode.InvalidParams, 'Enter the app to ' + name + '.');
+      }
+      return { messages: [{ role: 'user', content: { type: 'text', text: reviewPrompt(name, args.app) } }] };
+    },
+  };
+}

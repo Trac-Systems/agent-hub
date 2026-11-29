@@ -1,0 +1,282 @@
+// Install and update sheets. The page never installs by itself: the agent does the work, the hub checks it,
+// and the user gives the final OK.
+import { html, useEffect, useState, useRef } from '../lib/html.js';
+import { useStore, toast } from '../lib/store.js';
+import { api } from '../lib/api.js';
+import { hrefFor, go } from '../lib/router.js';
+import { askAgent, getPrompt, closeOverlay, openUpdate, refreshUpdates, refreshState } from '../lib/actions.js';
+import { Icon, Glyph, Trust, Tip, Copy, Chip } from './ui.js';
+import { plural } from '../lib/format.js';
+
+const countSev = (list, sev) => (list || []).filter((f) => f.severity === sev).length;
+function scanLine(scan) {
+  const fails = countSev(scan.findings, 'fail');
+  const warns = countSev(scan.findings, 'warn');
+  if (!fails && !warns) return 'No problems found.';
+  return [fails && plural(fails, 'failure'), warns && plural(warns, 'warning')].filter(Boolean).join(', ') + '.';
+}
+
+function useStaging(id, kind) {
+  const hub = useStore((s) => s.hub);
+  const live = useStore((s) => s.installLive);
+  const ref = (hub?.installs || []).filter((i) => i.id === id && i.kind === kind).pop();
+  const [detail, setDetail] = useState(null);
+  useEffect(() => {
+    if (!ref) { setDetail(null); return; }
+    api.get(`/api/installs/${ref.stagingId}`).then(setDetail).catch(() => setDetail(null));
+  }, [ref?.stagingId, ref?.step]);
+  const fromEvent = ref && live?.[ref.stagingId];
+  return fromEvent && (!detail || fromEvent.step !== detail.step) ? fromEvent : detail;
+}
+
+export function Sheet({ label, onClose, children, cls = '' }) {
+  const el = useRef(null);
+  useEffect(() => {
+    const prev = document.activeElement;
+    const first = el.current?.querySelector('[data-autofocus]') || el.current?.querySelector('.sheet-h .x');
+    (first || el.current)?.focus();
+    return () => prev && prev.focus && prev.focus();
+  }, []);
+  const trap = (e) => {
+    if (e.key !== 'Tab') return;
+    const f = [...el.current.querySelectorAll('button:not([disabled]),a[href],input,select,[tabindex="0"]')];
+    if (!f.length) return;
+    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+  };
+  return html`<div class=${'scrim' + (cls ? ' ' + cls : '')} onClick=${onClose}></div>
+    <aside class=${'sheet' + (cls ? ' ' + cls : '')} role="dialog" aria-modal="true" aria-label=${label} ref=${el} tabindex="-1" onKeyDown=${trap}>${children}</aside>`;
+}
+
+function Step({ n, state, title, end, children }) {
+  const mark = state === 'done' ? html`<${Icon} name="check" cls="ic-sm" />` : state === 'warn' ? '!' : state === 'fail' ? html`<${Icon} name="x" cls="ic-sm" />` : state === 'now' ? '' : n;
+  return html`<li class=${'step ' + state} aria-current=${state === 'act' || state === 'now' ? 'step' : undefined}>
+    <span class="s" aria-hidden="true">${mark}</span>
+    <div><div class="st">${title}${end && html`<span class="end">${end}</span>`}</div>${children}</div>
+  </li>`;
+}
+
+// Findings in plain words; file:line and the evidence only on demand. Notes (info) fold away.
+function Findings({ items }) {
+  const [open, setOpen] = useState(-1);
+  const [notes, setNotes] = useState(false);
+  if (!items?.length) return null;
+  const main = items.filter((f) => f.severity !== 'info');
+  const info = items.filter((f) => f.severity === 'info');
+  const shown = notes ? items : main;
+  return html`<div class="sx">
+    ${shown.length > 0 && html`<div class="findings">${shown.map((f) => {
+      const i = items.indexOf(f);
+      return html`<div class=${'fnd ' + f.severity}>
+      <div class="fl"><${Icon} name=${f.severity === 'info' ? 'info' : 'alert'} cls="ic-sm" /><span>${f.title}</span>
+        ${f.file && html`<button class="link" style="font-size:12px" aria-expanded=${String(open === i)} onClick=${() => setOpen(open === i ? -1 : i)}>${open === i ? 'Hide' : 'Where'}</button>`}</div>
+      ${open === i && html`<div class="where"><div class="mono faint" style="font-size:12px;margin-bottom:6px">${f.file}:${f.line}</div>${f.evidence && html`<pre class="code">${f.evidence}</pre>`}</div>`}
+    </div>`;
+    })}</div>`}
+    ${info.length > 0 && html`<div><button class="link" style="font-size:12.5px;color:var(--muted)" onClick=${() => setNotes(!notes)}>${notes ? 'Hide notes' : `Show ${plural(info.length, 'note')}`}</button></div>`}
+  </div>`;
+}
+
+const HOST = { p2p: 'Trac peers', localhost: 'this computer' };
+function Permissions({ p }) {
+  if (!p) return null;
+  return html`<div class="perm">
+    <div><${Icon} name="globe" cls="ic-sm" /><span>Talks to ${p.network.map((n) => HOST[n] || n).join(', ')}</span></div>
+    ${p.secrets?.length > 0 && html`<div><${Icon} name="key" cls="ic-sm" /><span>Uses ${p.secrets.join(', ')} from your keychain</span></div>`}
+    <div><${Icon} name="coin" cls=${'ic-sm' + (p.money ? ' money' : '')} /><span class=${p.money ? 'money' : ''}>${p.money ? 'Can move funds. You approve each time.' : 'Cannot move funds'}</span></div>
+    ${p.installScripts?.length > 0 && html`<div><${Icon} name="file" cls="ic-sm" /><span>Runs an install script for ${p.installScripts.join(', ')}</span></div>`}
+    <div><${Icon} name="folder" cls="ic-sm" /><span>${p.files?.length ? 'Writes to ' + p.files.join(', ') : 'Writes only to its own data folder'}</span></div>
+  </div>`;
+}
+
+function HubRequirement({ requirement, offer }) {
+  return html`<div class="sheet-b">
+    <p role="status">${requirement.message}</p>
+    ${offer && html`<button class="btn pri" onClick=${() => openUpdate('agent-hub')}>Update AgentHub</button>`}
+  </div>`;
+}
+
+// Shared flow for installs and updates: steps in the body, the one main action in the footer.
+function Flow({ kind, item, staging, onDone, intro, footLeft }) {
+  const noAgent = useStore((s) => !s.hub?.agents?.length);
+  const [sent, setSent] = useState(false);
+  const [prompt, setPrompt] = useState('');
+  const [accept, setAccept] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { getPrompt(kind, item.id).then(setPrompt); }, [item.id]);
+  const s = staging;
+  const step = s?.step || 'none';
+  const at = ['none', 'fetch', 'scan', 'review', 'confirm', 'start', 'done'].indexOf(step);
+  const scanState = !s?.scan ? (step === 'scan' ? 'now' : 'todo') : s.scan.status === 'running' ? 'now' : s.scan.status === 'fail' ? 'fail' : s.scan.status === 'warn' ? 'warn' : 'done';
+  const revState = s?.review ? (s.review.verdict === 'fail' ? 'fail' : s.review.verdict === 'warn' ? 'warn' : 'done') : step === 'review' ? 'now' : 'todo';
+  // One count everywhere: warnings from the scan plus warnings from the review (info notes are not warnings).
+  const scanWarn = countSev(s?.scan?.findings, 'warn');
+  const revWarn = countSev(s?.review?.findings, 'warn');
+  const nWarn = scanWarn + revWarn;
+  const failed = s?.scan?.status === 'fail' || s?.review?.verdict === 'fail';
+  const ready = !!(s?.scan && s.scan.status !== 'running' && s.review && !failed && step === 'confirm');
+  const canOk = ready && (!nWarn || accept);
+  const verb = kind === 'update' ? 'Update' : 'Install';
+
+  const send = async () => { if (await askAgent(prompt, undefined, `Use AgentHub to ${kind} ${item.id}`)) setSent(true); };
+  const confirm = async () => {
+    setBusy(true);
+    try { await api.post(`/api/installs/${s.stagingId}/confirm`, { acceptWarnings: nWarn > 0 && accept }); }
+    catch (e) { toast(e.message, { error: true }); }
+    setBusy(false);
+  };
+
+  let action;
+  if (at === 0) {
+    action = html`<button class="btn pri" data-autofocus onClick=${send} disabled=${!prompt || sent}><${Icon} name="send" cls="ic-sm" />${sent ? 'Sent' : 'Send to agent'}</button>`;
+  } else if (step === 'done') {
+    action = html`<button class="btn pri" data-autofocus onClick=${onDone}>Open ${item.name}</button>`;
+  } else if (failed) {
+    action = html`<button class="btn" onClick=${closeOverlay}>Close</button>`;
+  } else {
+    action = html`<button class="btn pri" disabled=${!canOk || busy || at >= 5} onClick=${confirm} aria-describedby="ok-why">${at >= 5 ? (kind === 'update' ? 'Updating…' : 'Installing…') : `${verb} ${item.name}`}</button>`;
+  }
+  const why = at === 0 ? (sent ? (noAgent ? 'Waiting for an agent to connect…' : 'Waiting for your agent…') : '')
+    : at < 4 ? 'Waits for the scan and the review'
+    : ready && nWarn && !accept ? 'Accept the warnings first' : '';
+
+  return html`<div class="sheet-b">
+    ${intro}
+    <ol class="steps" aria-label=${verb + ' steps'} style="list-style:none;margin:0;padding:0">
+      <${Step} n="1" state=${at >= 2 ? 'done' : at === 1 ? 'now' : 'act'} title="Fetch" end=${at >= 2 ? (kind === 'update' ? `${s.from} → ${s.version}` : s.version) : ''}>
+        ${at === 0 && html`<div class="sd">Your agent does the ${kind}. The hub checks every step.</div>
+          <div class="sx"><${Copy} text=${prompt || '…'} prompt label="Copy" onCopied=${() => setSent(true)} />
+            <p class="note"><${Icon} name="info" cls="ic-sm" /><span>Paste it to your agent, or send it: it lands in the hub's inbox and your agent reads it at its next turn.</span></p></div>`}
+        ${at === 1 && html`<div class="sd">Downloading the pinned release and checking its signature…</div>`}
+        ${at >= 2 && html`<div class="sd">${s.fetch?.summary}</div>`}
+      <//>
+      <${Step} n="2" state=${scanState} title="Hub scan" end=${s?.scan?.packages ? plural(s.scan.packages, 'package') : ''}>
+        ${scanState === 'now' && html`<div class="sd">Checking packages, install scripts, hosts and file access. Nothing runs yet.</div>`}
+        ${s?.scan && s.scan.status !== 'running' && html`<div class="sd">${scanLine(s.scan)}</div>
+          <${Findings} items=${s.scan.findings} />`}
+      <//>
+      <${Step} n="3" state=${revState} title="Agent review" end=${s?.review?.agent || ''}>
+        ${revState === 'now' && html`<div class="sd">Your agent reads the code and reports back with file and line.</div>`}
+        ${s?.review && html`<div class="sd">${revWarn > 0 && html`<b class="wcount">${plural(revWarn, 'warning')}.</b> `}${s.review.summary}</div><${Findings} items=${s.review.findings} />`}
+      <//>
+      <${Step} n="4" state=${at >= 5 ? 'done' : failed ? 'fail' : at === 4 ? 'act' : 'todo'} title="Your OK">
+        ${failed ? html`<div class="sd" style="color:var(--bad)">Blocked. The ${s.scan.status === 'fail' ? 'scan' : 'review'} failed, so nothing from ${item.name} ran.</div>`
+          : at === 4 && html`<div class="sx"><${Permissions} p=${s.permissions} /></div>`}
+        ${at > 0 && at < 4 && html`<div class="sd">Your click, once the scan and the review are in.</div>`}
+      <//>
+      <${Step} n="5" state=${step === 'done' ? 'done' : step === 'start' ? 'now' : 'todo'} title=${kind === 'update' ? 'Switch over' : 'Start'}>
+        ${step === 'start' && html`<div class="sd">Running install checks and the first start…</div>`}
+        ${step === 'done' && html`<div class="sd" style="color:var(--ok)">${kind === 'update' ? `${item.name} is on ${s.version}. Checks passed.` : `${item.name} is running. Checks passed.`}</div>`}
+      <//>
+    </ol>
+  </div>
+  <div class=${'sheet-f' + (ready && nWarn ? ' col' : '')}>
+    ${ready && nWarn > 0 && html`<label class="check"><input type="checkbox" checked=${accept} onChange=${(e) => setAccept(e.target.checked)} />
+      <span>I read the ${plural(nWarn, 'warning')} (${[scanWarn && `${scanWarn} from the scan`, revWarn && `${revWarn} from the review`].filter(Boolean).join(', ')}) and want to ${kind} anyway.</span></label>`}
+    <div class="row" style="width:100%">
+      ${footLeft}
+      <span class="end">${why && html`<span class="why" id="ok-why">${why}</span>`}${action}</span>
+    </div>
+  </div>`;
+}
+
+export function InstallSheet({ id }) {
+  const lib = useStore((s) => s.library);
+  const item = lib?.find((l) => l.id === id);
+  const staging = useStaging(id, 'install');
+  if (!lib) return null;
+  if (!item) return html`<${Sheet} label="Install" onClose=${closeOverlay}><div class="sheet-b"><p>Unknown app “${id}”.</p></div><//>`;
+  if (item.kind === 'hub') return html`<${HubUpdateSheet} />`;
+  const requirement = staging?.requiresAgentHub ?? item.requiresAgentHub;
+  return html`<${Sheet} label=${'Install ' + item.name} onClose=${closeOverlay}>
+    <div class="sheet-h"><${Glyph} id=${item.id} name=${item.name} size="lg" />
+      <div><h2>Install ${item.name}</h2><div class="sub"><span class="mono">${item.version}</span><span>·</span><${Trust} trust=${item.trust} /><span>·</span><span>${item.publisher}</span></div></div>
+      <button class="btn ghost icon x" aria-label="Close" onClick=${closeOverlay}><${Icon} name="x" /></button></div>
+    ${requirement ? html`<${HubRequirement} requirement=${requirement} offer=${staging?.hubUpdate ?? item.hubUpdate} />` : html`<${Flow} kind="install" item=${item} staging=${staging} onDone=${() => { closeOverlay(); go(hrefFor.app(item.id).slice(1)); }}
+      intro=${item.trust === 'community' && html`<div class="note" style="color:var(--warn)"><${Icon} name="globe" cls="ic-sm" /><span>Community app, not reviewed by Trac. You can accept warnings, never failures.</span></div>`}
+      footLeft=${html`<${Tip} text="You can close this sheet. The install keeps going and shows up here again." pos="start" />`} />`}
+  <//>`;
+}
+
+const NOTE = { security: ['Security', 'bad'], new: ['New', 'ok'], fix: ['Fix', ''], compat: ['Compat', ''], breaking: ['Breaking', 'warn'] };
+
+export function UpdateSheet({ id }) {
+  return id === 'agent-hub' ? html`<${HubUpdateSheet} />` : html`<${AppUpdateSheet} id=${id} />`;
+}
+
+function HubUpdateSheet() {
+  const hub = useStore((s) => s.hub?.hub);
+  const staging = useStaging('agent-hub', 'update');
+  const [busy, setBusy] = useState(false);
+  const update = hub?.update;
+  const queued = update?.status || ['start', 'waiting', 'switching'].includes(staging?.step);
+  const ready = staging?.step === 'confirm' && staging.ready && update?.to === staging.version;
+  let status = 'AgentHub is up to date.';
+  if (update) {
+    if (update.status) status = update.message;
+    else if (staging?.step === 'failed') status = staging.message;
+    else if (queued) status = staging?.message || 'Running the AgentHub self-check…';
+    else if (ready) status = 'Signed release verified. Confirm to switch versions.';
+    else status = 'AgentHub will download and verify the signed release. Running apps and your agent session stay connected.';
+  }
+  const action = async () => {
+    setBusy(true);
+    try {
+      if (ready) await api.post(`/api/installs/${staging.stagingId}/confirm`, {});
+      else await api.post('/api/updates/agent-hub/plan', {});
+      await refreshState();
+    } catch (error) { toast(error.message, { error: true }); }
+    finally { setBusy(false); }
+  };
+  return html`<${Sheet} label="Update AgentHub" onClose=${closeOverlay}>
+    <div class="sheet-h"><${Glyph} id="agent-hub" name="AgentHub" size="lg" />
+      <div><h2>Update AgentHub</h2><div class="sub">${hub?.version}${update?.to && ` → ${update.to}`}</div></div>
+      <button class="btn ghost icon x" aria-label="Close" onClick=${closeOverlay}><${Icon} name="x" /></button>
+    </div>
+    <div class="sheet-b">
+      ${update?.notes.map(note => html`<p>${note.text}</p>`)}
+      <p role="status">${status}</p>
+    </div>
+    ${update && !queued && html`<div class="sheet-f"><button class="btn pri" data-autofocus disabled=${busy || staging?.step === 'fetch'} onClick=${action}>
+      ${ready ? 'Update AgentHub' : 'Verify release'}</button></div>`}
+  <//>`;
+}
+
+function AppUpdateSheet({ id }) {
+  const hub = useStore((s) => s.hub);
+  const updates = useStore((s) => s.updates);
+  const u = updates.find((x) => x.id === id);
+  const h = hub?.apps.find((x) => x.id === id);
+  const staging = useStaging(id, 'update');
+  useEffect(() => { refreshUpdates(); }, []);
+  if (!h) return null;
+  const act = async (what) => {
+    try {
+      await api.post(`/api/updates/${id}/${what}`);
+      toast(what === 'skip' ? `Skipped ${u.to}` : `Holding ${h.name} on ${u.from}`);
+      refreshUpdates(); refreshState(); closeOverlay();
+    } catch (e) { toast(e.message, { error: true }); }
+  };
+  const notes = u ? [...u.notes].sort((a, b) => (a.kind === 'security' ? -1 : b.kind === 'security' ? 1 : 0)) : [];
+  const header = html`<div class="sheet-h"><${Glyph} id=${h.id} name=${h.name} size="lg" />
+      <div><h2>Update ${h.name}</h2><div class="sub"><span class="ver"><span class="from">${u?.from || staging?.from || h.version}</span>→<span>${u?.to || staging?.version || ''}</span></span>${u?.security && html`<${Chip} tone="bad" icon="shield">Security fix<//>`}</div></div>
+      <button class="btn ghost icon x" aria-label="Close" onClick=${closeOverlay}><${Icon} name="x" /></button></div>`;
+  if (!u && !staging) {
+    return html`<${Sheet} label=${'Update ' + h.name} onClose=${closeOverlay}>${header}<div class="sheet-b"><p class="faint">${h.name} is up to date.</p></div><//>`;
+  }
+  const requirement = staging?.requiresAgentHub ?? u?.requiresAgentHub;
+  if (requirement) return html`<${Sheet} label=${'Update ' + h.name} onClose=${closeOverlay}>
+    ${header}<${HubRequirement} requirement=${requirement} offer=${staging?.hubUpdate ?? u?.hubUpdate} /><//>`;
+  const intro = u && !staging ? html`<section aria-label="What changes" class="stack-sm">
+      <div class="sec-title">What changes</div>
+      <div class="notes">${notes.map((n) => html`<div><${Chip} tone=${NOTE[n.kind]?.[1]}>${NOTE[n.kind]?.[0] || n.kind}<//><span>${n.text}</span></div>`)}
+        <div><${Chip} tone=${u.breaking ? 'warn' : ''}>${u.breaking ? 'Breaking' : 'Compat'}<//><span>${u.breaking ? u.breaking : u.compat || 'Nothing breaks.'}</span></div></div>
+      <p class="note"><${Icon} name="info" cls="ic-sm" /><span>${u.from} stays on disk. If the checks fail, the hub switches back by itself.</span></p>
+      <div class="sec-title" style="margin-top:8px">Steps</div>
+    </section>` : null;
+  return html`<${Sheet} label=${'Update ' + h.name} onClose=${closeOverlay}>
+    ${header}
+    <${Flow} kind="update" item=${h} staging=${staging} intro=${intro} onDone=${() => { closeOverlay(); go(hrefFor.app(h.id).slice(1)); }}
+      footLeft=${u && !staging && html`<button class="btn ghost sm" onClick=${() => act('hold')}>Hold</button><button class="btn ghost sm" onClick=${() => act('skip')}>Skip ${u.to}</button>`} />
+  <//>`;
+}
