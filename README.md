@@ -25,8 +25,8 @@ Paste this into your agent (Claude Code, Codex, or any agent that can run shell 
 Install AgentHub from https://github.com/Trac-Systems/agent-hub. Use the latest GitHub release:
 download its source archive, check it against the SHA-256 in the release notes, unpack it into
 ~/agent-hub (keep that folder) and read the code before you run it. Needs Node 22.13 or newer.
-In that folder run npm ci --ignore-scripts, then "node bin/agent-hub.mjs start" and
-"node bin/agent-hub.mjs doctor". Connect it to this agent: run the command printed by
+In that folder run npm ci --ignore-scripts and npm link --ignore-scripts (so the agent-hub
+command works in every terminal), then "agent-hub start" and "agent-hub doctor". Connect it to this agent: run the command printed by
 "node bin/agent-hub.mjs connect <claude|codex|desktop>" (pick the one I am using; for Claude
 Desktop add the printed server to its configuration). Then open the AgentHub page with
 "node bin/agent-hub.mjs open". Finally, ask me
