@@ -26,9 +26,24 @@ export async function registryReleases(source, { fetch, publicKey = PINNED_TRAC_
   return (await remoteRegistry(source, { fetch, publicKey })).releases;
 }
 
+// GitHub caches each "latest/download" file on its own, so right after a list release the index and its signature
+// can come from different releases. Resolve the latest release tag once, then read both files from that tag.
+const LATEST = /^\/([\w.-]+)\/([\w.-]+)\/releases\/latest\/download\/([^/]+)$/;
+
+async function pinLatest(url, fetch) {
+  const match = url.hostname === 'github.com' && LATEST.exec(url.pathname);
+  if (!match) return url;
+  const response = await fetch(`https://github.com/${match[1]}/${match[2]}/releases/latest`,
+    { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(registryTimeout) });
+  await response.body?.cancel();
+  const tag = /\/releases\/tag\/([^/?#]+)$/.exec(new URL(response.headers.get('location') ?? '', url).pathname)?.[1];
+  if (!tag) throw new Error('The latest Trac registry release could not be found.');
+  return new URL(`/${match[1]}/${match[2]}/releases/download/${tag}/${match[3]}`, url);
+}
+
 export async function remoteRegistry(source, { fetch, publicKey = PINNED_TRAC_KEY }) {
   if (!publicKey) throw new Error('The public key for the Trac registry has not been configured.');
-  const indexUrl = httpsUrl(source.url);
+  const indexUrl = await pinLatest(httpsUrl(source.url), fetch);
   const [bytes, signature] = await Promise.all([
     download(fetch, indexUrl, { maxBytes: METADATA_LIMIT, timeoutMs: registryTimeout }),
     download(fetch, new URL(source.signatureUrl ?? 'index.json.sig', indexUrl), { maxBytes: 1024, timeoutMs: registryTimeout }),

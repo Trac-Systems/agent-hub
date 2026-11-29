@@ -215,6 +215,13 @@ test('the original DEX status holds a hub update until it reports idle', async t
   assert.equal(await supervisor.idleForHubUpdate(dex), false);
   details = { running: true, trades: [] };
   assert.equal(await supervisor.idleForHubUpdate(dex), true);
+  // Finished trades stay in the status list; only an unfinished one holds the update.
+  details = { running: true, trades: [{ phase: 'complete' }, { phase: 'aborted' }, { phase: 'refunded' }] };
+  assert.equal(await supervisor.idleForHubUpdate(dex), true);
+  details = { running: true, trades: [{ phase: 'complete' }, { phase: 'locked' }] };
+  assert.equal(await supervisor.idleForHubUpdate(dex), false);
+  details = { running: true, openTrades: 0, trades: [{ phase: 'locked' }] };
+  assert.equal(await supervisor.idleForHubUpdate(dex), true);
   details = { running: false };
   assert.equal(await supervisor.idleForHubUpdate(dex), true);
 });

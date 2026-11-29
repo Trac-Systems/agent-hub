@@ -14,6 +14,8 @@ const isContainer = entry => entry.manifest.runtime?.type === 'container';
 const isForeground = entry => entry.manifest.run.start?.mode === 'foreground';
 const keeperIdentity = entry => JSON.stringify([entry.app, entry.data]);
 
+const FINISHED_TRADE_PHASES = new Set(['complete', 'refunded', 'lost', 'published', 'expired', 'aborted']);
+
 export class Supervisor {
   #entries = new Map();
   #closing = new AbortController();
@@ -233,9 +235,12 @@ export class Supervisor {
       return !reported || getPath(status.details, reported) !== undefined;
     }
     if (entry.manifest.run.stopGuard) return (await this.stopGuard(entry)).ok;
-    // The signed spec 1 DEX release exposes its open trades through status.
-    return entry.manifest.id === 'intercom-dex' &&
-      Array.isArray(status.details?.trades) && status.details.trades.length === 0;
+    // The signed spec 1 DEX release lists every trade it remembers in status, finished ones included.
+    // Only unfinished trades hold a hub update (background apps keep running across it anyway).
+    if (entry.manifest.id !== 'intercom-dex') return false;
+    if (Number.isInteger(status.details?.openTrades)) return status.details.openTrades === 0;
+    return Array.isArray(status.details?.trades) &&
+      status.details.trades.every(trade => FINISHED_TRADE_PHASES.has(trade?.phase));
   }
 
   async stopAll(entries) {
