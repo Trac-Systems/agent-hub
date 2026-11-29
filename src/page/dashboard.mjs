@@ -3,19 +3,25 @@ import { httpError } from './server.mjs';
 
 const localHost = host => ['127.0.0.1', 'localhost', '[::1]'].includes(host);
 const lifetime = 60_000;
+const probeTimeout = 10_000;
+// A busy app (for example a node catching up after a restart) can answer slowly. Keep the last answer per
+// dashboard and hub origin so one slow probe does not replace a working frame with the fallback text.
+const framing = new Map();
 
 async function canFrame(url, origin, fetch) {
   if (url.protocol !== 'http:' || url.hostname === '[::1]') return false;
+  const key = url.origin + ' ' + origin;
   try {
     // Neither the path nor the query of an owner sign-in link belongs in a probe.
-    const response = await fetch(new URL('/', url), { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(2000) });
+    const response = await fetch(new URL('/', url), { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(probeTimeout) });
     await response.body?.cancel();
     const policies = response.headers.get('content-security-policy')?.split(',') ?? [];
     const ancestors = policies.flatMap(policy => policy.split(';').map(value => value.trim().split(/\s+/))
       .filter(parts => parts[0].toLowerCase() === 'frame-ancestors').slice(0, 1));
-    if (ancestors.length) return ancestors.every(parts => parts.includes(origin));
-    return !response.headers.has('x-frame-options');
-  } catch { return false; }
+    const frameable = ancestors.length ? ancestors.every(parts => parts.includes(origin)) : !response.headers.has('x-frame-options');
+    framing.set(key, frameable);
+    return frameable;
+  } catch { return framing.get(key) ?? false; }
 }
 
 export function createDashboard({ supervisor, entryFor, fetch }) {

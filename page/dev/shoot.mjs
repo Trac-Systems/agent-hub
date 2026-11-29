@@ -111,7 +111,7 @@ async function sensorStates(theme) {
   for (const [index, [label, state, caption = label]] of SENSOR_STATES.entries()) {
     await setStation(state);
     await pg.goto(`${A}/?capture=${index}#t=shot`);
-    await pg.waitForSelector('.app');
+    await pg.waitForSelector('.shell');
     await pg.evaluate(route => { location.hash = route; }, stationRoute);
     const card = pg.locator('.scard.status');
     await card.locator('.lv').getByText(label, { exact: true }).waitFor();
@@ -142,7 +142,7 @@ async function checkWidths(theme) {
     const pg = await ctx.newPage();
     pg.on('pageerror', (e) => errors.push(`areas/${theme}/${w}: ${e.message}`));
     await pg.goto(`${A}/#t=shot`);
-    await pg.waitForSelector('.app');
+    await pg.waitForSelector('.shell');
     await pg.evaluate(route => { location.hash = route; }, stationRoute);
     await pg.waitForSelector('.ck-card');
     await sleep(500);
@@ -177,7 +177,7 @@ try {
       pg.on('console', (m) => { if (m.type() === 'error') errors.push(`${s.name}/${theme}: ${m.text()}`); });
       pg.on('pageerror', (e) => errors.push(`${s.name}/${theme}: ${e.message}`));
       await pg.goto(`${s.base || A}/#t=shot`);
-      await pg.waitForSelector('.app');
+      await pg.waitForSelector('.shell');
       await pg.evaluate((u) => { location.hash = u; }, s.url);
       await sleep(700);
       if (s.after) await s.after(pg);

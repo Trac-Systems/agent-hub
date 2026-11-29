@@ -85,7 +85,7 @@ p { margin: 0; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 
 /* ---------- shell ---------- */
-.app { display: grid; grid-template-columns: 244px minmax(0, 1fr); height: 100vh; }
+.shell { display: grid; grid-template-columns: 244px minmax(0, 1fr); height: 100vh; }
 .side {
   background: var(--side); border-right: 1px solid var(--line);
   display: flex; flex-direction: column; gap: 6px; padding: 14px 10px 12px; min-height: 0; overflow-y: auto;
@@ -666,7 +666,7 @@ table.t th .tip-wrap { vertical-align: -4px; margin-left: 4px; }
   .tiles, .tiles.n3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {
-  .app { grid-template-columns: 64px minmax(0, 1fr); }
+  .shell { grid-template-columns: 64px minmax(0, 1fr); }
   .side { padding: 12px 8px; align-items: stretch; }
   .brand { justify-content: center; padding: 4px 0 10px; }
   .brand b, .brand small, .nav .name, .nav .end, .nav-label, .search span, .search .kbd, .agents-chip > div:not(.stack) { display: none; }

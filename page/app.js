@@ -75,7 +75,7 @@ function App() {
     return html`<main class="lock"><div><${TracMark} cls="mark" /><h1 style="font-size:20px">Open AgentHub from your terminal</h1>
       <p class="muted">This page needs the session key the hub hands out. Run <code class="mono">agent-hub open</code> and it opens the right link.</p></div></main>`;
   }
-  return html`<div class="app">
+  return html`<div class="shell">
     <${Sidebar} />
     <main class="main" id="main"><${View} /></main>
   </div>

@@ -56,7 +56,7 @@ export async function scanOnline(entries, { fetch, now, add, npmDates = true }) 
   const byName = Map.groupBy(npmDates ? packages.filter(pkg => pkg.ecosystem === 'npm') : [], pkg => pkg.name);
   const batches = [];
   for (let i = 0; i < packages.length; i += BATCH) batches.push(packages.slice(i, i + BATCH));
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 30_000; // large apps (1000+ packages) need more than 10 s for npm publication dates
   const date = Number(new Date(now()));
   const osv = parallel(batches, 2, async (batch, timeoutMs) => {
     const queries = batch.map(({ name, version, ecosystem }) => ({ package: { ecosystem, name }, version }));
