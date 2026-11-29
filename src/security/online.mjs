@@ -97,12 +97,26 @@ export async function scanOnline(entries, { fetch, now, add, npmDates = true }) 
     }, deadline);
     if (incomplete) throw new Error('Some OSV advisories could not be scored.');
   }, deadline);
+  // Large packages (TypeScript, @solana/web3.js, @types/node) have npm records above the download limit.
+  // For those, read each version's publication date from deps.dev, which answers per version in a few hundred bytes.
+  const depsDev = async (name, version, timeoutMs) => {
+    const url = 'https://api.deps.dev/v3/systems/npm/packages/' + encodeURIComponent(name) + '/versions/' + encodeURIComponent(version);
+    const { publishedAt } = await jsonResponse(await request(fetch, url, { headers: { accept: 'application/json' }, timeoutMs }), 64 * 1024);
+    return publishedAt;
+  };
   const npm = parallel([...byName], 12, async ([name, versions], timeoutMs) => {
     const url = 'https://registry.npmjs.org/' + encodeURIComponent(name);
-    const data = await jsonResponse(await request(fetch, url, { headers: { accept: 'application/json' }, timeoutMs }));
-    if (!data.time || typeof data.time !== 'object') throw new Error('Missing publication dates.');
+    let time;
+    try {
+      const data = await jsonResponse(await request(fetch, url, { headers: { accept: 'application/json' }, timeoutMs }));
+      if (!data.time || typeof data.time !== 'object') throw new Error('Missing publication dates.');
+      time = data.time;
+    } catch (error) {
+      if (!/size limit/.test(error.message)) throw error;
+      time = Object.fromEntries(await Promise.all(versions.map(async pkg => [pkg.version, await depsDev(name, pkg.version, timeoutMs)])));
+    }
     for (const pkg of versions) {
-      const age = date - Date.parse(data.time[pkg.version]);
+      const age = date - Date.parse(time[pkg.version]);
       if (!Number.isFinite(age)) throw new Error('Missing publication date.');
       if (age >= 0 && age < 72 * HOUR) add('SEC-NPM-RECENT', pkg.lockfile, 1, name + '@' + pkg.version);
     }

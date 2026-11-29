@@ -523,3 +523,15 @@ test('publisher pin blocks a rotated key until the user explicitly accepts a sig
   const unsigned = await reviewed(service, 'fixture-app');
   await assert.rejects(service.confirm(unsigned.stagingId, CONFIRM), /prove its publisher key/);
 });
+
+test('a fresh install that never ran cleans up its folder even when the stop fails, so it can be installed again', async t => {
+  const { directory, service, supervisor, paths } = await setup(t);
+  const ref = await localApp(join(directory, 'fixture'));
+  supervisor.start = function (id) { this.calls.push(['start', id]); throw new Error('Set FIXTURE_TOKEN first.'); };
+  supervisor.stop = function (id) { this.calls.push(['stop', id]); throw new Error('The app has no config yet.'); };
+  const plan = await reviewed(service, ref);
+  await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /FIXTURE_TOKEN/);
+  await assert.rejects(stat(join(paths.apps, plan.manifest.id, plan.manifest.version)), { code: 'ENOENT' });
+  const again = await reviewed(service, ref);
+  assert.equal(again.manifest.version, plan.manifest.version);
+});

@@ -7,9 +7,14 @@ import { probeSocket } from './daemon/instance.mjs';
 import { selfTest } from './updates/self-test.mjs';
 import { satisfiesNodeRange } from './manifest/node-range.mjs';
 import { hubPaths } from './paths.mjs';
+import { readState } from './state.mjs';
 import { openPage } from './page/open.mjs';
 import { readSecret } from './secrets/input.mjs';
 import { checkSecretNames, createKeychain } from './secrets/keychain.mjs';
+
+function declaredSecrets(paths, id) {
+  try { return readState(paths).apps[id]?.manifest.secrets?.map(secret => secret.env); } catch { return undefined; }
+}
 
 const usage = 'Use agent-hub start, stop [--all], status, open [--print], mcp, connect <claude|codex|desktop>, secret set <id> <ENV>, secret remove <id> <ENV>, doctor, version, or --self-test.\nagent-hub stop stops only AgentHub. Pass --all to stop the apps too.';
 
@@ -53,6 +58,12 @@ export async function cli(argv = process.argv.slice(2), {
       checkSecretNames(id, name);
       if (process.platform === 'win32') throw new Error('AgentHub does not support Windows secret storage yet.');
       if (action === 'set') {
+        // Only names the app declares. Never echo the name: a pasted secret in its place must not reach the screen.
+        const declared = declaredSecrets(paths, id);
+        if (declared ? !declared.includes(name) : !/^[A-Z][A-Z0-9_]*$/.test(name)) {
+          throw new Error(declared?.length ? `Use the secret name ${id} declares: ${declared.join(', ')}. Type the value when asked, not on the command line.`
+            : 'Use the secret name the app declares, for example DEX_KEY_PASSWORD. Type the value when asked, not on the command line.');
+        }
         await keychain.set(id, name, await readSecret(input, errorOutput));
         write('Secret saved to your keychain.');
       } else {

@@ -411,7 +411,17 @@ export class InstallService {
     } catch (error) {
       const recoveryErrors = [];
       const recover = async action => { try { await action(); } catch (failure) { recoveryErrors.push(failure); } };
-      if (attemptedStart) await recover(() => this.#stop(id));
+      if (attemptedStart) {
+        // A stop can fail because the app never got as far as running (missing secret, bad config). That must not
+        // leave the new version's folder behind and block the next install: check whether anything still runs.
+        await recover(async () => {
+          try { await this.#stop(id); }
+          catch (failure) {
+            const stillRunning = await Promise.resolve().then(() => this.supervisor.status(id)).then(wasRunning, () => true);
+            if (stillRunning) throw failure;
+          }
+        });
+      }
       if (attemptedStart && type === 'container' && !recoveryErrors.length) {
         await recover(() => removeContainer(release, this.execute));
       }

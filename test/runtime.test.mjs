@@ -122,6 +122,11 @@ test('secret input masks terminal typing and CLI passes only the input stream to
   await assert.rejects(invokeCli(['secret', 'set', 'echo-app', 'ECHO_TOKEN', fixtureValue], {
     paths, output: stream, keychain,
   }), /Use agent-hub/);
+  for (const wrong of ['Ck' + fixtureValue.replaceAll('-', ''), 'dex_key_password']) {
+    await assert.rejects(invokeCli(['secret', 'set', 'echo-app', wrong], {
+      paths, input: Readable.from(['x\r\n']), output: stream, keychain,
+    }), error => /Use the secret name/.test(error.message) && !error.message.includes(wrong));
+  }
   await invokeCli(['doctor'], { paths, output: stream, keychain });
   const doctor = JSON.parse(output.at(-1));
   assert.deepEqual(doctor.node, { version: process.versions.node, supported: true });
