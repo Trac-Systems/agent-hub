@@ -464,7 +464,8 @@ export class InstallService {
   updatePlan(id) {
     return this.#serial(async () => {
       if (id === HUB_ID) {
-        await this.updates();
+        // An explicit request checks the list now: the hourly result can predate a release published minutes ago.
+        await this.checkUpdates();
         const candidate = await this.updateTracker.candidate(id);
         if (!candidate) throw new Error('AgentHub is up to date.');
         const plan = await this.#plan(candidate);
@@ -473,7 +474,7 @@ export class InstallService {
       const { active } = await this.#active(id);
       if (!active) throw new Error('This app is not installed.');
       if (active.hold) throw new Error('Updates are on hold for this app.');
-      await this.updates();
+      await this.checkUpdates();
       const candidate = await this.updateTracker.candidate(id);
       if (!candidate) throw new Error('No compatible update is available for this app.');
       const plan = await this.#plan(candidate);
