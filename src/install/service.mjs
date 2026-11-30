@@ -26,6 +26,7 @@ import { HUB_ID, hubUpdateView, publisherChanged, scheduleUpdates, selectHubUpda
 import { requireHubApproval } from '../updates/hub.mjs';
 import { stageRelease } from './archive.mjs';
 import { releaseVars, runInstallChecks } from './checks.mjs';
+import { archiveEntries, canonicalPath, createArchive } from './data-archive.mjs';
 import { installDependencies, packageInventory, runApprovedScripts } from './npm.mjs';
 import { inside, treeSnapshot } from './tree.mjs';
 
@@ -35,6 +36,7 @@ const APP_ID = /^[a-z0-9-]{2,40}$/;
 const get = (entries, id) => Object.hasOwn(entries, id) ? entries[id] : undefined;
 const refused = result => result === false || result?.ok === false || result?.success === false;
 const wasRunning = result => result === true || result?.running === true || result?.status === 'running' || result?.status === 'attached';
+const overlaps = (first, second) => inside(first, second) || inside(second, first);
 const settingsFrom = (release, current) => release && current ? {
   ...release, hold: current.hold ?? false, skip: current.skip ?? [], settings: current.settings ?? release.settings,
 } : release;
@@ -104,6 +106,21 @@ export class InstallService {
     if (!APP_ID.test(id)) throw new Error('Enter a valid app ID.');
     const state = await this.state.read();
     return { state, active: get(state.apps, id) };
+  }
+
+  async #protectData(directory, extraData = []) {
+    const target = await canonicalPath(directory);
+    const entries = Object.values((await this.state.read()).apps);
+    for (const data of [this.paths.data, this.paths.dataArchive, ...extraData, ...entries.map(entry => entry.data)]) {
+      if (data && (overlaps(directory, data) || overlaps(target, await canonicalPath(data)))) {
+        throw new Error('Application files overlap a data folder and cannot be removed safely.');
+      }
+    }
+  }
+
+  async #removeFiles(directory, extraData) {
+    await this.#protectData(directory, extraData);
+    await rm(directory, { recursive: true, force: true });
   }
 
   async #writeEntry(id, replace) {
@@ -246,7 +263,7 @@ export class InstallService {
         ...(runtimeNotes.length && { runtimeNotes }),
       };
     } catch (error) {
-      await rm(root, { recursive: true, force: true });
+      await this.#removeFiles(root);
       throw error;
     }
   }
@@ -310,7 +327,7 @@ export class InstallService {
         }
         try { return await this.hubUpdater.activate(stage); }
         finally {
-          try { await rm(stage.root, { recursive: true, force: true }); }
+          try { await this.#removeFiles(stage.root); }
           catch { await this.#log('cleanup', HUB_ID, 'The staged AgentHub files could not be removed.'); }
         }
       }
@@ -362,6 +379,13 @@ export class InstallService {
     const app = join(this.paths.apps, id, version);
     const node = selectNode(manifest, { path: this.node, version: this.nodeVersion });
     const vars = releaseVars(manifest, { app, paths: this.paths, node, data: options.data ?? active?.data });
+    const home = await realpath(this.paths.home);
+    const data = await canonicalPath(vars.data);
+    if (data !== join(home, 'data', id) && overlaps(home, data)) {
+      throw new Error('Choose a data folder outside the hub’s private files.');
+    }
+    const archives = !active ? await archiveEntries(this.paths).catch(() => []) : [];
+    const archivedData = archives.filter(entry => entry.appId === id).map(entry => entry.path);
     let release = {
       manifest, version, previous: active?.version ?? null, app, data: vars.data, source: manifest.source,
       sourceId: stage.sourceId, trust: stage.trust, publisherKey: manifest.publisher?.key ?? null,
@@ -428,7 +452,7 @@ export class InstallService {
       }
       if (selected) await recover(() => this.#writeEntry(id, current => current?.version === version ? settingsFrom(active, current) : current));
       if (moved && !recoveryErrors.length) {
-        await recover(() => rm(app, { recursive: true, force: true }));
+        await recover(() => this.#removeFiles(app, [vars.data]));
         await recover(() => rm(this.#releaseFile(id, version), { force: true }));
       }
       if (stopped && !recoveryErrors.length) await recover(() => this.#start(id));
@@ -436,7 +460,7 @@ export class InstallService {
       if (recoveryErrors.length) throw new Error(maskEvidence(error.message) + ' The hub could not fully restore the previous installation.');
       throw error;
     } finally {
-      try { await rm(stage.root, { recursive: true, force: true }); }
+      try { await this.#removeFiles(stage.root, [vars.data]); }
       catch { await this.#log('cleanup', id, 'The staged files could not be removed.'); }
     }
 
@@ -445,7 +469,8 @@ export class InstallService {
     this.updateTracker.forget(id);
     this.#checkedUpdates = false;
     await this.#log(active ? 'update' : 'install', id, manifest.name + ' ' + version + ' is running.');
-    return release;
+    return archivedData.length ? { ...release, archivedData,
+      message: 'Previous app data is available in the hub archive at ' + archivedData.join(', ') + '.' } : release;
   }
 
   async #prune(id, versions) {
@@ -455,7 +480,7 @@ export class InstallService {
       try { compareVersions(entry.name, entry.name); } catch { continue; }
       const obsolete = readJson(this.#releaseFile(id, entry.name), null);
       if (obsolete?.containerEngine) await removeContainer(obsolete, this.execute);
-      await rm(join(directory, entry.name), { recursive: true, force: true });
+      await this.#removeFiles(join(directory, entry.name), [obsolete?.data]);
       await rm(this.#releaseFile(id, entry.name), { force: true });
     }
   }
@@ -546,29 +571,59 @@ export class InstallService {
       const { state, active } = await this.#active(id);
       if (!active) throw new Error('This app is not installed.');
       const managedData = join(this.paths.data, id);
-      if (!keepData && (resolve(active.data) !== resolve(managedData) ||
-          (await exists(managedData))?.isSymbolicLink() ||
-          Object.entries(state.apps).some(([other, entry]) => other !== id &&
-            (inside(managedData, entry.data) || inside(entry.data, managedData))))) {
-        throw new Error('This data folder is shared or outside the hub. Uninstall with keepData enabled.');
+      let dataInfo;
+      if (!keepData) {
+        const canonicalData = await canonicalPath(managedData);
+        dataInfo = await exists(managedData);
+        const shared = await Promise.all(Object.entries(state.apps).filter(([other]) => other !== id)
+          .map(async ([, entry]) => overlaps(managedData, entry.data) || overlaps(canonicalData, await canonicalPath(entry.data))));
+        if (resolve(active.data) !== resolve(managedData) || (dataInfo && !dataInfo.isDirectory()) ||
+            canonicalData !== join(await realpath(this.paths.home), 'data', id) || shared.includes(true)) {
+          throw new Error('This data folder is shared, symlinked, or outside the hub. Uninstall with keepData enabled.');
+        }
       }
+      const app = join(this.paths.apps, id);
+      const retired = join(this.paths.staging, randomUUID());
+      await this.#protectData(app);
+      await this.#protectData(retired);
       const running = wasRunning(await this.supervisor.status(id));
       if (running) await this.#stop(id);
+      let archivedData, movedApp = false;
       try {
+        if (dataInfo) {
+          try { archivedData = await createArchive(this.paths, id, this.now(), target => rename(managedData, target)); }
+          catch (error) {
+            throw new Error('Could not move the app data to the archive.', { cause: error });
+          }
+        }
         if (active.containerEngine) await removeContainer(active, this.execute);
         const previous = active.previous && readJson(this.#releaseFile(id, active.previous), null);
         if (previous?.containerEngine) await removeContainer(previous, this.execute);
+        if (await exists(app)) {
+          await rename(app, retired);
+          movedApp = true;
+        }
         await this.#writeEntry(id, () => undefined);
-      }
-      catch (error) {
-        if (running) await this.#start(id);
+      } catch (error) {
+        try {
+          if (movedApp) await rename(retired, app);
+          if (archivedData) await rename(archivedData, managedData);
+          if (!(await this.#active(id)).active) await this.#writeEntry(id, () => active);
+          if (running) await this.#start(id);
+        } catch {
+          throw new Error('Uninstall failed and AgentHub could not fully restore the app. Inspect the hub data and archive folders.');
+        }
         throw error;
       }
-      await rm(join(this.paths.apps, id), { recursive: true, force: true });
-      if (!keepData) await rm(managedData, { recursive: true, force: true });
+      if (movedApp) {
+        try { await this.#removeFiles(retired, [active.data]); }
+        catch { await this.#log('cleanup', id, 'The retired application files could not be removed.'); }
+      }
       this.updateTracker.forget(id);
-      await this.#log('uninstall', id, 'Removed ' + active.manifest.name + '.');
-      return { id, keptData: keepData };
+      this.#checkedUpdates = false;
+      await this.#log('uninstall', id, 'Removed ' + active.manifest.name + '.' +
+        (archivedData ? ' App data moved to ' + archivedData + '.' : keepData ? ' App data kept at ' + active.data + '.' : ' No app data folder was present.'));
+      return { id, keptData: keepData, ...(archivedData && { archivedData }) };
     });
   }
 

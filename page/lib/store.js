@@ -16,7 +16,17 @@ let state = {
   overlay: null, // { type: 'install'|'update'|'source', id } | { type: 'palette' }
   toasts: [],
   theme: localStorage.getItem('agent-hub.theme') || 'system',
+  sideCollapsed: readPref('agent-hub.side') === 'collapsed', // the menu shows icons only
 };
+
+function readPref(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+export function setSideCollapsed(collapsed) {
+  try { localStorage.setItem('agent-hub.side', collapsed ? 'collapsed' : 'expanded'); } catch {}
+  setState({ sideCollapsed: collapsed });
+}
 const subs = new Set();
 
 export const getState = () => state;

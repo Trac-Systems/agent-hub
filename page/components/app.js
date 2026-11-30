@@ -6,6 +6,7 @@ import { startApp, stopApp, answerApproval, openUpdate, openPalette, getPrompt }
 import { Icon, Glyph, Trust, Tip, Toggle, Seg, Copy, Chip, Skeleton, copyText } from './ui.js';
 import { Panels } from './panels.js';
 import { fmtNum } from '../lib/format.js';
+import { acceptHeight } from '../lib/embed.js';
 
 // Overview first, then the app's own tabs (declared in its manifest), then the hub's tabs.
 const HUB_TABS = ['overview', 'dashboard', 'logs', 'settings'];
@@ -61,7 +62,7 @@ export function AppView({ id, tab }) {
   };
 
   const starting = h.phase === 'Starting';
-  return html`<section class="view" aria-labelledby="h-title">
+  return html`<section class=${'view app' + (cur === 'dashboard' && d?.dashboardUrl ? ' fill' : '')} aria-labelledby="h-title">
     <header class="hhead">
       <${Glyph} id=${h.id} name=${h.name} size="lg" />
       <div>
@@ -85,7 +86,7 @@ export function AppView({ id, tab }) {
         ${t.label}${t.id === 'overview' && approvals.length > 0 && html`<span class="count money">${approvals.length}</span>`}${t.count > 0 && html`<span class=${'count' + (t.tone ? ' ' + t.tone : '')}>${t.count}</span>`}</a>`)}
     </div>
 
-    <div role="tabpanel" aria-labelledby=${'tab-' + cur} style="display:flex;flex-direction:column;gap:16px">
+    <div class="tabpanel" role="tabpanel" aria-labelledby=${'tab-' + cur}>
       ${err ? html`<p class="faint">Could not load this app (${err.message}).</p>`
         : !d ? html`<div class="tiles">${[1, 2, 3, 4].map(() => html`<${Skeleton} h=${110} />`)}</div><${Skeleton} h=${260} />`
         : cur === 'overview' ? html`<${Overview} h=${h} d=${d} approvals=${approvals} />`
@@ -154,11 +155,26 @@ function OwnTab({ h, d, tab }) {
     : html`<div class="card"><div class="stopped"><p>Nothing here yet.</p></div></div>`;
 }
 
+// The app's own page, full width. An app that posts `agenthub:height` is sized to its content so the hub page
+// scrolls as one; any other app fills the space below the hub header and scrolls inside.
 function Dashboard({ h, d }) {
-  return html`<div class="dash">
+  const frame = useRef(null);
+  const [height, setHeight] = useState(null);
+  useEffect(() => {
+    setHeight(null);
+    const pin = {};
+    const onMessage = (e) => {
+      const px = acceptHeight(e, frame.current?.contentWindow, location.origin, pin);
+      if (px !== null) setHeight(px);
+    };
+    addEventListener('message', onMessage);
+    return () => removeEventListener('message', onMessage);
+  }, [d.dashboardUrl]);
+  return html`<div class=${'dash' + (height ? ' sized' : '')}>
     <div class="bar-top"><${Icon} name="globe" cls="ic-sm" /><span>${h.name}'s own dashboard</span><span class="mono">${d.dashboardUrl}</span>
       <a class="btn sm" style="margin-left:auto" href=${d.dashboardUrl} target="_blank" rel="noopener"><${Icon} name="external" cls="ic-sm" />Open in browser</a></div>
-    <iframe src=${d.dashboardUrl} title=${h.name + ' dashboard'} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+    <iframe ref=${frame} src=${d.dashboardUrl} title=${h.name + ' dashboard'} style=${height ? `height:${height}px` : undefined}
+      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
   </div>`;
 }
 

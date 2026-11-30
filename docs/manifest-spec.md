@@ -188,6 +188,10 @@ An app's own page, shown as a tab in the hub.
   It may return `expiresIn` in seconds. Tickets and private status URLs must point to loopback, and the hub's owner
   dashboard service is the only caller that receives them.
 
+The hub shows the dashboard full width below its header; the page scrolls inside the frame. A page that reads well as
+one tall page may opt in to being sized to its content by posting `{ type: 'agenthub:height', height }` to its parent
+(see `page/API.md`, "Dashboard height").
+
 ### Secrets
 
 `secrets`: list of `{ "env": "NAME", "label": "Short label", "required": true|false, "help": "tooltip text" }`.
@@ -223,7 +227,8 @@ is a finding.
   `count` is an optional nonnegative integer badge. Both page state and app detail include the tabs.
 - `panels` is a list of `{ "type": "...", "title": "...", "source": {...}, "tab": "node", "wide": true }`. Types are
   `number`, `chart`, `table`, `list`, `timeline`, `form`, `kv`, `status` and `checks`. Omit `tab` for Overview, or
-  name Overview or a declared tab by ID. `wide` is an optional boolean for a full-width panel.
+  name Overview or a declared tab by ID. `wide` is an optional boolean for a full-width panel; a wide `kv` or `status` card gets a row of its own above the
+  other cards. Data shapes, including `kv` items with `wrap` and `qr`, are in `page/API.md`.
 - `source` is `{ "status": "<json path>" }`, `{ "tool": "<tool name>", "args": {...}, "path": "<json path>" }` or
   `{ "http": "...", "path": "..." }`. The resolved JSON becomes the panel's `data`. For a form, put `layout: "row"` and
   the optional `meter` in that JSON. See [panel payloads](../page/API.md#panels).

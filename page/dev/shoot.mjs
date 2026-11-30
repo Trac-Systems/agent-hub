@@ -87,6 +87,18 @@ const shots = [
     after: async (pg) => { await pg.keyboard.press('Meta+k'); await sleep(250); await pg.keyboard.type('why did the last trade settle late'); await pg.keyboard.press('Enter'); await pg.waitForSelector('.toast'); } },
   { name: '26-agents-inbox', url: '#/agents', base: H, before: pending },
   { name: '27-agents-inbox-narrow', url: '#/agents', base: H, width: 390, height: 844, before: pending },
+  // Menu collapsed by the owner, and app dashboards embedded at full width (Gator's stand-in posts agenthub:height).
+  { name: '28-home-menu-collapsed', url: '#/', collapsed: true },
+  { name: '28b-home-1024', url: '#/', width: 1024 },
+  { name: '28c-home-1024-menu-collapsed', url: '#/', width: 1024, collapsed: true },
+  { name: '28d-weather-station-menu-collapsed', url: stationRoute, collapsed: true },
+  { name: '29-gator-dashboard-sized', url: '#/app/intercom-gator/dashboard' },
+  { name: '29b-gator-dashboard-sized-scrolled', url: '#/app/intercom-gator/dashboard', collapsed: true, after: (pg) => pg.evaluate(() => { const m = document.getElementById('main'); m.style.scrollBehavior = 'auto'; m.scrollTop = m.scrollHeight; }) },
+  { name: '29c-gator-dashboard-sized-1024', url: '#/app/intercom-gator/dashboard', width: 1024, collapsed: true },
+  { name: '30-dex-dashboard-fill', url: '#/app/intercom-dex/dashboard' },
+  { name: '30b-dex-dashboard-fill-collapsed', url: '#/app/intercom-dex/dashboard', collapsed: true },
+  { name: '30c-dex-dashboard-fill-1024', url: '#/app/intercom-dex/dashboard', width: 1024 },
+  { name: '30d-dex-dashboard-fill-768', url: '#/app/intercom-dex/dashboard', width: 768 },
 ];
 
 const SENSOR_STATES = [
@@ -173,6 +185,7 @@ try {
       if (only && !s.name.includes(only)) continue;
       if (s.before) await s.before(theme);
       const ctx = await browser.newContext({ viewport: { width: s.width || 1440, height: s.height || 900 }, colorScheme: theme, deviceScaleFactor: 1 });
+      if (s.collapsed) await ctx.addInitScript(() => localStorage.setItem('agent-hub.side', 'collapsed'));
       const pg = await ctx.newPage();
       pg.on('console', (m) => { if (m.type() === 'error') errors.push(`${s.name}/${theme}: ${m.text()}`); });
       pg.on('pageerror', (e) => errors.push(`${s.name}/${theme}: ${e.message}`));

@@ -3,6 +3,8 @@ const MIN = 60_000;
 const COST = 2.5;
 const usd = value => value.toFixed(2);
 const RAIN_ALERT = 'Rain gauge stopped reporting';
+// Fictional, not a real wallet: 9 + 58 characters like a Trac testnet address.
+const STATION_ADDRESS = 'demostat1' + 'qx7k2m9w4r8t3v6y0p5s1d'.repeat(3).slice(0, 58);
 
 export const WEATHER_APP = {
   id: 'weather-station', name: 'Weather Station', version: '0.2.0', trust: 'community',
@@ -90,6 +92,12 @@ export function weatherDetail(station) {
       } },
       { type: 'status', title: 'Temperature sensor', data: calibration(station) },
       { type: 'checks', title: 'Sensor checks', data: { items: station.checks } },
+      // A wide kv card with a QR code, like the MSB Beta Lab's Deposit TNK box (page/API.md, kv `qr`, `wrap`, `text`).
+      { type: 'kv', title: 'Top up the station', tab: 'sensors', wide: true, data: {
+        lead: { value: usd(station.balance), unit: 'USD', caption: 'Demo balance' },
+        text: 'Send demo credit to this station address. It shows up here once confirmed.',
+        items: [{ label: 'Station address', value: STATION_ADDRESS, mono: true, copy: true, qr: true }],
+      } },
       { type: 'kv', title: 'Sensor details', tab: 'sensors', data: {
         items: [
           { label: 'Station', value: 'Willow Ridge (fictional)' },

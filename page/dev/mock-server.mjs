@@ -178,7 +178,11 @@ async function api(req, res, url) {
     const h = findApp(r[1]);
     if (!h) return json(res, 404, { error: 'not installed' });
     const d = h.id === WEATHER_APP.id && db.station ? { ...db.details[h.id], ...weatherDetail(db.station) } : db.details[h.id];
-    return json(res, 200, { ...h, ...d, approvals: db.approvals.filter((a) => a.appId === h.id) });
+    // Real dashboards live on the app's own port. Serve the stand-ins from the other loopback name, so the frame is
+    // cross-origin to the page here too.
+    const host = (req.headers.host || '').startsWith('localhost') ? '127.0.0.1' : 'localhost';
+    const dashboardUrl = d.dashboardUrl?.startsWith('/') ? `http://${host}:${PORT}${d.dashboardUrl}` : d.dashboardUrl;
+    return json(res, 200, { ...h, ...d, dashboardUrl, approvals: db.approvals.filter((a) => a.appId === h.id) });
   }
   if ((r = m(/^\/api\/app\/([\w-]+)\/(start|stop)$/)) && method === 'POST') {
     const h = findApp(r[1]);
@@ -370,7 +374,14 @@ function sse(req, res) {
 }
 
 // A stand-in for an app's own dashboard (the real one lives on the app's own port).
+// Gator's stand-in is a long page that posts its height (page/API.md, "Dashboard height"); DEX's does not.
 function dashboard(res, id) {
+  const tall = id === 'intercom-gator';
+  const rows = Array.from({ length: tall ? 60 : 3 }, (_, i) => `<tr><td>${String(15 - Math.floor(i / 6)).padStart(2, '0')}:${String(59 - (i * 7) % 60).padStart(2, '0')}</td><td>${['offer accepted', 'peer joined', 'config reloaded', 'block synced', 'channel opened', 'fee paid'][i % 6]}</td></tr>`).join('');
+  const post = tall ? `<script>
+const send = () => parent.postMessage({ type: 'agenthub:height', height: Math.ceil(document.documentElement.getBoundingClientRect().height) }, '*');
+if (window.parent !== window) { new ResizeObserver(send).observe(document.documentElement); addEventListener('load', send); }
+</script>` : '';
   const name = { 'intercom-dex': 'DEX trader', 'intercom-gator': 'Gator node' }[id] || id;
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
   res.end(`<!doctype html><meta charset="utf-8"><title>${name}</title>
@@ -381,7 +392,8 @@ header b{font-size:15px}header span{color:#7d828c;font-size:12px}main{padding:20
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:8px;border-bottom:1px solid #23252b}th{color:#7d828c;font-weight:500}</style>
 <header><b>${name}</b><span>standalone dashboard · 127.0.0.1</span></header>
 <main><div class="c"><small>Uptime</small><b>5 h 12 m</b></div><div class="c"><small>Peers</small><b>9</b></div><div class="c"><small>Version</small><b>${findApp(id)?.version || ''}</b></div>
-<div class="c" style="grid-column:1/-1"><table><tr><th>Time</th><th>Event</th></tr><tr><td>15:41</td><td>offer accepted</td></tr><tr><td>15:12</td><td>peer joined</td></tr><tr><td>14:58</td><td>config reloaded</td></tr></table></div></main>`);
+<div class="c" style="grid-column:1/-1"><table><tr><th>Time</th><th>Event</th></tr>${rows}</table></div></main>
+<footer style="padding:14px 20px;color:#7d828c;font-size:12px">${tall ? 'End of page · sized by agenthub:height' : 'No height messages · fills the hub viewport'}</footer>${post}`);
 }
 
 async function serveStatic(res, pathname) {

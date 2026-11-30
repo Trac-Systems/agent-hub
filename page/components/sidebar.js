@@ -1,5 +1,5 @@
 import { html } from '../lib/html.js';
-import { useStore } from '../lib/store.js';
+import { useStore, setSideCollapsed } from '../lib/store.js';
 import { hrefFor } from '../lib/router.js';
 import { openPalette } from '../lib/actions.js';
 import { Icon, TracMark, Dot, Kbd, Glyph, modKey } from './ui.js';
@@ -11,6 +11,7 @@ export function Sidebar() {
   const route = useStore((s) => s.route);
   const approvals = useStore((s) => s.approvals);
   const inbox = useStore((s) => s.inbox);
+  const collapsed = useStore((s) => s.sideCollapsed);
   const apps = hub?.apps || [];
   const agents = hub?.agents || [];
   const cur = (name, id) => (route.name === name && (!id || route.params.id === id) ? 'page' : undefined);
@@ -18,9 +19,13 @@ export function Sidebar() {
   const nav = (name, icon, label, href) => html`<a class="nav" href=${href} aria-current=${cur(name)} title=${label}>
     <${Icon} name=${icon} /><span class="name">${label}</span></a>`;
 
-  return html`<nav class="side" aria-label="Main">
-    <a class="brand" href="#/" aria-label="AgentHub home"><${TracMark} /><b>AgentHub</b><small>${hub?.hub?.version ? 'v' + hub.hub.version : ''}</small></a>
-    <button class="search" onClick=${() => openPalette()} aria-label="Search, go to, or ask your agent" aria-keyshortcuts="Meta+K Control+K">
+  return html`<nav class="side" id="side-menu" aria-label="Main">
+    <div class="brand-row">
+      <a class="brand" href="#/" aria-label="AgentHub home" title="AgentHub home"><${TracMark} /><b>AgentHub</b><small>${hub?.hub?.version ? 'v' + hub.hub.version : ''}</small></a>
+      <button class="side-toggle" onClick=${() => setSideCollapsed(!collapsed)} aria-expanded=${String(!collapsed)} aria-controls="side-menu"
+        aria-label=${collapsed ? 'Expand menu' : 'Collapse menu to icons'} title=${collapsed ? 'Expand menu' : 'Collapse menu'}><${Icon} name="chev" cls="ic-sm" /></button>
+    </div>
+    <button class="search" onClick=${() => openPalette()} aria-label="Search, go to, or ask your agent" title=${'Search or ask (' + modKey + 'K)'} aria-keyshortcuts="Meta+K Control+K">
       <${Icon} name="search" cls="ic-sm" /><span>Search or ask</span><${Kbd}>${modKey}K<//>
     </button>
     ${nav('home', 'home', 'Home', hrefFor.home())}

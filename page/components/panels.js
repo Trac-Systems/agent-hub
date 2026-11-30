@@ -7,9 +7,11 @@ import { askAgent, callTool } from '../lib/actions.js';
 import { hrefFor } from '../lib/router.js';
 import { ago } from '../lib/format.js';
 import { Timeline } from './activity.js';
+import { qrMatrix } from '../lib/qr.js';
 
-// Layout: number tiles in a row; kv/status cards in a row of up to three; tables, checks, row forms and panels marked
-// `wide` full width; everything else in two columns. Order inside each group follows the manifest.
+// Layout: number tiles in a row; kv/status cards marked `wide` each on a row of their own, then the other cards in a
+// row of up to three; tables, checks, row forms and panels marked `wide` full width; everything else in two columns.
+// Order inside each group follows the manifest.
 const CARD = new Set(['kv', 'status']);
 const isWide = (p) => p.wide || p.type === 'table' || p.type === 'checks' || (p.type === 'form' && p.data.layout === 'row');
 
@@ -32,12 +34,14 @@ function ShowMore({ shown, sent, total, more }) {
 
 export function Panels({ panels, appSummary }) {
   const numbers = panels.filter((p) => p.type === 'number');
-  const cards = panels.filter((p) => CARD.has(p.type));
+  const wideCards = panels.filter((p) => CARD.has(p.type) && p.wide);
+  const cards = panels.filter((p) => CARD.has(p.type) && !p.wide);
   const rest = panels.filter((p) => p.type !== 'number' && !CARD.has(p.type));
   const wide = rest.filter(isWide);
   const cols = rest.filter((p) => !isWide(p));
   return html`
     ${numbers.length > 0 && html`<div class=${'tiles' + (numbers.length < 4 ? ' n' + numbers.length : '')}>${numbers.map((p) => html`<${NumberPanel} p=${p} />`)}</div>`}
+    ${wideCards.map((p) => html`<div class="srow n1"><${CardPanel} p=${p} appSummary=${appSummary} solo=${true} /></div>`)}
     ${cards.length > 0 && html`<div class=${'srow n' + Math.min(cards.length, 3)}>${cards.map((p) => html`<${CardPanel} p=${p} appSummary=${appSummary} solo=${cards.length === 1} />`)}</div>`}
     ${wide.map((p) => html`<${Panel} p=${p} appSummary=${appSummary} />`)}
     ${cols.length === 1 ? html`<${Panel} p=${cols[0]} appSummary=${appSummary} />`
@@ -67,7 +71,9 @@ function Panel({ p, appSummary }) {
 function CardPanel({ p, appSummary, solo }) {
   const d = p.data;
   const C = p.type === 'status' ? StatusBody : KvBody;
-  return html`<section class=${'card scard ' + p.type + (solo ? ' solo' : '')} aria-label=${p.title}>
+  // A kv card with a QR code keeps the QR on its right; the solo grid would split lead and values instead.
+  const qr = p.type === 'kv' && qrItem(d);
+  return html`<section class=${'card scard ' + p.type + (qr ? ' has-qr' : solo ? ' solo' : '')} aria-label=${p.title}>
     <div class="sh"><h2>${p.title}</h2>${d.tip && html`<${Tip} text=${d.tip} />`}
       ${d.more && html`<a class="link sh-more" href=${hrefFor.app(appSummary.id, d.more.tab)}>${d.more.label}<${Icon} name="arrow" cls="ic-sm" /></a>`}</div>
     <${C} d=${d} appSummary=${appSummary} />
@@ -85,15 +91,32 @@ function Lead({ v }) {
 
 const shorten = (s) => (s.length > 18 ? `${s.slice(0, 9)}…${s.slice(-4)}` : s);
 
+// The first item marked `qr` with a string value short enough for a QR code (versions 1-10 hold 213 bytes at M).
+const QR_MAX = 200;
+const qrItem = (d) => d.items?.find((it) => it.qr && typeof it.value === 'string' && it.value && new TextEncoder().encode(it.value).length <= QR_MAX);
+
+function QrCode({ value, label }) {
+  let m;
+  try { m = qrMatrix(value); } catch { return null; }
+  const n = m.length + 8;
+  let path = '';
+  m.forEach((row, y) => row.forEach((dark, x) => { if (dark) path += `M${x + 4} ${y + 4}h1v1h-1z`; }));
+  return html`<figure class="qr"><svg viewBox=${`0 0 ${n} ${n}`} shape-rendering="crispEdges" role="img" aria-label=${'QR code: ' + label}>
+    <rect width=${n} height=${n} fill="#fff" /><path d=${path} fill="#000" /></svg><figcaption>Scan to send</figcaption></figure>`;
+}
+
 function KvBody({ d }) {
+  const qr = qrItem(d);
   return html`<${Lead} v=${d.lead} />
-    ${d.items?.length > 0 && html`<dl class="kvs">${d.items.map((it) => html`<div class=${it.short ? 'full' : ''}>
+    ${typeof d.text === 'string' && d.text && html`<p class="kv-text">${d.text}</p>`}
+    ${d.items?.length > 0 && html`<dl class="kvs">${d.items.map((it) => html`<div class=${it.short || it.wrap || it === qr ? 'full' : ''}>
       <dt>${it.label}${it.tip && html`<${Tip} text=${it.tip} />`}</dt>
-      <dd class=${(it.mono ? 'mono' : '') + (it.tone ? ' t-' + it.tone : '')} title=${it.short ? it.value : undefined}>
-        <span class="v">${it.short ? shorten(it.value) : it.value}</span>
+      <dd class=${(it.mono ? 'mono' : '') + (it.tone ? ' t-' + it.tone : '') + (it.wrap || it === qr ? ' wrap' : '')} title=${it.short ? it.value : undefined}>
+        <span class="v">${it.short && !it.wrap ? shorten(it.value) : it.value}</span>
         ${it.copy && html`<button type="button" class="btn ghost sm icon cp" aria-label=${'Copy ' + it.label.toLowerCase()} onClick=${() => copyText(it.copy === true ? it.value : it.copy, it.label + ' copied')}><${Icon} name="copy" cls="ic-sm" /></button>`}
       </dd></div>`)}</dl>`}
-    ${d.link && html`<div class="sf"><a class=${'btn sm' + (d.link.primary ? ' warn' : '')} href=${d.link.href} target="_blank" rel="noopener noreferrer">${d.link.label}<${Icon} name="external" cls="ic-sm" /></a></div>`}`;
+    ${d.link && html`<div class="sf"><a class=${'btn sm' + (d.link.primary ? ' warn' : '')} href=${d.link.href} target="_blank" rel="noopener noreferrer">${d.link.label}<${Icon} name="external" cls="ic-sm" /></a></div>`}
+    ${qr && html`<${QrCode} value=${qr.value} label=${qr.label} />`}`;
 }
 
 const STATUS_ICON = { ok: 'shieldCheck', bad: 'alert', warn: 'alert', info: 'shield' };

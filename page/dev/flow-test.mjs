@@ -77,6 +77,12 @@ try {
   await pg.waitForSelector('.scard.kv >> text=7.50', { timeout: 6000 });
   await pg.click('#tab-sensors');
   await pg.getByText('DEMO-WR-0001', { exact: true }).waitFor();
+  const topUp = pg.locator('.scard.has-qr');
+  assert.match(await topUp.locator('.kv-text').innerText(), /Send demo credit/);
+  const shown = await topUp.locator('dd.wrap .v').innerText();
+  assert.ok(shown.startsWith('demostat1') && shown.length === 67, 'full address, not shortened: ' + shown);
+  assert.ok(await topUp.locator('.qr svg[role="img"] path').getAttribute('d'), 'QR drawn');
+  assert.equal(await topUp.evaluate((e) => e.closest('.srow').classList.contains('n1')), true, 'wide card on its own row');
   await pg.click('#tab-sampling');
   await pg.getByLabel('Sensor', { exact: true }).selectOption('Humidity');
   await pg.getByLabel('Interval (minutes)').fill('15');
@@ -210,6 +216,41 @@ try {
   await pg.click('.side >> text=Settings');
   await pg.click('.seg >> text=Light');
   assert.equal(await pg.evaluate(() => document.documentElement.dataset.theme), 'light');
+
+  step('menu collapses to icons by keyboard, the page takes the width, and the choice survives a reload');
+  const mainWidth = () => pg.evaluate(() => document.getElementById('main').getBoundingClientRect().width);
+  const wideMain = await mainWidth();
+  await pg.getByRole('button', { name: 'Collapse menu to icons' }).focus();
+  await pg.keyboard.press('Enter');
+  await pg.waitForSelector('.shell.collapsed');
+  assert.equal(await pg.getByRole('button', { name: 'Expand menu' }).getAttribute('aria-expanded'), 'false');
+  assert.equal(await pg.locator('.side .nav .name').first().isVisible(), false);
+  assert.ok(await mainWidth() > wideMain + 150, 'main did not take the freed width');
+  await pg.reload();
+  await pg.waitForSelector('.shell.collapsed');
+
+  step('dashboard tab: a page that posts agenthub:height is sized to it; one that does not fills the viewport');
+  await pg.goto(`${BASE}/#/app/intercom-gator/dashboard`);
+  await pg.waitForSelector('.dash.sized iframe', { timeout: 5000 });
+  const sized = await pg.evaluate(() => {
+    const f = document.querySelector('.dash iframe');
+    return { frame: f.clientHeight, view: innerHeight, inner: document.querySelector('.view').getBoundingClientRect().width, main: document.getElementById('main').clientWidth };
+  });
+  assert.ok(sized.frame > sized.view, `sized frame ${sized.frame}px should be taller than the viewport`);
+  assert.ok(sized.main - sized.inner < 2, 'dashboard view is narrower than main');
+  const inner = pg.frameLocator('.dash iframe');
+  assert.equal(await inner.locator('html').evaluate((e) => e.scrollHeight > innerHeight + 1), false, 'sized frame scrolls inside');
+  await pg.goto(`${BASE}/#/app/intercom-dex/dashboard`);
+  await pg.waitForSelector('.dash iframe');
+  await pg.waitForTimeout(400);
+  const fill = await pg.evaluate(() => ({
+    sized: !!document.querySelector('.dash.sized'), bottom: document.querySelector('.dash iframe').getBoundingClientRect().bottom,
+    view: innerHeight, scrolls: document.getElementById('main').scrollHeight > document.getElementById('main').clientHeight,
+  }));
+  assert.deepEqual({ sized: fill.sized, scrolls: fill.scrolls }, { sized: false, scrolls: false });
+  assert.ok(fill.view - fill.bottom < 40, `fill frame ends ${fill.view - fill.bottom}px above the viewport bottom`);
+  await pg.getByRole('button', { name: 'Expand menu' }).click();
+  await pg.waitForSelector('.shell:not(.collapsed)');
 
   step('no token → locked screen');
   const p2 = await (await browser.newContext()).newPage();

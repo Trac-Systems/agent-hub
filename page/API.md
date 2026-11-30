@@ -81,6 +81,36 @@ the hub's tabs (**Dashboard** if `dashboardUrl`, **Logs**, **Settings**). Ids `o
 are reserved. `count` draws a badge (`tone: 'bad'` makes it red). The same `tabs` may also be sent in `/api/state` so
 they appear before the detail loads. Route: `#/app/<id>/<tab>`.
 
+#### Dashboard height (added, 0.1.8)
+
+The Dashboard tab shows the app's page in an iframe across the full content width. Dashboards are cross-origin: the
+hub opens them through its own `/dashboard/<id>/<ticket>` redirect, which lands on the app's own loopback port.
+
+- **Default** (no messages): the frame fills the space below the hub header (at least 420 px) and the app scrolls
+  inside it. Right for apps with their own scroll areas, sticky sidebars, infinite feeds or `100vh` layouts.
+- **Opt-in, "as if embedded"**: a page that reads well as one tall page posts its content height to the hub. The hub
+  sets the frame to that height and the hub page scrolls as one, with no inner scroll bar.
+
+```js
+// In the app's dashboard page. Only when embedded.
+if (window.parent !== window) {
+  const send = () => parent.postMessage({ type: 'agenthub:height',
+    height: Math.ceil(document.documentElement.getBoundingClientRect().height) }, '*');
+  new ResizeObserver(send).observe(document.documentElement);
+  addEventListener('load', send);
+}
+```
+
+Post from every page of the dashboard: the frame keeps the last height until a new one arrives. Measure the content,
+not the viewport: `document.documentElement.scrollHeight` never drops below the frame's own
+height, so a page that shrinks would stay tall. Don't post heights from a layout sized with `100vh`/`100%` height.
+
+The hub accepts a message only when `event.source` is that dashboard's frame window and `event.origin` is a dashboard
+origin: `http://127.0.0.1:<port>` or `http://localhost:<port>` other than the hub page's own origin (the only places
+the hub's dashboard redirect can land, see `src/page/dashboard.mjs`). The first accepted origin is pinned for that
+frame; later messages from another origin are ignored. `height` must be a finite number and is clamped to
+200–20000 px. Anything else is ignored. Messages carry nothing but the number; the hub sends nothing back.
+
 #### Panels
 
 The hub resolves each manifest panel's `source` and sends the result as `data`. A panel may carry `tab` (default
@@ -88,6 +118,7 @@ The hub resolves each manifest panel's `source` and sends the result as `data`. 
 
 1. `number` panels as a row of tiles;
 2. `kv` and `status` panels as a row of compact cards (up to three across; a single one spreads across the row);
+   a `kv` or `status` panel marked `wide` gets a row of its own above them (added, 0.1.8);
 3. `table`, `checks`, `form` with `layout: 'row'` and any `wide` panel at full width;
 4. everything else in two columns.
 
@@ -99,7 +130,7 @@ The hub resolves each manifest panel's `source` and sends the result as `data`. 
 | `list` | `{ items: [{ id?, title, text, tone?, badge?, detail?: { text?, code?, note? }, actions?: [Action] }], more?, empty?, tip? }` |
 | `timeline` | `{ items: [{ at, text, kind }] }` |
 | `form` | `{ fields: [{ name, label, type: 'select'|'text'|'number', options?, value? }], submit: { label, to: 'inbox', template: 'Sample {sensor} every {interval} minutes' } or { label, to: 'tool', tool, money?: { field, unit, text } } (calls that tool with the field values, numbers as numbers; a money tool needs `money`: the page shows `text` with {field} filled in and the hub runs it only with a confirm equal to that field's value), tip?, layout?: 'row', meter?: { label, value, caption?, ratio } }` — `layout`, `meter` **(added, round 2)** |
-| `kv` **(added, round 2)** | `{ lead?: { value, unit?, tone?, dot?, caption? }, items: [{ label, value, mono?, copy?: true \| string, short?, tone?, tip? }], link?: { label, href, primary? }, more?: { label, tab }, tip? }` |
+| `kv` **(added, round 2)** | `{ lead?: { value, unit?, tone?, dot?, caption? }, text?, items: [{ label, value, mono?, copy?: true \| string, short?, wrap?, qr?, tone?, tip? }], link?: { label, href, primary? }, more?: { label, tab }, tip? }` — `text`, `wrap`, `qr` **(added, 0.1.8)** |
 | `status` **(added, round 2)** | `{ state, label, tone?, busy?, off?, since?, sinceText?, text?, facts?: [{ label, value }], steps?: [string], step?, action?: Action, tip? }` |
 | `checks` **(added, round 2)** | `{ items: [{ id, label, state: 'pass'|'fail'|'running'|'blocked'|'idle', passed?, total?, text?, lastRun?, tab?, tip? }], tip? }` |
 
@@ -110,7 +141,14 @@ inline confirm (amber, `text` says what moves); `confirm: "sentence"` asks for a
 
 - **`kv`**: labelled values. `lead` is the one big value (a word like "Synced" with a status `dot`, or an amount with a
   `unit`); `tone: 'warn'` turns it amber. `copy` adds a copy button (`true` copies `value`, a string copies that);
-  `short` shows the middle of a long value as `…` (full value on hover and in the copy). `link` is one external link
+  `short` shows the middle of a long value as `…` (full value on hover and in the copy). `wrap` shows the whole value
+  on its own line, wrapping (addresses people must check character by character). `qr` draws a QR code of that
+  value (UTF-8, up to 200 bytes) on the card's right, below it on phones; it implies `wrap`, and only the first `qr`
+  item gets a code. `text` is one sentence under the lead, e.g. how to use the value. Example, a deposit box:
+  `{ lead: { value: '12.5', unit: 'TNK', caption: 'Confirmed balance' }, text: 'Send test TNK from your TAP Wallet
+  to this address. It shows up here once confirmed.', items: [{ label: 'Lab deposit address', value: 'testtrac1…',
+  mono: true, copy: true, qr: true }] }` with `wide: true` in the manifest. The QR encoder is `page/lib/qr.js`
+  (self-contained, MIT, byte mode, versions 1–10, level M). `link` is one external link
   (opens in the browser). Set `primary` to show an amber button. `more`
   links to one of the app's tabs.
 - **`status`**: a state machine with **one** action per state. `steps` draws a stepper with `step` (0-based) as the

@@ -135,6 +135,9 @@ await svc.rollback(id), svc.uninstall(id, { keepData: true }), svc.hold(id, bool
 await svc.sources.list(), add(url), remove(id)
 ```
 
+An app's data, including its wallets and keys, is never deleted. Removing the data folder moves it to the hub's archive.
+Uninstall returns `{ id, keptData, archivedData? }`. With `keepData: false`, AgentHub moves managed data to `data-archive/<id>-<UTC timestamp>`. Reinstall reports matching `archivedData` paths for manual recovery.
+
 `ref` is `"<id>"` (search the sources), `"<id>@<version>"`, `"github:owner/repo[@tag]"`, an `https://` archive URL or
 `"local:/abs/path"`.
 

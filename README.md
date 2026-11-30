@@ -83,6 +83,8 @@ Each app declares its runtime in `agenthub.json`:
 
 
 Apps bring their own databases and keep persistent files in their app data folder.
+An app's data, including its wallets and keys, is never deleted. Removing the data folder moves it to the hub's archive.
+AgentHub keeps the data folder in place by default. Uninstall with `keepData: false` to move a hub-managed data folder to `data-archive/` under the hub home. Reinstall reports the archive paths without restoring them automatically.
 
 An app becomes an AgentHub app with one manifest file, `agenthub.json`: see [docs/manifest-spec.md](docs/manifest-spec.md).
 To be listed, open a pull request in [agent-hub-apps](https://github.com/Trac-Systems/agent-hub-apps).

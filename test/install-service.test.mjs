@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { InstallService } from '../src/install/service.mjs';
 import { installDependencies } from '../src/install/npm.mjs';
@@ -474,6 +474,53 @@ test('a stop guard refuses an upgrade and a health failure restores the running 
     ['stop', '1.1.0'], ['start', '1.0.0'],
   ]);
   assert.equal(state.read().apps['fixture-app'].version, '1.0.0');
+});
+
+test('uninstall archives managed data intact and reinstall reports the archive', async t => {
+  const now = () => Date.parse('2026-11-30T12:34:56Z');
+  const { directory, paths, service, state, activity } = await setup(t, { now });
+  const ref = await localApp(join(directory, 'fixture'));
+  const { data, manifest: { id } } = await service.confirm((await reviewed(service, ref)).stagingId, CONFIRM);
+  await mkdir(join(data, 'wallet'), { recursive: true });
+  await writeFile(join(data, 'wallet', 'test-key'), 'fixture key');
+  const archivedData = join(paths.dataArchive, id + '-20261130T123456Z');
+  assert.deepEqual(await service.uninstall(id, { keepData: false }), { id, keptData: false, archivedData });
+  assert.deepEqual(state.read().apps, {});
+  await assert.rejects(stat(data), { code: 'ENOENT' });
+  assert.equal(await readFile(join(archivedData, 'wallet', 'test-key'), 'utf8'), 'fixture key');
+  assert.ok(activity.some(entry => entry.kind === 'uninstall' && entry.text.includes(archivedData)));
+
+  const reinstalled = await service.confirm((await reviewed(service, ref)).stagingId, CONFIRM);
+  assert.deepEqual(reinstalled.archivedData, [archivedData]);
+  await assert.rejects(stat(join(reinstalled.data, 'wallet', 'test-key')), { code: 'ENOENT' });
+});
+
+test('an archive move failure restores the running installation', async t => {
+  const { directory, paths, service, state, supervisor } = await setup(t);
+  const ref = await localApp(join(directory, 'fixture'));
+  const installed = await service.confirm((await reviewed(service, ref)).stagingId, CONFIRM);
+  const { data, app, manifest: { id } } = installed;
+  await mkdir(data);
+  await writeFile(join(data, 'test-key'), 'fixture key');
+  await symlink(join(directory, 'elsewhere'), paths.dataArchive, 'dir');
+  const before = supervisor.calls.length;
+  await assert.rejects(service.uninstall(id, { keepData: false }), /could not move .* archive/i);
+  assert.deepEqual(supervisor.calls.slice(before), [['status', id], ['stop', installed.version], ['start', installed.version]]);
+  assert.equal(state.read().apps[id].app, app);
+  assert.equal(await readFile(join(data, 'test-key'), 'utf8'), 'fixture key');
+  assert.ok((await stat(app)).isDirectory());
+});
+
+test('uninstall leaves an external data folder untouched', async t => {
+  const { directory, service } = await setup(t);
+  const ref = await localApp(join(directory, 'fixture'));
+  const data = join(directory, 'external-data');
+  await mkdir(data);
+  await writeFile(join(data, 'test-key'), 'fixture key');
+  const { manifest: { id } } = await service.confirm((await reviewed(service, ref)).stagingId, { ...CONFIRM, data });
+  await assert.rejects(service.uninstall(id, { keepData: false }), /outside the hub/i);
+  assert.deepEqual(await service.uninstall(id), { id, keptData: true });
+  assert.equal(await readFile(join(data, 'test-key'), 'utf8'), 'fixture key');
 });
 
 function signedFixture(version, keys, flags = {}) {

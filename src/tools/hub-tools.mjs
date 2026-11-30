@@ -51,7 +51,7 @@ const tools = [
     ...confirm, acceptNewPublisherKey: { ...bool, description: 'Set only after the user approves a changed publisher key.' },
   }, ['stagingId']],
   ['rollback', 'Switch to the previously installed release.', { id }, ['id']],
-  ['uninstall', 'Uninstall an app. By default its data folder is kept.', { id, keepData: bool }, ['id']],
+  ['uninstall', "Uninstall an app. An app's data, including its wallets and keys, is never deleted. Removing the data folder moves it to the hub's archive. Set keepData to false to archive managed data.", { id, keepData: bool }, ['id']],
   ['sources', 'List, refresh, add, or remove app sources.', {
     action: choice('list', 'refresh', 'add', 'remove'), url: string, id: string,
   }],
