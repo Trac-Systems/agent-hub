@@ -1,7 +1,7 @@
 // Shared parts. These components give app views a consistent style.
 import { html, useState, useEffect, useRef } from '../lib/html.js';
 import { glyphOf } from '../lib/format.js';
-import { toast } from '../lib/store.js';
+import { toast, useStore } from '../lib/store.js';
 
 const P = {
   home: 'M2.5 7.2 8 2.6l5.5 4.6V13a.5.5 0 0 1-.5.5H10V10H6v3.5H3a.5.5 0 0 1-.5-.5z',
@@ -59,6 +59,8 @@ export function TracMark({ cls = '' }) {
 }
 
 export function Glyph({ id, name, size = '' }) {
+  const icon = useStore((s) => s.icons?.[id]);
+  if (icon) return html`<span class=${'glyph img ' + size} aria-hidden="true"><img src=${icon} alt="" draggable="false" /></span>`;
   const g = glyphOf(id, name);
   return html`<span class=${'glyph ' + size} style=${`--g:${g.color}`} aria-hidden="true">${g.letters}</span>`;
 }

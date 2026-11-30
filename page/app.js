@@ -3,7 +3,7 @@ import { html, render, useEffect } from './lib/html.js';
 import { takeToken, events } from './lib/api.js';
 import { useStore, setState, getState, applyTheme } from './lib/store.js';
 import { startRouter } from './lib/router.js';
-import { refreshState, refreshLibrary, refreshUpdates, refreshApprovals, refreshInbox, refreshConnect, refreshKeys, openPalette, closeOverlay, closeHandoff } from './lib/actions.js';
+import { refreshState, refreshLibrary, refreshUpdates, refreshApprovals, refreshInbox, refreshConnect, refreshKeys, refreshIcons, openPalette, closeOverlay, closeHandoff } from './lib/actions.js';
 import { Sidebar } from './components/sidebar.js';
 import { Home } from './components/home.js';
 import { AppView } from './components/app.js';
@@ -94,7 +94,7 @@ async function boot() {
   startRouter();
   render(html`<${App} />`, document.getElementById('root'));
   await refreshState();
-  refreshLibrary(); refreshUpdates(); refreshApprovals(); refreshInbox(); refreshConnect(); refreshKeys();
+  refreshLibrary(); refreshUpdates(); refreshApprovals(); refreshInbox(); refreshConnect(); refreshKeys(); refreshIcons();
   events({
     state: (s) => {
       const before = getState().hub;
@@ -102,12 +102,12 @@ async function boot() {
       if (s.inbox !== before?.inbox) refreshInbox();
       // Installed apps changed (install, uninstall, update): their keys may have too.
       const ids = (h) => (h?.apps || []).map((a) => a.id + '@' + a.version).join();
-      if (before && ids(s) !== ids(before)) refreshKeys();
+      if (before && ids(s) !== ids(before)) { refreshKeys(); refreshIcons(); }
     },
     activity: () => setState((st) => ({ activityTick: st.activityTick + 1 })),
     install: (s) => {
       setState((st) => ({ installLive: { ...(st.installLive || {}), [s.stagingId]: s } }));
-      if (s.step === 'done') refreshLibrary();
+      if (s.step === 'done') { refreshLibrary(); refreshIcons(); }
     },
     update: () => refreshUpdates(),
     approval: () => refreshApprovals(),

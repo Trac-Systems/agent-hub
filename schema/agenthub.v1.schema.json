@@ -509,6 +509,12 @@
       "type": "string",
       "pattern": "^(?!/|[a-zA-Z]:)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\]+$"
     },
+    "icon": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^(?!/|[a-zA-Z]:)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\\\]+\\.(?:svg|png)$",
+      "description": "App icon in the repository at the release tag: an SVG of at most 64 KB, or a square PNG of 128 to 2048 pixels and at most 256 KB. Draw it edge to edge; AgentHub rounds the corners."
+    },
     "dashboard": {
       "type": "object",
       "properties": {

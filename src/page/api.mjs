@@ -10,6 +10,7 @@ import { BundledRegistryError } from '../sources/registry.mjs';
 import { HUB_ID } from '../updates/index.mjs';
 import { createDashboard } from './dashboard.mjs';
 import { createKeysApi } from './keys.mjs';
+import { createIcons } from './icons.mjs';
 import { body, httpError, json, object } from './server.mjs';
 import { activityView, appSummary, logsView, panelActions, panelViews, settingsView, toolData, updateView } from './views.mjs';
 
@@ -39,6 +40,7 @@ export function createPageApi({
     return apps[id];
   }
   const dashboard = createDashboard({ supervisor, entryFor, fetch });
+  const appIcons = createIcons({ fetch });
   const keysRoute = createKeysApi(keys, keyRequests, runMutation, () => events.emit('keys', {}));
 
   function service() {
@@ -244,7 +246,9 @@ export function createPageApi({
           ?? sources.find(source => source.id === row.sourceId)?.repo?.split('/')[0] ?? '',
         installed: row.kind === 'hub' || Object.hasOwn(apps, row.id) };
       });
-      return { items, sources: sources.map(source => sourceView(source, items.filter(item => item.sourceId === source.id).length)) };
+      const listed = items.flatMap(item => upstream.find(({ manifest, sourceId }) =>
+        manifest.id === item.id && manifest.version === item.version && sourceId === item.sourceId)?.manifest ?? []);
+      return { items, listed, sources: sources.map(source => sourceView(source, items.filter(item => item.sourceId === source.id).length)) };
     })().catch(error => {
       if (error instanceof BundledRegistryError) throw httpError(503, error.message);
       throw error;
@@ -275,6 +279,10 @@ export function createPageApi({
       return (await activity.readActivity({ limit, filter })).map(activityView);
     }
     if (get && path === '/api/library') return (await catalog()).items;
+    if (get && path === '/api/icons') {
+      const listed = await catalog().then(result => result.listed, () => []);
+      return appIcons(Object.values(state.read().apps), listed);
+    }
     if (get && path === '/api/sources') return (await catalog()).sources;
     if (post && path === '/api/sources') {
       const { url } = await body(req);

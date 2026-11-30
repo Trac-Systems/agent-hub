@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-labelledby="t">
+<title id="t">Rocket</title>
+<style>.g{fill:#fde8ec}.a{fill:#b23a4f}.b{fill:#ec8a9b}@media (prefers-color-scheme:dark){.g{fill:#3a1820}.a{fill:#ff7a90}.b{fill:#a8475a}}</style>
+<path class="g" d="M0 0H24L32 8V32H0Z"/>
+<circle class="b" cx="5.5" cy="5.5" r="2"/><circle class="b" cx="11.5" cy="4" r="1.2"/><circle class="b" cx="4" cy="11.5" r="1.2"/>
+<g transform="rotate(45 16 16)">
+<path class="b" d="M12 14.5L7.5 19V24.5L12 21.5ZM20 14.5L24.5 19V24.5L20 21.5ZM13.5 23.5H18.5L17 26.5L16 30L15 26.5Z"/>
+<path class="a" fill-rule="evenodd" d="M12 22V12C12 8.5 13.6 5.4 16 2.5C18.4 5.4 20 8.5 20 12V22ZM16 9.4A2.6 2.6 0 1 0 16 14.6H18.6V12A2.6 2.6 0 0 0 16 9.4Z"/>
+</g>
+</svg>

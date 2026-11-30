@@ -232,6 +232,20 @@ to `false`.
 - `skill`: path of the agent manual inside the release, default `"SKILL.md"`. The hub serves it to agents as the MCP
   resource `agent-hub://<id>/skill` and links it in the hub's instructions.
 
+### Icon
+
+- `icon` (optional, AgentHub 0.2.2 and newer; older hubs ignore it): path of the app icon inside the release, for
+  example `"assets/icon.svg"`. Keep the file in the app's GitHub repository so it is part of the release tag.
+  - Format: an SVG of at most 64 KB, or a square PNG of 128 to 2048 pixels and at most 256 KB.
+  - Draw it edge to edge on a square; AgentHub rounds the corners and shows it from 16 to 44 pixels, so keep it bold
+    and simple. An SVG may switch colours with `prefers-color-scheme`. It is drawn as an image, so scripts, fonts
+    and external files in it never load.
+  - Installed apps: the hub reads the icon from the installed release, which it already checked against the release
+    digest. Apps in the library that are not installed yet: the hub reads the same file from
+    `raw.githubusercontent.com` at the listed tag.
+  - Use the same file as the app's own dashboard favicon so the browser tab matches.
+  - An app without an icon gets a letter tile.
+
 ### Dashboard
 
 An app's own page, shown as a tab in the hub.

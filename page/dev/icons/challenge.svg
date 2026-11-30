@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-labelledby="t">
+<title id="t">Trac Testnet Challenge</title>
+<style>.g{fill:#fff0d4}.a{fill:#b85a0a}.b{fill:#f0a548}@media (prefers-color-scheme:dark){.g{fill:#38270f}.a{fill:#ffb04a}.b{fill:#b0702a}}</style>
+<path class="g" d="M0 0H24L32 8V32H0Z"/>
+<path class="b" d="M15 3H24L21.5 6L24 9H15ZM20.5 30L23 21L30 30Z"/>
+<path class="a" fill-rule="evenodd" d="M13 2H15V11H13ZM1 30L14 11L27 30ZM14 15.4L10.9 20L12.5 21.6L14 20L15.5 21.6L17.1 20Z"/>
+</svg>

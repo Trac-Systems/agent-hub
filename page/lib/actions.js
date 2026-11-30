@@ -9,6 +9,10 @@ export async function refreshState() {
 export async function refreshLibrary() {
   try { setState({ library: await api.get('/api/library') }); } catch { /* shown as empty */ }
 }
+// App icons as data URLs, by app id (installed apps and library apps that have one). Others keep their letter tile.
+export async function refreshIcons() {
+  try { setState({ icons: await api.get('/api/icons') }); } catch { /* letter tiles */ }
+}
 export async function refreshUpdates() {
   try { setState({ updates: await api.get('/api/updates') }); } catch { /* ignore */ }
 }

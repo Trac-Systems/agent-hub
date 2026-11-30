@@ -5,6 +5,7 @@ let state = {
   hub: null, // GET /api/state
   online: false,
   library: null,
+  icons: {}, // GET /api/icons: app id -> data URL
   updates: [],
   approvals: [],
   keys: null, // GET /api/keys: apps with their keys, archives, agent requests (never secrets)

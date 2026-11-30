@@ -17,6 +17,8 @@ import { makeFixtures, stagingFor } from './fixtures.mjs';
 import { WEATHER_APP, setStationState, weatherCall, weatherDetail, weatherSummary } from './weather-station.mjs';
 import { makeKeys, keysRoute, addRequest } from './keys-mock.mjs';
 
+const HERE_ICONS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'icons');
+
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
   const i = args.indexOf(`--${name}`);
@@ -175,6 +177,11 @@ async function api(req, res, url) {
   let r;
 
   if (p === '/api/state' && method === 'GET') return json(res, 200, publicState());
+  // Two apps with their own icon, the rest keep letter tiles.
+  if (p === '/api/icons' && method === 'GET') {
+    const icon = async (f) => 'data:image/svg+xml;base64,' + (await readFile(path.join(HERE_ICONS, f))).toString('base64');
+    return json(res, 200, { 'intercom-gator': await icon('gator.svg'), social: await icon('rocket.svg') });
+  }
 
   if ((r = m(/^\/api\/app\/([\w-]+)$/)) && method === 'GET') {
     const h = findApp(r[1]);

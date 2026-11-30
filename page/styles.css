@@ -153,14 +153,16 @@ p { margin: 0; }
 .agents-chip .stack { display: flex; }
 .agents-chip .stack .dot + .dot { margin-left: -2px; }
 
-.main { min-width: 0; overflow-y: auto; overflow-x: hidden; position: relative; scroll-behavior: smooth; }
+.main { min-width: 0; overflow-y: auto; overflow-x: hidden; position: relative; scroll-behavior: smooth; scrollbar-gutter: stable; }
 .view { max-width: 1200px; margin: 0 auto; padding: 26px 32px 56px; display: flex; flex-direction: column; gap: 22px; animation: in .22s var(--ease); }
 /* A collapsed menu hands its width to the page; app pages and dashboards use all of it. */
 .shell.collapsed .view { max-width: calc(1200px + 180px); }
-.view.app, .shell.collapsed .view.app { max-width: none; }
+.view.app, .shell.collapsed .view.app { max-width: none; padding: 18px 20px 40px; gap: 16px; }
 .tabpanel { display: flex; flex-direction: column; gap: 16px; }
-/* Dashboard tab: as if embedded. Fills the space below the header; a sized frame grows and the page scrolls as one. */
-.view.fill { min-height: 100%; padding: 16px 16px 16px; gap: 14px; }
+/* Dashboard tab: as if embedded. Fills the space below the header; a sized frame grows and the page scrolls as one.
+   Same side and top margins as the app's other tabs, so switching tabs never moves the header. */
+.view.fill { min-height: 100%; }
+.view.app.fill, .shell.collapsed .view.app.fill { padding-bottom: 16px; }
 .view.fill > .tabpanel { flex: 1 0 auto; }
 @keyframes in { from { opacity: 0; transform: translateY(4px); } }
 
@@ -236,6 +238,9 @@ p { margin: 0; }
 }
 .glyph.lg { width: 44px; height: 44px; border-radius: 12px; font-size: 15px; }
 .glyph.sm { width: 22px; height: 22px; border-radius: 6px; font-size: 9.5px; }
+/* An app's own icon: drawn edge to edge, the hub rounds the corners. */
+.glyph.img { background: none !important; box-shadow: none; overflow: hidden; }
+.glyph.img img { width: 100%; height: 100%; display: block; object-fit: cover; user-select: none; }
 
 /* tooltip: explainers live here */
 .tip-wrap { position: relative; display: inline-flex; }
@@ -694,7 +699,8 @@ table.t th .tip-wrap { vertical-align: -4px; margin-left: 4px; }
   .agents-chip { justify-content: center; padding: 9px 6px; }
   .side .sep-line { display: block; height: 1px; background: var(--line); margin: 8px 6px; }
   .view { padding: 20px 20px 48px; }
-  .view.fill { padding: 12px 12px 12px; }
+  .view.app, .shell.collapsed .view.app { padding: 12px 12px 32px; }
+  .view.app.fill, .shell.collapsed .view.app.fill { padding-bottom: 12px; }
   .first { grid-template-columns: 1fr; }
   .side-toggle { display: none; }
   .brand-row { margin-bottom: 0; }
