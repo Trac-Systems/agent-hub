@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 // AgentHub install counter (the service behind https://openmayhem.ai/agenthub/v1).
-// Stores per install only: the random ID the hub made, the first and last day it was seen, and the hub version.
+// For each install, stores the random ID the hub made, the first and last day it was seen, and the hub version.
 // No IP addresses are stored or logged. Abuse limits use a salted hash of the client address, kept in memory for a day.
+// POST /challenge/whitelist and /challenge/finding accept wallet-signed requests under the same base path.
+// GITHUB_TOKEN_FILE points to a file containing the token for issues, comments and draft advisories.
+// GET /challenge/winners requires a bearer token from CHALLENGE_ADMIN_TOKEN_FILE.
 //   PORT=47390 DB=/var/lib/agenthub-counter/counter.db node counter/server.mjs
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
+import { createChallengeStore } from './challenge.mjs';
 
 const DAY = 86_400_000;
 const ID = /^[0-9a-f]{32}$/;
@@ -33,11 +37,17 @@ export function createCounter({ file, now = Date.now, newPerSourcePerDay = 5, re
     return entry;
   }
 
+  function withinHourlyLimit(entry) {
+    return ++entry.requests <= requestsPerSourcePerHour;
+  }
+
   return {
+    allowRequest: address => withinHourlyLimit(source(address)),
+    createChallengeHandler: createChallengeStore(db, now),
     ping(address, { id, version }) {
       if (!ID.test(id ?? '') || (version !== undefined && !VERSION.test(version))) return 'invalid';
       const limits = source(address);
-      if (++limits.requests > requestsPerSourcePerHour) return 'limited';
+      if (!withinHourlyLimit(limits)) return 'limited';
       const day = Math.floor(now() / DAY);
       if (find.get(id)) { touch.run(day, version ?? null, id); return 'ok'; }
       if (now() - hourStart >= 3_600_000) { hourStart = now(); createdThisHour = 0; }
@@ -60,19 +70,33 @@ export function createCounter({ file, now = Date.now, newPerSourcePerDay = 5, re
   };
 }
 
-export function createCounterServer(counter, { base = '/agenthub/v1' } = {}) {
+export function createCounterServer(counter, { base = '/agenthub/v1', ...challengeOptions } = {}) {
+  const challenge = counter.createChallengeHandler(challengeOptions);
   return createServer((req, res) => {
-    const send = (status, body) => {
-      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': status === 200 ? 'public, max-age=300' : 'no-store',
+    const send = (status, body, cache = false) => {
+      const plain = typeof body === 'string';
+      res.writeHead(status, { 'content-type': plain ? 'text/plain; charset=utf-8' : 'application/json',
+        'cache-control': cache ? 'public, max-age=300' : 'no-store',
         'x-content-type-options': 'nosniff' });
-      res.end(body === undefined ? '' : JSON.stringify(body));
+      res.end(plain ? body : JSON.stringify(body));
     };
     const path = (req.url ?? '').split('?')[0];
-    if (req.method === 'GET' && path === base + '/count') return send(200, counter.count());
-    if (req.method !== 'POST' || path !== base + '/ping') return send(404, { error: 'Not found.' });
-    if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) return send(415, { error: 'JSON only.' });
+    if (req.method === 'GET' && path === base + '/count') return send(200, counter.count(), true);
     // Caddy sets X-Forwarded-For; only the first hop identifies the client. Used for limits, never stored.
     const address = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress;
+    const challengeBase = base + '/challenge/';
+    if (path.startsWith(challengeBase)) {
+      const kind = path.slice(challengeBase.length);
+      if ((req.method === 'POST' && (kind === 'whitelist' || kind === 'finding')) ||
+          (req.method === 'GET' && kind === 'winners')) {
+        void challenge(req, send, kind, () => counter.allowRequest(address)).catch(() => {
+          if (!res.headersSent) send(500, { error: 'Could not process the submission.' });
+        });
+        return;
+      }
+    }
+    if (req.method !== 'POST' || path !== base + '/ping') return send(404, { error: 'Not found.' });
+    if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) return send(415, { error: 'JSON only.' });
     let size = 0;
     const chunks = [];
     req.on('data', chunk => { size += chunk.length; if (size > 256) req.destroy(); else chunks.push(chunk); });
