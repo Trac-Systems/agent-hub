@@ -582,3 +582,32 @@ test('a fresh install that never ran cleans up its folder even when the stop fai
   const again = await reviewed(service, ref);
   assert.equal(again.manifest.version, plan.manifest.version);
 });
+
+test('an update waits for an app that stops slowly, and restarts it when the stop never finishes', async t => {
+  const { directory, service, state, supervisor } = await setup(t, { slowStopMs: 300 });
+  const path = join(directory, 'fixture');
+  const first = await reviewed(service, await localApp(path));
+  await service.confirm(first.stagingId, CONFIRM);
+  supervisor.running.add('fixture-app');
+  // Slow stop: the supervisor gives up waiting, but the app finishes stopping shortly after.
+  supervisor.stop = function (id) {
+    this.calls.push(['stop', state.read().apps[id]?.version]);
+    setTimeout(() => this.running.delete(id), 100);
+    throw new Error('Fixture App is still stopping.');
+  };
+  const second = await reviewed(service, await localApp(path, { version: '1.1.0' }));
+  const updated = await service.confirm(second.stagingId, CONFIRM);
+  assert.equal(updated.version, '1.1.0');
+  assert.ok(supervisor.running.has('fixture-app'));
+
+  // A stop that never finishes fails the update, and the app is started again on its current version.
+  supervisor.stop = function (id) {
+    this.calls.push(['stop', state.read().apps[id]?.version]);
+    throw new Error('Fixture App is still stopping.');
+  };
+  const third = await reviewed(service, await localApp(path, { version: '1.2.0' }));
+  const before = supervisor.calls.length;
+  await assert.rejects(service.confirm(third.stagingId, CONFIRM), /still stopping/);
+  assert.equal(state.read().apps['fixture-app'].version, '1.1.0');
+  assert.deepEqual(supervisor.calls.slice(before).filter(([kind]) => kind !== 'status').at(-1), ['start', '1.1.0']);
+});

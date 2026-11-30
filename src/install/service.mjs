@@ -66,7 +66,7 @@ export class InstallService {
   constructor({
     paths, state, sources, activity, supervisor, now = Date.now, fetch = globalThis.fetch,
     offline = false, execute = run, hubVersion = VERSION, hubUpdater, node = process.execPath,
-    nodeVersion = process.versions.node, archiveLimits,
+    nodeVersion = process.versions.node, archiveLimits, slowStopMs = 5 * 60_000,
     toolFinder = findTool, availablePython = pythonCandidates,
   } = {}) {
     this.paths = ensureHome(paths);
@@ -75,6 +75,7 @@ export class InstallService {
     this.activity = activity;
     this.supervisor = supervisor;
     this.now = now;
+    this.slowStopMs = slowStopMs;
     this.fetch = this.sources.fetch ?? fetch;
     this.offline = offline;
     this.execute = execute;
@@ -369,7 +370,19 @@ export class InstallService {
   }
 
   async #stop(id) {
-    const result = await this.supervisor.stop(id, {});
+    let result;
+    try { result = await this.supervisor.stop(id, {}); }
+    catch (error) {
+      // A large app can need longer than the supervisor's stop wait. Its stop is already under way, so keep
+      // waiting (bounded) instead of failing an update or uninstall halfway with the app left stopped.
+      if (!/is still stopping\.$/.test(error.message)) throw error;
+      const deadline = this.now() + this.slowStopMs;
+      while (wasRunning(await this.supervisor.status(id))) {
+        if (this.now() >= deadline) throw error;
+        await new Promise(done => setTimeout(done, 500));
+      }
+      return;
+    }
     if (refused(result) || result?.running === true || result?.status === 'running') {
       throw new Error(maskEvidence(result?.message ?? 'The app refused to stop.'));
     }
@@ -416,8 +429,9 @@ export class InstallService {
       if (active) {
         const running = wasRunning(await this.supervisor.status(id));
         if (running || active.manifest.update?.whenIdle || manifest.update?.whenIdle) {
-          await this.#stop(id);
+          // Set before stopping: if the stop fails partway, recovery still starts the app again.
           stopped = running;
+          await this.#stop(id);
         }
       }
       if (active) writeJsonAtomic(this.#releaseFile(id, active.version), active);
