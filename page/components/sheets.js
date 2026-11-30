@@ -81,7 +81,8 @@ const HOST = { p2p: 'Trac peers', localhost: 'this computer' };
 function Permissions({ p }) {
   if (!p) return null;
   return html`<div class="perm">
-    <div><${Icon} name="globe" cls="ic-sm" /><span>Talks to ${p.network.map((n) => HOST[n] || n).join(', ')}</span></div>
+    <div><${Icon} name="globe" cls="ic-sm" /><span>Talks to ${p.network.filter((n) => typeof n === 'string').map((n) => HOST[n] || n).join(', ')}${p.network.some((n) => n && typeof n === 'object')
+      ? `${p.network.some((n) => typeof n === 'string') ? ', and ' : ''}the endpoints listed in ${[...new Set(p.network.filter((n) => n && typeof n === 'object').map((n) => String(n.fromFile).split('/').pop()))].join(', ')}` : ''}</span></div>
     ${p.secrets?.length > 0 && html`<div><${Icon} name="key" cls="ic-sm" /><span>Uses ${p.secrets.join(', ')} from your keychain</span></div>`}
     <div><${Icon} name="coin" cls=${'ic-sm' + (p.money ? ' money' : '')} /><span class=${p.money ? 'money' : ''}>${p.money ? 'Can move funds. You approve each time.' : 'Cannot move funds'}</span></div>
     ${p.installScripts?.length > 0 && html`<div><${Icon} name="file" cls="ic-sm" /><span>Runs an install script for ${p.installScripts.join(', ')}</span></div>`}

@@ -242,6 +242,18 @@ function Logs({ h, d }) {
   </div>`;
 }
 
+// Named hosts first; hosts the app lists in its own data files (RPC endpoints, exchanges) collapse into one line.
+function NetworkRow({ net }) {
+  const [open, setOpen] = useState(false);
+  const named = Array.isArray(net) ? net.filter((n) => typeof n === 'string') : net?.named || [];
+  const listed = Array.isArray(net) ? [] : net?.listed || [];
+  const files = Array.isArray(net) ? [] : net?.files || [];
+  return html`<div class="set-row"><div><div class="l">Network</div>
+    <div class="d net">${named.join(' · ')}${listed.length > 0 && html`${named.length ? ' · ' : ''}<button class="link" onClick=${() => setOpen(!open)} aria-expanded=${open}>
+      plus ${listed.length} ${listed.length === 1 ? 'host' : 'hosts'} listed in ${files.join(', ')}</button>`}</div>
+    ${open && html`<div class="d mono net-all">${listed.join(' · ')}</div>`}</div><div class="ctl"></div></div>`;
+}
+
 function Settings({ h, d, onSaved }) {
   const [s, setS] = useState(d.settings || {});
   const keyApp = useStore((st) => st.keys)?.apps?.find((a) => a.id === h.id);
@@ -283,7 +295,7 @@ function Settings({ h, d, onSaved }) {
       <div class="ctl"><a class="btn sm" href=${hrefFor.keys()}><${Icon} name="key" cls="ic-sm" />Open Keys</a></div></div>`}
     <div class="set-row"><div><div class="l">Agent tools</div><div class="d"><span class="mono">${d.toolPrefix}_*</span> · ${d.tools} tools · ${d.publisher}</div></div>
       <div class="ctl"><${Chip} tone=${h.mcp === 'ok' ? 'ok' : h.mcp === 'failing' ? 'bad' : ''}>${h.mcp === 'ok' ? 'Working' : h.mcp === 'failing' ? 'Failing' : 'Off'}<//></div></div>
-    <div class="set-row"><div><div class="l">Network</div><div class="d">${(d.permissions?.network || []).join(' · ')}</div></div><div class="ctl"></div></div>
+    <${NetworkRow} net=${d.permissions?.network} />
     <div class="set-row"><div><div class="l">Remove ${h.name}</div><div class="d">Your agent uninstalls it. The data folder and its keys stay.</div></div>
       <div class="ctl"><button class="btn sm danger" onClick=${uninstall}><${Icon} name="copy" cls="ic-sm" />Copy prompt</button></div></div>
   </div>`;

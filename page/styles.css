@@ -149,6 +149,9 @@ p { margin: 0; }
   background: var(--surface); text-decoration: none; font-size: 13px; transition: border-color .15s;
 }
 .agents-chip:hover { border-color: var(--accent-line); }
+.d.net { overflow-wrap: anywhere; }
+.d.net .link { font: inherit; color: var(--accent, inherit); }
+.d.net-all { margin-top: 6px; overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.6; }
 .installs { display: flex; align-items: center; gap: 6px; padding: 0 12px 6px; font-size: 11.5px; color: var(--faint); }
 .installs b { color: var(--muted); font-weight: 600; }
 .shell.collapsed .installs { display: none; }

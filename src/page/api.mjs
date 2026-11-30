@@ -11,6 +11,7 @@ import { HUB_ID } from '../updates/index.mjs';
 import { createDashboard } from './dashboard.mjs';
 import { createKeysApi } from './keys.mjs';
 import { createIcons } from './icons.mjs';
+import { releaseNetworkHosts } from '../security/network.mjs';
 import { body, httpError, json, object } from './server.mjs';
 import { activityView, appSummary, logsView, panelActions, panelViews, settingsView, toolData, updateView } from './views.mjs';
 
@@ -101,6 +102,24 @@ export function createPageApi({
   }
   events.setStateReader(readState);
 
+  // Network permissions as the page shows them: named hosts, plus the hosts an app lists in its own data files
+  // (declared as { fromFile, jsonPath }), resolved from the installed release once per installed version.
+  const networkViews = new Map();
+  function networkView(entry) {
+    const declared = entry.manifest.permissions?.network ?? [];
+    const key = entry.app + '\0' + JSON.stringify(declared);
+    if (!networkViews.has(key)) {
+      const named = declared.filter(item => typeof item === 'string');
+      const fromFiles = declared.filter(item => item && typeof item === 'object');
+      let listed = [];
+      try { listed = fromFiles.length ? releaseNetworkHosts(entry.app, fromFiles, () => {}).filter(host => !named.includes(host)) : []; }
+      catch { listed = []; }
+      const files = [...new Set(fromFiles.map(item => String(item.fromFile).split('/').pop()))];
+      networkViews.set(key, { named, listed: listed.sort(), files });
+    }
+    return networkViews.get(key);
+  }
+
   async function detail(entry, origin) {
     const { manifest, data } = entry;
     const { id, description, publisher, permissions } = manifest;
@@ -116,7 +135,7 @@ export function createPageApi({
     ]);
     return { ...summary(entry, process, available.find(item => item.id === id)), description: description ?? '',
       publisher: publisher?.name ?? '', toolPrefix: manifest.toolPrefix ?? id.replaceAll('-', ''), tools, dataDir: data,
-      settings: settingsView(entry), secrets, permissions: { network: permissions?.network ?? [], money: permissions?.money ?? false },
+      settings: settingsView(entry), secrets, permissions: { network: networkView(entry), money: permissions?.money ?? false },
       status, panels, dashboardUrl: process.running && manifest.dashboard ? dashboard.navigationLink(entry, origin) : undefined, logsTail: logsView(logs), approvals: approvals.list().filter(item => item.appId === id) };
   }
 
