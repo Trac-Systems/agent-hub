@@ -158,7 +158,7 @@ function Dashboard({ h, d }) {
   return html`<div class="dash">
     <div class="bar-top"><${Icon} name="globe" cls="ic-sm" /><span>${h.name}'s own dashboard</span><span class="mono">${d.dashboardUrl}</span>
       <a class="btn sm" style="margin-left:auto" href=${d.dashboardUrl} target="_blank" rel="noopener"><${Icon} name="external" cls="ic-sm" />Open in browser</a></div>
-    <iframe src=${d.dashboardUrl} title=${h.name + ' dashboard'} sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe>
+    <iframe src=${d.dashboardUrl} title=${h.name + ' dashboard'} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
   </div>`;
 }
 
