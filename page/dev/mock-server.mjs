@@ -453,7 +453,8 @@ async function serveStatic(res, pathname) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
   try {
-    if (url.pathname.startsWith('/dev/dashboard/')) return dashboard(res, url.pathname.split('/').pop());
+    // A real dashboard takes a moment: the hub shows its spinner until the page draws.
+    if (url.pathname.startsWith('/dev/dashboard/')) { await new Promise((r) => setTimeout(r, 700)); return dashboard(res, url.pathname.split('/').pop()); }
     if (url.pathname.startsWith('/api/')) {
       const tok = url.pathname === '/api/events' ? url.searchParams.get('token') : req.headers['x-hub-token'];
       if (tok !== TOKEN) return json(res, 401, { error: 'bad or missing session token' });

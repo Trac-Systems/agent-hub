@@ -9,14 +9,15 @@ import { fmtNum } from '../lib/format.js';
 import { acceptHeight } from '../lib/embed.js';
 import { KeysHint } from './keys.js';
 
-// Overview first, then the app's own tabs (declared in its manifest), then the hub's tabs.
+// An app with its own dashboard opens on it. Then the overview, the app's own tabs (declared in its manifest) and the
+// hub's tabs.
 const HUB_TABS = ['overview', 'dashboard', 'logs', 'settings'];
 function tabsFor(h, d) {
   const own = (d?.tabs || h.tabs || []).filter((t) => !HUB_TABS.includes(t.id));
   return [
+    ...(h.dashboard || d?.dashboardUrl ? [{ id: 'dashboard', label: 'Dashboard' }] : []),
     { id: 'overview', label: 'Overview' },
     ...own,
-    ...(d?.dashboardUrl ? [{ id: 'dashboard', label: 'Dashboard' }] : []),
     { id: 'logs', label: 'Logs' },
     { id: 'settings', label: 'Settings' },
   ];
@@ -50,7 +51,7 @@ export function AppView({ id, tab }) {
       <div class="acts"><a class="btn" href="#/library">Open the library</a></div></div></section>`;
   }
   const tabs = tabsFor(h, d);
-  const cur = tabs.find((t) => t.id === tab) ? tab : 'overview';
+  const cur = tabs.find((t) => t.id === tab) ? tab : tabs[0].id;
   const approvals = approvalsAll.filter((a) => a.appId === id);
 
   const onTabKey = (e) => {
@@ -63,7 +64,7 @@ export function AppView({ id, tab }) {
   };
 
   const starting = h.phase === 'Starting';
-  return html`<section class=${'view app' + (cur === 'dashboard' && d?.dashboardUrl ? ' fill' : '')} aria-labelledby="h-title">
+  return html`<section class=${'view app' + (cur === 'dashboard' ? ' fill' : '')} aria-labelledby="h-title">
     <header class="hhead">
       <${Glyph} id=${h.id} name=${h.name} size="lg" />
       <div>
@@ -89,9 +90,9 @@ export function AppView({ id, tab }) {
 
     <div class="tabpanel" role="tabpanel" aria-labelledby=${'tab-' + cur}>
       ${err ? html`<p class="faint">Could not load this app (${err.message}).</p>`
+        : cur === 'dashboard' ? html`<${Dashboard} h=${h} d=${d} />`
         : !d ? html`<div class="tiles">${[1, 2, 3, 4].map(() => html`<${Skeleton} h=${110} />`)}</div><${Skeleton} h=${260} />`
         : cur === 'overview' ? html`<${Overview} h=${h} d=${d} approvals=${approvals} />`
-        : cur === 'dashboard' ? html`<${Dashboard} h=${h} d=${d} />`
         : cur === 'logs' ? html`<${Logs} h=${h} d=${d} />`
         : cur === 'settings' ? html`<${Settings} h=${h} d=${d} onSaved=${load} />`
         : html`<${OwnTab} h=${h} d=${d} tab=${cur} />`}
@@ -159,25 +160,62 @@ function OwnTab({ h, d, tab }) {
 }
 
 // The app's own page, full width. An app that posts `agenthub:height` is sized to its content so the hub page
-// scrolls as one; any other app fills the space below the hub header and scrolls inside.
+// scrolls as one; any other app fills the space below the hub header and scrolls inside. A spinner covers the frame
+// until the page has loaded or reported its height; a stopped or silent app gets a message instead of a blank frame.
 function Dashboard({ h, d }) {
+  const starting = h.phase === 'Starting';
+  if (!h.running || starting) {
+    return html`<div class="dash"><div class="card dash-msg"><div class="stopped">
+      <div class="ring"><${Icon} name=${starting ? 'play' : 'pause'} /></div>
+      <h2 style="font-size:17px">${starting ? `${h.name} is starting…` : `${h.name} is stopped`}</h2>
+      <p>${starting ? 'Its dashboard opens here as soon as it answers.' : 'Start it to open its dashboard.'}</p>
+      ${!starting && html`<div class="acts"><button class="btn pri" onClick=${() => startApp(h)}><${Icon} name="play" cls="ic-sm" />Start ${h.name}</button></div>`}
+    </div></div></div>`;
+  }
+  if (!d) return html`<div class="dash"><div class="dash-frame"><${Loading} name=${h.name} /></div></div>`;
+  if (!d.dashboardUrl) {
+    return html`<div class="dash"><div class="card dash-msg"><div class="stopped">
+      <div class="ring"><${Icon} name="alert" /></div>
+      <h2 style="font-size:17px">${h.name}'s dashboard is not answering</h2>
+      <p>The app runs, but its dashboard did not open. The hub keeps trying; the logs may say why.</p>
+      <div class="acts"><a class="btn" href=${hrefFor.app(h.id, 'logs')}><${Icon} name="file" cls="ic-sm" />Open logs</a></div>
+    </div></div></div>`;
+  }
+  return html`<${DashboardFrame} h=${h} url=${d.dashboardUrl} />`;
+}
+
+function Loading({ name, slow = false, logs }) {
+  return html`<div class="dash-load" role="status" aria-live="polite"><span class="spinner" aria-hidden="true"></span><span>Loading ${name}…</span>
+    ${slow && html`<span class="faint">This takes longer than usual. ${logs && html`<a class="link" href=${logs}>Open logs</a>`}</span>`}</div>`;
+}
+
+function DashboardFrame({ h, url }) {
   const frame = useRef(null);
   const [height, setHeight] = useState(null);
+  const [drawn, setDrawn] = useState(false);
+  const [slow, setSlow] = useState(false);
   useEffect(() => {
     setHeight(null);
+    setDrawn(false);
+    setSlow(false);
+    const late = setTimeout(() => setSlow(true), 20_000);
     const pin = {};
     const onMessage = (e) => {
       const px = acceptHeight(e, frame.current?.contentWindow, location.origin, pin);
-      if (px !== null) setHeight(px);
+      if (px !== null) { setHeight(px); setDrawn(true); }
     };
     addEventListener('message', onMessage);
-    return () => removeEventListener('message', onMessage);
-  }, [d.dashboardUrl]);
+    return () => { clearTimeout(late); removeEventListener('message', onMessage); };
+  }, [url]);
   return html`<div class=${'dash' + (height ? ' sized' : '')}>
-    <div class="bar-top"><${Icon} name="globe" cls="ic-sm" /><span>${h.name}'s own dashboard</span><span class="mono">${d.dashboardUrl}</span>
-      <a class="btn sm" style="margin-left:auto" href=${d.dashboardUrl} target="_blank" rel="noopener"><${Icon} name="external" cls="ic-sm" />Open in browser</a></div>
-    <iframe ref=${frame} src=${d.dashboardUrl} title=${h.name + ' dashboard'} style=${height ? `height:${height}px` : undefined}
-      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+    <div class="bar-top"><${Icon} name="globe" cls="ic-sm" /><span>${h.name}'s own dashboard</span><span class="mono">${url}</span>
+      <a class="btn sm" style="margin-left:auto" href=${url} target="_blank" rel="noopener"><${Icon} name="external" cls="ic-sm" />Open in browser</a></div>
+    <div class=${'dash-frame' + (drawn ? ' drawn' : '')}>
+      ${!drawn && html`<${Loading} name=${h.name} slow=${slow} logs=${hrefFor.app(h.id, 'logs')} />`}
+      <iframe ref=${frame} src=${url} title=${h.name + ' dashboard'} style=${height ? `height:${height}px` : undefined}
+        onLoad=${() => setDrawn(true)}
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+    </div>
   </div>`;
 }
 

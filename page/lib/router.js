@@ -1,4 +1,4 @@
-// Hash routes: #/  #/app/<id>[/<tab>]  #/library  #/activity  #/keys  #/agents  #/settings ; sheets via ?install=<id> or ?update=<id>
+// Hash routes: #/  #/app/<id>[/<tab>] (no tab: the app's first tab, its dashboard when it has one)  #/library  #/activity  #/keys  #/agents  #/settings ; sheets via ?install=<id> or ?update=<id>
 import { setState, getState } from './store.js';
 
 export function parse(hash = location.hash) {
@@ -6,7 +6,7 @@ export function parse(hash = location.hash) {
   const [p, qs = ''] = raw.split('?');
   const query = Object.fromEntries(new URLSearchParams(qs));
   const parts = p.split('/').filter(Boolean);
-  if (parts[0] === 'app' && parts[1]) return { name: 'app', params: { id: parts[1], tab: parts[2] || 'overview' }, query };
+  if (parts[0] === 'app' && parts[1]) return { name: 'app', params: { id: parts[1], tab: parts[2] || '' }, query };
   if (['library', 'activity', 'keys', 'agents', 'settings'].includes(parts[0])) return { name: parts[0], params: {}, query };
   return { name: 'home', params: {}, query };
 }
@@ -18,7 +18,7 @@ export function go(path) {
 
 export const hrefFor = {
   home: () => '#/',
-  app: (id, tab) => `#/app/${id}${tab && tab !== 'overview' ? '/' + tab : ''}`,
+  app: (id, tab) => `#/app/${id}${tab ? '/' + tab : ''}`,
   library: () => '#/library',
   activity: () => '#/activity',
   keys: () => '#/keys',

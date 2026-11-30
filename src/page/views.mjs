@@ -168,6 +168,7 @@ export function appSummary(entry, process, mcp, update, attention, starting) {
   const running = process.running === true;
   const result = {
     id, name, version: entry.version ?? entry.manifest.version, trust: entry.trust ?? 'community', running,
+    ...(entry.manifest.dashboard && { dashboard: true }),
     phase: running ? typeof status.phase === 'string' && status.phase || 'Running' : starting ? 'Starting' : 'Stopped',
     mcp: ({ ready: 'ok', failing: 'failing' })[mcp] ?? 'off',
     ...(tabs && { tabs: tabs.map(({ id, label, count, tone }) => ({ id, label, count, tone })) }),

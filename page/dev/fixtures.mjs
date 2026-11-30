@@ -45,17 +45,17 @@ export function makeFixtures(now = Date.now(), { fresh = false } = {}) {
       ...WEATHER_APP, running: true, phase: 'Monitoring', mcp: 'ok', ...weatherSummary(station),
     },
     {
-      id: 'intercom-gator', name: 'Gator', version: '0.1.17', trust: 'verified', running: true, phase: 'Running',
+      id: 'intercom-gator', name: 'Gator', version: '0.1.17', trust: 'verified', running: true, phase: 'Running', dashboard: true,
       mcp: 'ok', keyNumber: { label: 'Checked by 9 peers', value: 1284, unit: 'prices' }, trend: spark(24, 1270, 14, 7),
       update: { version: '0.1.18', security: true, summary: 'Fixes a crash on oversized peer messages' },
     },
     {
-      id: 'intercom-dex', name: 'DEX', version: '0.1.64', trust: 'verified', running: true, phase: '1 open trade',
+      id: 'intercom-dex', name: 'DEX', version: '0.1.64', trust: 'verified', running: true, phase: '1 open trade', dashboard: true,
       mcp: 'ok', keyNumber: { label: 'Selling 250 TNK for 61.25 USDC', value: 1, unit: 'open trade' }, trend: spark(24, 60, 6, 11),
       attention: [{ kind: 'money', text: 'Lock 250 TNK in escrow', action: 'approve' }],
     },
     {
-      id: 'reset', name: 'RESET', version: '0.4.2', trust: 'verified', running: false, phase: 'Stopped',
+      id: 'reset', name: 'RESET', version: '0.4.2', trust: 'verified', running: false, phase: 'Stopped', dashboard: true,
       mcp: 'off', keyNumber: { label: 'Coins earned', value: 1840, unit: 'RESET' }, trend: [],
     },
   ];
