@@ -12,6 +12,8 @@ import { pidAlive } from '../daemon/instance.mjs';
 
 const backoff = failures => Math.min(60_000, 1000 * 2 ** (failures - 1));
 const isContainer = entry => entry.manifest.runtime?.type === 'container';
+// Tries for a status or health command that times out before the hub decides (each try waits up to 15 s).
+const SLOW_STATUS_ATTEMPTS = 3;
 const isForeground = entry => entry.manifest.run.start?.mode === 'foreground';
 const keeperIdentity = entry => JSON.stringify([entry.app, entry.data]);
 
@@ -89,6 +91,14 @@ export class Supervisor {
     }
   }
 
+  /** status() that retries a timed-out answer: one slow reply from a busy app is not a verdict. */
+  async patientStatus(id, timeoutMs) {
+    for (let attempt = 1; ; attempt++) {
+      try { return await this.status(id, timeoutMs); }
+      catch (error) { if (!error.timedOut || attempt >= SLOW_STATUS_ATTEMPTS) throw error; }
+    }
+  }
+
   async status(id, timeoutMs, { owner = false } = {}) {
     const entry = this.#entry(id);
     if (isContainer(entry)) {
@@ -98,7 +108,10 @@ export class Supervisor {
     const runStatus = entry.manifest.run.status;
     const result = await this.#run(entry, runStatus, timeoutMs);
     if (result.error || result.timedOut || result.truncated || result.code === null) {
-      throw new Error(`Could not check whether ${entry.manifest.name} is running.`);
+      const error = new Error(`Could not check whether ${entry.manifest.name} is running.`);
+      // A busy app can miss one status deadline (a large node under startup load). Callers may retry these.
+      if (result.timedOut) error.timedOut = true;
+      throw error;
     }
     let details;
     if ((runStatus.json || runStatus.running) && (result.code === 0 || result.stdout.trim())) {
@@ -167,7 +180,7 @@ export class Supervisor {
   async #start(entry, record) {
     this.#closing.signal.throwIfAborted();
     const { manifest } = entry;
-    const current = await this.status(entry);
+    const current = await this.patientStatus(entry);
     if (current.running) return current;
     const command = manifest.run.start;
     let keeper, keeperFiles;
@@ -224,9 +237,14 @@ export class Supervisor {
       if (keeper && readKeeper(keeperFiles)?.token !== keeper.token) {
         throw new Error(`${manifest.name} exited before it was ready.`);
       }
-      const status = await this.status(entry, Math.min(15_000, Math.max(1, deadline - Date.now())));
-      if (isContainer(entry) && !status.running) throw new Error(`${manifest.name}’s container exited before it was ready.`);
-      if (status.running && (!isContainer(entry) || !manifest.run.health || (await this.health(entry)).ok)) {
+      let status = null;
+      try { status = await this.status(entry, Math.min(15_000, Math.max(1, deadline - Date.now()))); }
+      catch (error) {
+        // A status command that times out while the app starts means "not ready yet", not a failed start.
+        if (!error.timedOut || Date.now() >= deadline) throw error;
+      }
+      if (status && isContainer(entry) && !status.running) throw new Error(`${manifest.name}’s container exited before it was ready.`);
+      if (status?.running && (!isContainer(entry) || !manifest.run.health || (await this.health(entry)).ok)) {
         // Keep backoff on crashes immediately after the command reports ready.
         clearTimeout(record.stable);
         record.stable = setTimeout(() => { record.failures = 0; }, 30_000).unref();
@@ -342,7 +360,7 @@ export class Supervisor {
   async health(id) {
     const entry = this.#entry(id);
     const health = entry.manifest.run.health;
-    if (!health) return { ok: (await this.status(entry)).running };
+    if (!health) return { ok: (await this.patientStatus(entry)).running };
     if (health.http) {
       const url = expandString(health.http, runtimeVars(entry));
       try {
@@ -353,7 +371,11 @@ export class Supervisor {
         return { ok: response.ok };
       } catch { return { ok: false }; }
     }
-    const result = await this.#run(entry, health);
+    let result;
+    for (let attempt = 1; attempt <= SLOW_STATUS_ATTEMPTS; attempt++) {
+      result = await this.#run(entry, health);
+      if (!result.timedOut) break;
+    }
     if (result.code !== 0 || result.truncated) return { ok: false };
     try {
       return { ok: !health.expect || evaluateExpect(health.expect, parseJsonOutput(result.stdout)) };

@@ -427,7 +427,7 @@ export class InstallService {
         await installPython(app, stage.pythonSetup, this.execute);
       }
       if (active) {
-        const running = wasRunning(await this.supervisor.status(id));
+        const running = wasRunning(await (this.supervisor.patientStatus?.(id) ?? this.supervisor.status(id)));
         if (running || active.manifest.update?.whenIdle || manifest.update?.whenIdle) {
           // Set before stopping: if the stop fails partway, recovery still starts the app again.
           stopped = running;

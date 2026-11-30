@@ -344,3 +344,34 @@ test('starting an app waits for the keeper of a version that reported stopped bu
   assert.ok(Date.now() - started >= 1000, 'the start waited for the old keeper to exit');
   await supervisor.stop(installed);
 });
+
+test('a status or health command that times out while a busy app starts is retried, not taken as a failed start', { timeout: 20_000 }, async t => {
+  const { home, paths, cleanup } = await temporary(t);
+  const installed = entry(home);
+  let slow = 0;
+  const execute = (argv, options) => {
+    // The fixture uses one "status" command for status and health. Make the next `slow` calls time out like a busy node.
+    if (argv.includes('status') && slow > 0) {
+      slow--;
+      return Promise.resolve({ code: null, timedOut: true, stdout: '', stderr: '' });
+    }
+    return run(argv, options);
+  };
+  const supervisor = new Supervisor({
+    paths, getEntry: () => installed, keychain: { get: async () => undefined }, redactor: createRedactor(), execute, pollInterval: 30,
+  });
+  cleanup.push(() => runFixtureApp('stop', installed.data), () => supervisor.close());
+  slow = 2;
+  const started = await supervisor.start(installed.manifest.id);
+  assert.equal(started.running, true);
+  assert.equal(slow, 0);
+  slow = 2;
+  assert.deepEqual(await supervisor.health(installed), { ok: true });
+  slow = 2;
+  assert.equal((await supervisor.patientStatus(installed)).running, true);
+  // Three slow answers in a row stay an error.
+  slow = 3;
+  await assert.rejects(supervisor.patientStatus(installed), error => error.timedOut === true);
+  slow = 0;
+  await supervisor.stop(installed);
+});
