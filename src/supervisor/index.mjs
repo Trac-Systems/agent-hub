@@ -21,8 +21,8 @@ export class Supervisor {
   #closing = new AbortController();
 
   constructor({ paths, getEntry, keychain, redactor, execute = run, fetch = globalThis.fetch,
-    log = () => {}, startTimeout = 120_000, stopTimeout = 45_000, pollInterval = 250, hubOrigin }) {
-    Object.assign(this, { paths, getEntry, keychain, redactor, execute, fetch, log, startTimeout, stopTimeout, pollInterval, hubOrigin });
+    log = () => {}, startTimeout = 120_000, stopTimeout = 45_000, pollInterval = 250, hubOrigin, exitWait = 5 * 60_000 }) {
+    Object.assign(this, { paths, getEntry, keychain, redactor, execute, fetch, log, startTimeout, stopTimeout, pollInterval, hubOrigin, exitWait });
   }
 
   #entry(id) {
@@ -161,7 +161,7 @@ export class Supervisor {
     if (current.running) return current;
     const command = manifest.run.start;
     let keeper, keeperFiles;
-    const deadline = Date.now() + this.startTimeout;
+    let deadline = Date.now() + this.startTimeout;
     if (isContainer(entry)) {
       const prepared = await prepareCommand(entry, command ?? {}, {
         keychain: this.keychain, redactor: this.redactor, requireSecrets: true, containerStart: true,
@@ -175,6 +175,17 @@ export class Supervisor {
       clearTimeout(record.timer);
       record.timer = undefined;
       keeper = readKeeper(keeperFiles);
+      // The status already says the app is not running, so a keeper for another version (or one that is closing) is
+      // still on its way out: an app can report stopped and then take minutes to flush its data and exit. Wait for it.
+      if (keeper && (keeper.exit || keeper.identity !== keeperIdentity(entry))) {
+        const gone = Date.now() + this.exitWait;
+        while (readKeeper(keeperFiles)?.keeperPid === keeper.keeperPid && Date.now() < gone) {
+          this.#closing.signal.throwIfAborted();
+          await delay(Math.min(this.pollInterval * 2, Math.max(1, gone - Date.now())), undefined, { signal: this.#closing.signal });
+        }
+        keeper = readKeeper(keeperFiles);
+        deadline = Date.now() + this.startTimeout;
+      }
       if (!keeper?.pid) {
         const prepared = await this.#prepare(entry, command, true);
         const secrets = (manifest.secrets ?? []).map(({ env }) => prepared.env[env]);

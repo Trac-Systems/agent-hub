@@ -320,3 +320,27 @@ test('an accepted foreground stop never restarts the child if shutdown takes lon
   await delay(1100);
   assert.equal((await readFile(join(installed.data, 'starts'), 'utf8')).trim(), 'start');
 });
+
+test('starting an app waits for the keeper of a version that reported stopped but has not exited yet', { timeout: 20_000 }, async t => {
+  const { home, paths, cleanup } = await temporary(t);
+  const installed = entry(home);
+  const supervisor = new Supervisor({
+    paths, getEntry: () => installed, keychain: { get: async () => undefined }, redactor: createRedactor(), pollInterval: 30,
+  });
+  cleanup.push(() => runFixtureApp('stop', installed.data), () => supervisor.close());
+  // The previous version's keeper: its app said "stopped", the process still flushes for a moment.
+  const { spawn } = await import('node:child_process');
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const old = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1500)'], { stdio: 'ignore' });
+  t.after(() => old.kill());
+  mkdirSync(paths.keepers, { recursive: true });
+  writeFileSync(join(paths.keepers, installed.manifest.id + '.pid'), String(old.pid));
+  writeFileSync(join(paths.keepers, installed.manifest.id + '.json'),
+    JSON.stringify({ keeperPid: old.pid, pid: old.pid, identity: 'previous-version', token: 'old' }));
+  const started = Date.now();
+  const status = await supervisor.start(installed.manifest.id);
+  assert.equal(status.running, true);
+  assert.equal(status.owned, true);
+  assert.ok(Date.now() - started >= 1000, 'the start waited for the old keeper to exit');
+  await supervisor.stop(installed);
+});
