@@ -651,3 +651,22 @@ test('a Git dependency digest error names a Node.js build with a different compr
   assert.equal(otherCompressor(undefined), '');
   assert.match(otherCompressor('1.2.12'), /different compression library.*nodejs\.org/);
 });
+
+test('a Git reference inside a dependency is accepted when the lockfile pins that commit as a GitHub archive', async t => {
+  // 11-30: intercom-dex 0.1.69 locks trac-msb as a codeload archive while trac-peer's package.json names it by Git.
+  const { stageGitDependencies } = await import('../src/install/git-dependencies.mjs');
+  const { directory } = await tempHub(t);
+  const integrity = 'sha512-' + Buffer.alloc(64, 1).toString('base64');
+  const lock = commit => ({ lockfileVersion: 3, packages: {
+    '': { name: 'fixture', version: '1.0.0', dependencies: { marker: GIT_URL, user: '1.0.0' } },
+    'node_modules/marker': { version: '1.0.0', resolved: GIT_URL, integrity },
+    'node_modules/user': { version: '1.0.0', resolved: 'https://registry.npmjs.org/user/-/user-1.0.0.tgz', integrity,
+      dependencies: { marker: 'github:fixture/marker#' + commit } },
+  } });
+  const options = { fetch: async () => assert.fail('Nothing is downloaded from Git'), pack: async () => assert.fail('Nothing is packed') };
+  assert.deepEqual(await stageGitDependencies(directory, lock(COMMIT), [], options), []);
+  await assert.rejects(stageGitDependencies(directory, lock('b'.repeat(40)), [], options), /missing its exact commit/);
+  const unlocked = lock(COMMIT);
+  delete unlocked.packages['node_modules/marker'].integrity;
+  await assert.rejects(stageGitDependencies(directory, unlocked, [], options), /missing its exact commit/);
+});

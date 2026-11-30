@@ -30,6 +30,15 @@ export function gitPin(spec) {
   return { repo, commit, id: repo.toLowerCase() + '#' + commit };
 }
 
+const CODELOAD = /^https:\/\/codeload\.github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/tar\.gz\/([a-f0-9]{40})$/i;
+
+/** A lockfile entry that installs a GitHub commit archive with a locked digest. */
+export function archivePin(entry) {
+  const match = typeof entry?.resolved === 'string' && !entry.link && CODELOAD.exec(entry.resolved);
+  if (!match || typeof entry.integrity !== 'string' || !entry.integrity) return;
+  return { repo: match[1], commit: match[2].toLowerCase(), id: match[1].toLowerCase() + '#' + match[2].toLowerCase() };
+}
+
 function specMaps(pkg) {
   return SECTIONS.map(section => pkg[section] ?? {});
 }
@@ -107,6 +116,9 @@ function integrityMismatch(locked, integrity) {
 export async function stageGitDependencies(directory, lock, manifests, { fetch, pack, inspectPackage, toolVersions }) {
   const pins = new Map();
   const locked = [];
+  // A dependency's own package.json may still name a commit by Git (11-30: trac-peer -> trac-msb) while the lockfile
+  // installs that same commit as a GitHub archive with a digest. npm uses the locked archive; nothing comes from Git.
+  const archivePinned = new Set(Object.values(lock.packages).map(archivePin).filter(Boolean).map(pin => pin.id));
   for (const [path, entry] of Object.entries(lock.packages)) {
     const pin = !entry.link && gitPin(entry.resolved);
     if (!pin) continue;
@@ -122,6 +134,7 @@ export async function stageGitDependencies(directory, lock, manifests, { fetch, 
       for (const [name, spec] of Object.entries(map)) {
         const pin = gitPin(spec);
         if (!pin) continue;
+        if (!pins.has(pin.id) && archivePinned.has(pin.id)) continue;
         if (!pins.has(pin.id)) throw new Error('A Git dependency is missing its exact commit in the npm lockfile.');
         rewrites.push({ map, name, pin, base, file });
       }
