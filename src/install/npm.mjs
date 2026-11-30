@@ -198,7 +198,7 @@ export async function installDependencies(directory, manifest, {
           const { stdout } = await npm(['version', '--json', '--ignore-scripts', '--offline'], scratch, execute, node, npmCache,
             'The hub could not check the packaging tool versions.');
           const versions = JSON.parse(stdout);
-          return Object.fromEntries(['node', 'npm'].filter(tool => /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(versions[tool]))
+          return Object.fromEntries(['node', 'npm', 'zlib'].filter(tool => /^\d+\.\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?$/.test(versions[tool]))
             .map(tool => [tool, versions[tool]]));
         } catch { return {}; }
       },

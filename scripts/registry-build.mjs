@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 import { createPrivateKey, sign } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, lstat, mkdir, mkdtemp, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { link, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { acquirePid } from '../src/daemon/instance.mjs';
 import { releaseArchiveUrl } from '../src/install/archive.mjs';
+import { extractTarGz } from '../src/install/tar.mjs';
 import { requireManifest } from '../src/manifest/validate.mjs';
 import { download, METADATA_LIMIT } from '../src/sources/http.mjs';
 import { verifyRegistryIndex } from '../src/sources/registry.mjs';
@@ -100,6 +102,36 @@ async function readKnown(knownDir, id) {
   return readKnownFindings(JSON.parse(bytes));
 }
 
+const GIT_RESOLVED = /^(?:git(?:\+[a-z]+)?:|github:|git@)/i;
+
+/** Lockfile entries that npm installs from Git. npm repacks such a package on each machine and checks the gzip bytes,
+ * which depend on that machine's Node build (11-30: Homebrew Node, zlib 1.2.12, refused intercom-dex 0.1.68 on a user's
+ * Mac). A GitHub archive URL (codeload.github.com/<owner>/<repo>/tar.gz/<commit>) pins the same bytes everywhere. */
+export async function gitDependencyLocks(manifest, archive) {
+  // Release archives are gzip tarballs; anything else fails at install time on its own.
+  if ((manifest.runtime?.type ?? 'node') !== 'node' || archive[0] !== 0x1f || archive[1] !== 0x8b) return [];
+  const scratch = await mkdtemp(join(tmpdir(), 'agent-hub-locks-'));
+  try {
+    let root = join(scratch, 'release');
+    await extractTarGz(archive, root);
+    const top = await readdir(root, { withFileTypes: true });
+    if (top.length === 1 && top[0].isDirectory()) root = join(root, top[0].name);
+    const found = [];
+    for (const project of ['.', ...(manifest.runtime?.npmProjects ?? [])]) {
+      const file = posix.join(project, 'package-lock.json');
+      let lock;
+      try { lock = JSON.parse(await readFile(join(root, file), 'utf8')); }
+      catch (error) { if (error.code === 'ENOENT') continue; throw new Error('Could not read ' + file + ' of ' + manifest.id + '.'); }
+      for (const [path, entry] of Object.entries(lock.packages ?? {})) {
+        if (typeof entry?.resolved === 'string' && GIT_RESOLVED.test(entry.resolved)) found.push(file + ': ' + (path || '(root)'));
+      }
+    }
+    return found;
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
 export async function buildRegistry({
   manifestsDir = join(REGISTRY, 'manifests'), knownDir = join(manifestsDir, '..', 'known'), outputDir = REGISTRY, keyFile, unsigned = false, generatedAt,
   fetch = globalThis.fetch, archiveLimits,
@@ -128,6 +160,12 @@ export async function buildRegistry({
     const digest = sha256(archive);
     if (/^[a-f0-9]{64}$/.test(manifest.source.sha256 ?? '') && manifest.source.sha256 !== digest) {
       throw new Error('The release archive of ' + manifest.id + '@' + manifest.version + ' does not match its manifest checksum.');
+    }
+    const gitLocks = await gitDependencyLocks(manifest, archive);
+    if (gitLocks.length) {
+      throw new Error(manifest.id + '@' + manifest.version + ' installs packages from Git (' + gitLocks.slice(0, 3).join(', ') +
+        '). npm repacks them on each machine and the checksum then depends on that machine\'s Node build. Pin the GitHub ' +
+        'archive instead: https://codeload.github.com/<owner>/<repo>/tar.gz/<commit>.');
     }
     const copy = { ...manifest, source: { ...manifest.source, sha256: digest } };
     const knownFindings = await readKnown(knownDir, manifest.id);

@@ -644,3 +644,10 @@ test('an update waits for an app that stops slowly, and restarts it when the sto
   assert.equal(state.read().apps['fixture-app'].version, '1.1.0');
   assert.deepEqual(supervisor.calls.slice(before).filter(([kind]) => kind !== 'status').at(-1), ['start', '1.1.0']);
 });
+
+test('a Git dependency digest error names a Node.js build with a different compression library', async () => {
+  const { otherCompressor } = await import('../src/install/git-dependencies.mjs');
+  assert.equal(otherCompressor('1.3.0.1-motley-788cb3c'), '');
+  assert.equal(otherCompressor(undefined), '');
+  assert.match(otherCompressor('1.2.12'), /different compression library.*nodejs\.org/);
+});

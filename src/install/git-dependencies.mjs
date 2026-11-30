@@ -84,6 +84,14 @@ async function packCommit(scratch, pin, fetch, pack) {
   return { pkg, integrity, tarball };
 }
 
+// Official Node.js builds ship Chromium's zlib ("-motley"). Builds linked to another zlib, such as Homebrew's Node with
+// macOS zlib 1.2.12, compress the repacked package differently, so its digest cannot match (11-30, intercom-dex 0.1.68).
+export function otherCompressor(zlib) {
+  if (!zlib || zlib.includes('motley')) return '';
+  return ' This Node.js build uses a different compression library than the official builds, which changes the packed ' +
+    'bytes. Install Node.js from nodejs.org (or ask the app publisher to pin the GitHub archive URL) and try again.';
+}
+
 function integrityMismatch(locked, integrity) {
   if (locked === undefined) return;
   const expected = typeof locked === 'string' ? locked.split(/\s+/) : [];
@@ -146,7 +154,8 @@ export async function stageGitDependencies(directory, lock, manifests, { fetch, 
           if (attempt === 1) continue;
           const versions = await toolVersions?.(scratch);
           throw new Error(`The packed Git dependency ${pkg.name} (${pin.repo}#${pin.commit}) does not match its locked integrity digest. ` +
-            `Expected ${mismatch.expected}, computed ${mismatch.computed} (Node.js ${versions?.node ?? 'unknown'}, npm ${versions?.npm ?? 'unknown'}).`);
+            `Expected ${mismatch.expected}, computed ${mismatch.computed} (Node.js ${versions?.node ?? 'unknown'}, npm ${versions?.npm ?? 'unknown'}` +
+            `${versions?.zlib ? ', zlib ' + versions.zlib : ''}).` + otherCompressor(versions?.zlib));
         }
         // Validate Git specs from the actual tarball input too. They can only refer to already locked commits.
         await inspectPackage(pkg, pins);

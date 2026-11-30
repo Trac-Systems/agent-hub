@@ -119,3 +119,21 @@ test('overlapping registry builds leave a verifiable index and signature', async
   }
   assert.deepEqual(await verifyRegistry({ outputDir, keyFile: publicFile }), { releases: 2 });
 });
+
+test('registry build refuses a Node release whose lockfiles install packages from Git', async t => {
+  const setup = await fixture(t);
+  const lock = (resolved) => JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/dep': { version: '1.0.0', resolved } } });
+  const archive = tarFixture([{ path: 'fixture-archive-1/peer/package-lock.json',
+    contents: lock('git+ssh://git@github.com/fixture/dep.git#' + 'a'.repeat(40)) }]);
+  const manifest = JSON.parse(await readFile(join(setup.manifestsDir, 'first.json')));
+  manifest.runtime = { ...manifest.runtime, install: 'npm-ci', npmProjects: ['peer'] };
+  await json(join(setup.manifestsDir, 'first.json'), manifest);
+  setup.sources.set(githubArchive('fixture/archive', 'v1.0.0'), archive);
+  await assert.rejects(buildRegistry({ keyFile: setup.keyFile, manifestsDir: setup.manifestsDir, outputDir: setup.outputDir, fetch: setup.fetch }),
+    /installs packages from Git \(peer\/package-lock\.json: node_modules\/dep\)/);
+
+  // The same dependency pinned as a GitHub archive is accepted.
+  setup.sources.set(githubArchive('fixture/archive', 'v1.0.0'), tarFixture([{ path: 'fixture-archive-1/peer/package-lock.json',
+    contents: lock('https://codeload.github.com/fixture/dep/tar.gz/' + 'a'.repeat(40)) }]));
+  assert.deepEqual(await buildRegistry({ keyFile: setup.keyFile, manifestsDir: setup.manifestsDir, outputDir: setup.outputDir, fetch: setup.fetch }), { releases: 2 });
+});
