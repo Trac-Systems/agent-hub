@@ -49,7 +49,7 @@ host log file paths use host values.
 
 Use the optional `keys` array to expose up to 64 independently manageable wallets or identities in AgentHub 0.2.0.
 Each entry has an app-local `id` (1–40 lowercase letters, digits or hyphens, starting with a letter or digit),
-a `label` for the owner, and a display-only `kind` such as `trac-wallet`, `network-identity`, `evm-wallet`,
+a `label` for the owner, and a `kind` such as `trac-wallet`, `network-identity`, `evm-wallet`,
 `solana-wallet`, `bitcoin-wallet` or `other`. Custom kinds are allowed. A keyring with multiple keys in a single
 file is one entry so its contents can be backed up and restored together.
 
@@ -77,6 +77,12 @@ file is one entry so its contents can be backed up and restored together.
   the files needed to preserve the identity. Paths must be distinct and must not overlap across entries.
   AgentHub rejects traversal, symlinks inside the data folder and special files. Directory entries include
   their contents recursively. For backups, individual files are limited to 1 MiB.
+- `shareable: true` lets the owner copy a `network-identity` to or from another installed app that opts in.
+  Both keys need a `public` command that reports the identity's `publicKey`. Declare all the source files and
+  directories in the same order as their target counterparts. Source files cannot use hard links. Both apps
+  need data folders that are separate from all other installed apps' data folders.
+  AgentHub stops an active target, archives its previous key files, and checks that the target reports the
+  source public key before restarting it.
 - `public` is optional. Output a JSON object with the public string fields `address`, `publicKey` and/or `note`.
   Agents can see these fields. Keep the command read-only and safe to run while the app is running or stopped.
   AgentHub discards other fields and stderr, caps output at 8 KiB, gives the command four seconds and caches
@@ -191,6 +197,11 @@ Every command is an argv array. Use the runtime's executable or interpreter as t
   boolean that says the app is up (default: exit code 0 means running). The hub uses status to attach to a copy that is
   already running standalone instead of starting a second one. A status command that exits unsuccessfully
   with empty stdout also indicates that startup has yet to complete or the app has stopped.
+  Optional `starting` names a boolean JSON path that reports startup in progress while `running` is false.
+  With that declaration, the hub waits past the initial start deadline only while the last status answer
+  reported startup in progress, up to 10 minutes from the start of the readiness wait. A timed-out status
+  command leaves the last answer in effect. Optional `step` names a JSON string with the current startup
+  step, which the hub trims, redacts and limits to 80 characters for status and progress displays.
 - `run.logs`: `{ "argv": [...] }`, `{ "files": ["{data}/logs/*.log"] }`, or `{ "captured": true }` for a foreground
   app that logs to stdout and stderr (the hub keeps the output in rotating files).
 - `run.health`: `{ "argv": [...], "expect": "<json path>" }` or `{ "http": "http://127.0.0.1:<port>/health" }`.

@@ -42,6 +42,10 @@ export async function keyCommand(execute, entry, key, name, { data, keyFile, pat
       return { value: output.value };
     }
     if (output.ok === false || output.valid === false) throw new KeysError();
-    return publicFields(redactor ? redactor.json(output) : output);
+    const fields = publicFields(redactor ? redactor.json(output) : output);
+    if (name === 'public' && key.shareable && (!fields.publicKey?.trim() || fields.publicKey !== output.publicKey)) {
+      delete fields.publicKey;
+    }
+    return fields;
   } catch { throw hookError(name); }
 }

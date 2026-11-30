@@ -117,7 +117,7 @@ export class Supervisor {
       throw error;
     }
     let details;
-    if ((runStatus.json || runStatus.running) && (result.code === 0 || result.stdout.trim())) {
+    if ((runStatus.json || runStatus.running || runStatus.starting || runStatus.step) && (result.code === 0 || result.stdout.trim())) {
       details = parseJsonOutput(result.stdout);
     }
     const running = runStatus.running ? Boolean(getPath(details, runStatus.running)) : result.code === 0;
@@ -128,6 +128,8 @@ export class Supervisor {
       const object = parts.length ? getPath(details, parts.join('.')) : details;
       if (object && Object.hasOwn(object, key)) delete object[key];
     }
+    const rawStep = runStatus.step && getPath(details, runStatus.step);
+    const step = typeof rawStep === 'string' && [...hidePrivateLinks(this.redactor.text(rawStep)).trim()].slice(0, 80).join('').trimEnd();
     let keeper, owned = false;
     if (isForeground(entry)) {
       const { id } = entry.manifest;
@@ -138,6 +140,8 @@ export class Supervisor {
       owned = Boolean(keeper && record.keeper.owned);
     }
     return { running, owned, attached: running && !owned, details: this.redactor.json(details),
+      ...(runStatus.starting && { starting: !running && Boolean(getPath(details, runStatus.starting)) }),
+      ...(step && { step }),
       ...(keeper && { keeperPid: keeper.keeperPid, appPid: keeper.pid }) };
   }
 
@@ -254,15 +258,23 @@ export class Supervisor {
     }
 
     const waitStart = Date.now();
+    const declaredStarting = Boolean(manifest.run.status?.starting);
+    let lastStarting = current.starting, startingLogged = false, previousStep;
     let slowStart = false;
     for (;;) {
-      if (Date.now() >= deadline) {
+      const now = Date.now();
+      let pollDeadline = deadline;
+      if (declaredStarting && now >= deadline) {
+        pollDeadline = waitStart + this.startupGrace;
+        if (!lastStarting || now >= pollDeadline) break;
+      } else if (now >= deadline) {
         // A foreground app whose process is still alive is still starting: opening a large local database can take
         // minutes (11-30: Gator needed just over 120 s and its update rolled back). Keep waiting up to startupGrace.
-        const now = Date.now(), current = keeper && readKeeper(keeperFiles);
+        const current = keeper && readKeeper(keeperFiles);
         const alive = current?.token === keeper?.token && current?.pid && !current.exit && pidAlive(current.pid);
         if (!alive || now >= waitStart + this.startupGrace) break;
         deadline = Math.min(now + this.startTimeout, waitStart + this.startupGrace);
+        pollDeadline = deadline;
         if (!slowStart) this.log(`${manifest.name} is still starting.`);
         slowStart = true;
       }
@@ -271,7 +283,7 @@ export class Supervisor {
         throw new Error(`${manifest.name} exited before it was ready.`);
       }
       let status = null;
-      try { status = await this.status(entry, Math.min(15_000, Math.max(1, deadline - Date.now()))); }
+      try { status = await this.status(entry, Math.min(15_000, Math.max(1, pollDeadline - Date.now()))); }
       catch (error) {
         // A status command that times out while the app starts means "not ready yet", not a failed start; the loop
         // head decides whether the start deadline (or the startup grace) has run out.
@@ -284,7 +296,18 @@ export class Supervisor {
         record.stable = setTimeout(() => { record.failures = 0; }, 30_000).unref();
         return status;
       }
-      await delay(Math.min(this.pollInterval, Math.max(0, deadline - Date.now())), undefined, { signal: this.#closing.signal });
+      if (declaredStarting && status) {
+        lastStarting = status.starting;
+        if (lastStarting) {
+          if (!startingLogged) this.log(`${manifest.name} is starting.`);
+          startingLogged = true;
+          if (status.step && status.step !== previousStep) {
+            this.log(`${manifest.name} is starting: ${status.step}`);
+            previousStep = status.step;
+          }
+        } else if (Date.now() >= deadline) break;
+      }
+      await delay(Math.min(this.pollInterval, Math.max(0, pollDeadline - Date.now())), undefined, { signal: this.#closing.signal });
     }
     throw new Error(`${manifest.name} did not report that it started.`);
   }

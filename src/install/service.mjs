@@ -35,7 +35,8 @@ const STAGING_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const APP_ID = /^[a-z0-9-]{2,40}$/;
 const get = (entries, id) => Object.hasOwn(entries, id) ? entries[id] : undefined;
 const refused = result => result === false || result?.ok === false || result?.success === false;
-const wasRunning = result => result === true || result?.running === true || result?.status === 'running' || result?.status === 'attached';
+const wasRunning = result => result === true || result?.running === true || result?.starting === true ||
+  result?.status === 'running' || result?.status === 'attached';
 const overlaps = (first, second) => inside(first, second) || inside(second, first);
 const settingsFrom = (release, current) => release && current ? {
   ...release, hold: current.hold ?? false, skip: current.skip ?? [], settings: current.settings ?? release.settings,

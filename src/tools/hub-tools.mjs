@@ -53,9 +53,12 @@ const tools = [
   }, ['stagingId']],
   ['rollback', 'Switch to the previously installed release.', { id }, ['id']],
   ['uninstall', "Uninstall an app. An app's data, including its wallets and keys, is never deleted. Removing the data folder moves it to the hub's archive. Set keepData to false to archive managed data.", { id, keepData: bool }, ['id']],
-  ['keys', 'List app key declarations, public information and data archives.', {}],
+  ['keys', 'List app key declarations, public information, identity sharing targets and data archives.', {}],
   ['keys_backup', 'Ask the owner to create an encrypted key backup on the AgentHub page.', { appId: id, keyId: string }],
   ['keys_restore', 'Ask the owner to preview and confirm a key restore on the AgentHub page.', {}],
+  ['keys_share', 'Copy a shareable network identity to another app after the user explicitly confirms.',
+    { fromApp: id, fromKey: string, toApp: id, toKey: string, userConfirmed: bool },
+    ['fromApp', 'fromKey', 'toApp', 'toKey', 'userConfirmed']],
   ['sources', 'List, refresh, add, or remove app sources.', {
     action: choice('list', 'refresh', 'add', 'remove'), url: string, id: string,
   }],
@@ -87,7 +90,7 @@ function failure(error) {
 export function createHubTools({
   supervisor, gateway, activity, state, install, agents, readInbox, onChange, runMutation = run => run(),
   takeInbox = readInbox, pageInstalls, hubUpdateStatus = () => undefined,
-  keys, keyRequests, runAppWork = (_entry, run) => run(),
+  keys, keyRequests, onKeysChange = () => {}, runAppWork = (_entry, run) => run(),
 }) {
   const service = async () => {
     const instance = await install();
@@ -186,6 +189,10 @@ export function createHubTools({
     hub_keys_restore: () => {
       keysService();
       return keyRequests.create('restore');
+    },
+    hub_keys_share: ({ fromApp, fromKey, toApp, toKey, userConfirmed }) => {
+      if (userConfirmed !== true) throw new KeysError('The user must explicitly confirm identity sharing.');
+      return change(() => keysService().share(fromApp, fromKey, toApp, toKey)).finally(onKeysChange);
     },
     hub_sources: async ({ action = 'list', url, id }) => {
       const { sources } = await service();

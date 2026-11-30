@@ -40,7 +40,7 @@ async function digest(file) {
   return Object.fromEntries(hashes.map(([algorithm, hash]) => [algorithm, algorithm + '-' + hash.digest('base64')]));
 }
 
-async function packCommit(directory, scratch, pin, fetch, pack) {
+async function packCommit(scratch, pin, fetch, pack) {
   const url = 'https://codeload.github.com/' + pin.repo + '/tar.gz/' + pin.commit;
   const archive = await download((target, options) => {
     if (new URL(target).origin !== 'https://codeload.github.com') {
@@ -81,12 +81,22 @@ async function packCommit(directory, scratch, pin, fetch, pack) {
   const tarball = join(packed, files[0].name);
   if ((await lstat(tarball)).size > MAX_BYTES) throw new Error('The packaged Git dependency exceeds the size limit.');
   const integrity = await digest(tarball);
-  const local = ARCHIVES + '/' + pin.repo.toLowerCase().replace('/', '+') + '+' + pin.commit + '.tgz';
-  await rename(tarball, join(directory, local));
-  return { pkg, integrity, local };
+  return { pkg, integrity, tarball };
 }
 
-export async function stageGitDependencies(directory, lock, manifests, { fetch, pack, inspectPackage }) {
+function integrityMismatch(locked, integrity) {
+  if (locked === undefined) return;
+  const expected = typeof locked === 'string' ? locked.split(/\s+/) : [];
+  const strongest = Object.keys(integrity).reverse().find(algorithm => expected.some(value => value.startsWith(algorithm + '-')));
+  const computed = integrity[strongest];
+  if (!strongest || !expected.includes(computed)) {
+    const digests = expected.filter(value =>
+      strongest && value.startsWith(strongest + '-') && /^sha(?:256|384|512)-[A-Za-z0-9+/=]{1,88}$/.test(value));
+    return { expected: digests.join(' ') || '(no supported digest)', computed: computed ?? integrity.sha512 };
+  }
+}
+
+export async function stageGitDependencies(directory, lock, manifests, { fetch, pack, inspectPackage, toolVersions }) {
   const pins = new Map();
   const locked = [];
   for (const [path, entry] of Object.entries(lock.packages)) {
@@ -94,7 +104,8 @@ export async function stageGitDependencies(directory, lock, manifests, { fetch, 
     if (!pin) continue;
     if (!path.split('/').includes('node_modules')) throw new Error('The Git dependency is missing its locked install path.');
     pins.set(pin.id, pin);
-    locked.push({ path, entry, pin, source: entry.resolved });
+    const name = entry.name ?? path.split('node_modules/').at(-1);
+    locked.push({ path, entry, pin, name, source: entry.resolved });
   }
 
   const rewrites = [];
@@ -119,14 +130,33 @@ export async function stageGitDependencies(directory, lock, manifests, { fetch, 
   await mkdir(archives, { mode: 0o700 });
   const packages = new Map();
   for (const pin of pins.values()) {
-    const scratch = await mkdtemp(join(archives, 'pack-'));
-    try {
-      const result = await packCommit(directory, scratch, pin, fetch, pack);
-      // Validate Git specs from the actual tarball input too. They can only refer to already locked commits.
-      await inspectPackage(result.pkg, pins);
-      packages.set(pin.id, result);
-    } finally {
-      await rm(scratch, { recursive: true, force: true });
+    const entries = locked.filter(item => item.pin.id === pin.id);
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const scratch = await mkdtemp(join(archives, 'pack-'));
+      try {
+        const { pkg, integrity, tarball } = await packCommit(scratch, pin, fetch, pack);
+        let mismatch;
+        for (const { name, entry } of entries) {
+          if (pkg.name !== name || (pkg.version !== entry.version && gitPin(entry.version)?.id !== pin.id)) {
+            throw new Error('A packed Git dependency does not match its locked name and version.');
+          }
+          mismatch ??= integrityMismatch(entry.integrity, integrity);
+        }
+        if (mismatch) {
+          if (attempt === 1) continue;
+          const versions = await toolVersions?.(scratch);
+          throw new Error(`The packed Git dependency ${pkg.name} (${pin.repo}#${pin.commit}) does not match its locked integrity digest. ` +
+            `Expected ${mismatch.expected}, computed ${mismatch.computed} (Node.js ${versions?.node ?? 'unknown'}, npm ${versions?.npm ?? 'unknown'}).`);
+        }
+        // Validate Git specs from the actual tarball input too. They can only refer to already locked commits.
+        await inspectPackage(pkg, pins);
+        const local = ARCHIVES + '/' + pin.repo.toLowerCase().replace('/', '+') + '+' + pin.commit + '.tgz';
+        await rename(tarball, join(directory, local));
+        packages.set(pin.id, { pkg, integrity, local });
+        break;
+      } finally {
+        await rm(scratch, { recursive: true, force: true });
+      }
     }
   }
   const filesByPin = new Map([...pins.keys()].map(id => [id, new Set(['package-lock.json'])]));
@@ -134,19 +164,8 @@ export async function stageGitDependencies(directory, lock, manifests, { fetch, 
     map[name] = 'file:' + posix.relative(base, packages.get(pin.id).local);
     filesByPin.get(pin.id).add(file);
   }
-  const provenance = locked.map(({ path, entry, pin, source }) => {
+  const provenance = locked.map(({ path, entry, pin, name, source }) => {
     const { pkg, integrity, local } = packages.get(pin.id);
-    const name = entry.name ?? path.split('node_modules/').at(-1);
-    if (pkg.name !== name || (pkg.version !== entry.version && gitPin(entry.version)?.id !== pin.id)) {
-      throw new Error('A packed Git dependency does not match its locked name and version.');
-    }
-    if (entry.integrity !== undefined) {
-      const [strongest] = Object.keys(integrity).reverse().filter(algorithm =>
-        typeof entry.integrity === 'string' && entry.integrity.split(/\s+/).some(value => value.startsWith(algorithm + '-')));
-      if (!strongest || !entry.integrity.split(/\s+/).includes(integrity[strongest])) {
-        throw new Error('The packed Git dependency does not match its locked integrity digest.');
-      }
-    }
     entry.version = pkg.version;
     entry.resolved = 'file:' + local;
     entry.integrity = integrity.sha512;

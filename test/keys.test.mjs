@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, rename, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createActivity } from '../src/activity.mjs';
 import { startDaemon } from '../src/daemon/index.mjs';
 import { InstallService } from '../src/install/service.mjs';
 import { KeysService } from '../src/keys/index.mjs';
@@ -70,6 +71,154 @@ test('key declarations validate portable paths, command placeholders and unique 
   assert.match(check([definition, definition]).errors.join(' '), /must be unique/);
   assert.match(check([{ ...definition, check: { argv: ['{node}'], json: true } }]).errors.join(' '), /include \{keyFile\}/);
   assert.match(check([{ ...definition, public: { argv: ['{node}', '{keyFile}'], json: true } }]).errors.join(' '), /unsupported placeholder/);
+  assert.equal(check([{ ...definition, kind: 'network-identity', shareable: true }]).ok, true);
+  assert.match(check([{ ...definition, shareable: true }]).errors.join(' '), /kind must be "network-identity"/);
+});
+
+async function setupShare(t, { mismatch = false, targetRunning = false } = {}) {
+  const { paths, state, home, app: source, cleanup } = await setup(t);
+  const target = entry(home, disabled, { id: 'target-app' });
+  source.manifest.name = 'Source';
+  target.manifest.name = 'Target';
+  target.data = join(paths.data, target.manifest.id);
+  target.app = source.app;
+  await writeFile(join(source.app, 'identity.mjs'), `
+    import { readFileSync } from 'node:fs';
+    const [, , file, mode] = process.argv;
+    const { publicKey, data } = JSON.parse(readFileSync(file, 'utf8'));
+    console.log(JSON.stringify({ publicKey: mode === 'mismatch' ? 'mismatch-' + publicKey : publicKey, seed: data }));
+  `);
+  const identity = (id, file, directory, mode = 'match') => ({
+    id, kind: 'network-identity', label: 'Network identity', shareable: true, files: [file, directory],
+    public: { argv: ['{node}', '{app}/identity.mjs', '{data}/' + file, mode], json: true },
+  });
+  source.manifest.keys[1] = identity('identity', 'identity.bin', 'identity-extra');
+  target.manifest.keys = [
+    { ...source.manifest.keys[0], files: ['wallet/key.json'] },
+    identity('peer', 'network/peer.json', 'network/extra', mismatch ? 'mismatch' : 'match'),
+  ];
+  await mkdir(join(source.data, 'identity-extra'));
+  await mkdir(join(target.data, 'network', 'extra'), { recursive: true });
+  await mkdir(join(target.data, 'wallet'));
+  const sourceFile = join(source.data, 'identity.bin');
+  const targetFile = join(target.data, 'network', 'peer.json');
+  const old = JSON.stringify({ publicKey: 'before', data: currentSecret });
+  const incoming = JSON.stringify({ publicKey: 'shared', data: importedSecret });
+  await writeFile(sourceFile, incoming);
+  await writeFile(targetFile, old);
+  await writeFile(join(source.data, 'identity-extra', 'material'), 'source extra');
+  await writeFile(join(target.data, 'network', 'extra', 'material'), 'target extra');
+  await writeFile(join(target.data, 'wallet', 'key.json'), JSON.stringify({ address: 'unrelated' }));
+  state.write({ version: 1, apps: { [id]: source, [target.manifest.id]: target } });
+  const calls = [];
+  let running = targetRunning;
+  const supervisor = {
+    status: appId => { assert.equal(appId, target.manifest.id); return { running }; },
+    stop: appId => {
+      assert.equal(appId, target.manifest.id);
+      calls.push('stop');
+      running = false;
+      return { running };
+    },
+    start: async appId => {
+      assert.equal(appId, target.manifest.id);
+      calls.push(['start', await readFile(targetFile, 'utf8')]);
+      running = true;
+      return { running };
+    },
+  };
+  const activity = createActivity(paths);
+  const keys = new KeysService({ paths, state, supervisor, activity });
+  cleanup.push(() => keys.close());
+  const args = { fromApp: id, fromKey: 'identity', toApp: target.manifest.id, toKey: 'peer' };
+  const share = () => keys.share(args.fromApp, args.fromKey, args.toApp, args.toKey);
+  return { paths, state, cleanup, source, target, args, share, keys, activity, sourceFile, targetFile, old, incoming, calls };
+}
+
+test('sharing copies the selected identity to the target paths, archives the previous files and restarts the running target', async t => {
+  const { share, keys, activity, sourceFile, targetFile, target, old, incoming, calls } = await setupShare(t, { targetRunning: true });
+  const targets = async () => (await keys.list()).apps.find(app => app.id === id).keys.find(key => key.id === 'identity').shareTargets;
+  const candidate = { appId: target.manifest.id, appName: 'Target', keyId: 'peer', keyLabel: 'Network identity' };
+  assert.deepEqual(await targets(), [{ ...candidate, samePublicKey: false }]);
+  const result = await share();
+  assert.equal(result.ok, true);
+  const archive = result.archives[0].path;
+  assert.equal(await readFile(sourceFile, 'utf8'), incoming);
+  assert.equal(await readFile(targetFile, 'utf8'), incoming);
+  assert.equal(await readFile(join(target.data, 'network', 'extra', 'material'), 'utf8'), 'source extra');
+  assert.equal(await readFile(join(target.data, 'wallet', 'key.json'), 'utf8'), '{"address":"unrelated"}');
+  assert.equal(await readFile(join(archive, 'network', 'peer.json'), 'utf8'), old);
+  assert.equal(await readFile(join(archive, 'network', 'extra', 'material'), 'utf8'), 'target extra');
+  assert.equal((await stat(join(archive, 'network', 'peer.json'))).mode & 0o777, 0o600);
+  assert.deepEqual(calls, ['stop', ['start', incoming]]);
+  assert.deepEqual(await targets(), [{ ...candidate, samePublicKey: true, status: 'shared with Target' }]);
+  assert.equal((await activity.readActivity())[0].text, 'Target now uses the same identity as Source.');
+});
+
+test('sharing refuses a non-shareable source or target before changing either app', async t => {
+  const { keys, targetFile, old, calls, args } = await setupShare(t);
+  await assert.rejects(keys.share(args.fromApp, 'wallet', args.toApp, args.toKey), /shareable network identities/);
+  await assert.rejects(keys.share(args.fromApp, args.fromKey, args.toApp, 'wallet'), /shareable network identities/);
+  assert.equal(await readFile(targetFile, 'utf8'), old);
+  assert.deepEqual(calls, []);
+  assert.deepEqual((await keys.list()).archives, []);
+});
+
+test('sharing refuses a source file hard-linked to a different declared key', async t => {
+  const { share, source, sourceFile, targetFile, old, calls } = await setupShare(t);
+  await rename(sourceFile, sourceFile + '.out');
+  await link(join(source.data, 'wallet', 'key.json'), sourceFile);
+  await assert.rejects(share(), /no hard links/);
+  assert.equal(await readFile(targetFile, 'utf8'), old);
+  assert.deepEqual(calls, []);
+});
+
+test('sharing refuses a source whose data folder overlaps another installed app', async t => {
+  const { share, state, source, targetFile, old, calls } = await setupShare(t);
+  const third = entry(source.data, disabled, { id: 'third-app' });
+  third.data = join(source.data, 'identity-extra');
+  const current = state.read();
+  state.write({ ...current, apps: { ...current.apps, [third.manifest.id]: third } });
+  await assert.rejects(share(), /data folder that no other installed app shares/);
+  assert.equal(await readFile(targetFile, 'utf8'), old);
+  assert.deepEqual(calls, []);
+});
+
+test('sharing restores the previous files when the copied identity reports a different public key', async t => {
+  const { share, keys, activity, targetFile, target, old, calls } = await setupShare(t, { mismatch: true, targetRunning: true });
+  await assert.rejects(share(), /target public key does not match.*previous keys were preserved/i);
+  assert.equal(await readFile(targetFile, 'utf8'), old);
+  assert.equal(await readFile(join(target.data, 'network', 'extra', 'material'), 'utf8'), 'target extra');
+  assert.deepEqual(calls, ['stop', ['start', old]]);
+  const [backup] = (await keys.list()).archives;
+  assert.equal(await readFile(join(backup.path, 'network', 'peer.json'), 'utf8'), old);
+  assert.deepEqual(await activity.readActivity(), []);
+});
+
+test('MCP and the page API require explicit identity confirmation and publish the result', async t => {
+  const { paths, cleanup, args, old, incoming, targetFile } = await setupShare(t);
+  const daemon = await startDaemon({ paths, keychain: { get: async () => undefined }, pageOptions: { defaultPort: 0 },
+    installFactory: async () => ({ updates: async () => [] }) });
+  cleanup.push(() => daemon.close());
+  const client = await connectAgent(paths, 'keys-share-fixture');
+  cleanup.push(() => client.close());
+  const page = await location(paths);
+  for (const userConfirmed of [undefined, false]) {
+    const result = await call(client, 'hub_keys_share', { ...args, userConfirmed });
+    assert.equal(result.isError, true);
+  }
+  assert.equal((await api(page, '/api/keys/share', { method: 'POST', data: args })).status, 409);
+  assert.equal(await readFile(targetFile, 'utf8'), old);
+  const result = await call(client, 'hub_keys_share', { ...args, userConfirmed: true });
+  assert.equal(result.structuredContent?.ok, true, result.content[0]?.text);
+  assert.equal(JSON.stringify(result).includes(importedSecret), false);
+  assert.equal(await readFile(targetFile, 'utf8'), incoming);
+  await writeFile(targetFile, old);
+  assert.equal((await post(page, '/api/keys/share', { ...args, confirm: true })).ok, true);
+  const listing = (await call(client, 'hub_keys')).structuredContent;
+  assert.equal(listing.apps.find(app => app.id === id).keys[1].shareTargets[0].status, 'shared with Target');
+  assert.equal(await readFile(targetFile, 'utf8'), incoming);
+  assert.equal((await createActivity(paths).readActivity()).filter(row => row.text === 'Target now uses the same identity as Source.').length, 2);
 });
 
 test('backup restores files and directories, archives the previous keys and skips a same-key restore', async t => {

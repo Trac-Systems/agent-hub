@@ -159,6 +159,7 @@ async function npm(argv, directory, execute, node, npmCache, message) {
       cwd: directory, env: npmEnvironment(node), timeoutMs: 180_000,
     });
     if (result.code !== 0 || result.timedOut) throw new Error(message);
+    return result;
   } finally {
     if (!npmCache) await rm(cache, { recursive: true, force: true });
   }
@@ -192,6 +193,15 @@ export async function installDependencies(directory, manifest, {
       fetch,
       pack: (source, destination, scratch) => npm(['pack', '--ignore-scripts', '--offline', '--pack-destination', destination, source],
         scratch, execute, node, npmCache, 'The hub could not package a pinned GitHub dependency.'),
+      toolVersions: async scratch => {
+        try {
+          const { stdout } = await npm(['version', '--json', '--ignore-scripts', '--offline'], scratch, execute, node, npmCache,
+            'The hub could not check the packaging tool versions.');
+          const versions = JSON.parse(stdout);
+          return Object.fromEntries(['node', 'npm'].filter(tool => /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(versions[tool]))
+            .map(tool => [tool, versions[tool]]));
+        } catch { return {}; }
+      },
       inspectPackage: (pkg, pins) => inspectSpecs(project, project, pkg, { allowGit: true, pins, packed: true }),
     });
     if (rewritten.length) await inspectCiInputs(project, lock, { otherProjects });
@@ -199,6 +209,8 @@ export async function installDependencies(directory, manifest, {
       gitDependencies.push({ ...pin, path: posix.join(path, pin.path), archive: posix.join(path, pin.archive),
         rewrittenFiles: pin.rewrittenFiles.map(file => posix.join(path, file)) });
     }
+  }
+  for (const { project } of planned) {
     // npm receives local archives and a disabled git command, never a Git checkout request.
     await npm(['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--no-bin-links', '--install-links=false', '--strict-ssl=true',
       '--git=' + join(project, 'package.json', 'git')],

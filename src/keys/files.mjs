@@ -93,7 +93,7 @@ async function readKeyFile(target, stat) {
   }
 }
 
-export async function snapshot(root, roots, budget = recordBudget(), { metadataOnly = false } = {}) {
+export async function snapshot(root, roots, budget = recordBudget(), { metadataOnly = false, rejectHardLinks = false } = {}) {
   const records = [];
   const names = new Set();
   async function visit(path, top = false) {
@@ -111,6 +111,7 @@ export async function snapshot(root, roots, budget = recordBudget(), { metadataO
       if (identity(await lstat(target)) !== identity(stat)) throw new KeysError('A key directory changed while AgentHub read it.');
     } else {
       if (!stat.isFile()) throw new KeysError('Declared keys must use regular files and directories.');
+      if (rejectHardLinks && stat.nlink !== 1) throw new KeysError('Shared key files must have no hard links.');
       budget(path, metadataOnly ? 0 : stat.size);
       records.push({ path, type: 'file', mode, ...(!metadataOnly && { bytes: await readKeyFile(target, stat) }) });
     }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync } from 'node:fs';
-import { readFile, stat, utimes, writeFile } from 'node:fs/promises';
+import { existsSync, writeFileSync } from 'node:fs';
+import { mkdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { test } from 'node:test';
@@ -11,6 +11,8 @@ import { createActivity } from '../src/activity.mjs';
 import { run } from '../src/exec.mjs';
 import { cli as invokeCli } from '../src/cli.mjs';
 import { satisfiesNodeRange } from '../src/manifest/node-range.mjs';
+import { validateManifest } from '../src/manifest/validate.mjs';
+import { appSummary } from '../src/page/views.mjs';
 import { createKeychain, appSecrets } from '../src/secrets/keychain.mjs';
 import { readSecret } from '../src/secrets/input.mjs';
 import { createRedactor } from '../src/secrets/redact.mjs';
@@ -442,3 +444,84 @@ for (const [startupGrace, ready] of [[10_000, true], [300, false]]) {
     await supervisor.stop(installed);
   });
 }
+
+test('declared startup progress extends the readiness wait and reports each step', { timeout: 20_000 }, async t => {
+  const { home, paths, cleanup } = await temporary(t);
+  const installed = entry(home);
+  Object.assign(installed.manifest.run.status, { starting: 'progress.active', step: 'progress.step' });
+  assert.deepEqual(validateManifest(installed.manifest), { ok: true, errors: [] });
+  const secret = randomUUID();
+  const step = 'Opening [redacted] ' + 'x'.repeat(61);
+  const redactor = createRedactor();
+  redactor.add({ ECHO_TOKEN: secret });
+  const logs = [];
+  const progress = join(installed.data, 'fixture-status.json');
+  await mkdir(installed.data);
+  await writeFile(join(installed.data, 'start-delay'), '1800');
+  await writeFile(progress, JSON.stringify({ progress: { active: true, step: `  Opening ${secret} ${'x'.repeat(90)}  ` } }));
+  const supervisor = new Supervisor({
+    paths, getEntry: () => installed, keychain: { get: async () => undefined }, redactor, pollInterval: 30,
+    startTimeout: 500, startupGrace: 10_000, log: line => {
+      logs.push(line);
+      if (line === `Echo is starting: ${step}`) {
+        writeFileSync(progress, JSON.stringify({ progress: { active: true, step: 'Loading records' } }));
+      }
+    },
+  });
+  cleanup.push(() => runFixtureApp('stop', installed.data), () => supervisor.close());
+  const initial = await supervisor.status(installed);
+  assert.equal(initial.starting, true);
+  assert.equal(initial.step, step);
+  const summary = appSummary(installed, initial, undefined, undefined, []);
+  assert.equal(summary.phase, 'Starting');
+  assert.equal(summary.step, step);
+  const ready = await supervisor.start(installed);
+  assert.equal(ready.running, true);
+  assert.equal(ready.starting, false);
+  assert.deepEqual(logs, ['Echo is starting.', `Echo is starting: ${step}`, 'Echo is starting: Loading records']);
+  await supervisor.stop(installed);
+});
+
+test('an alive foreground app with a declared startup signal fails without a starting answer', { timeout: 20_000 }, async t => {
+  const { home, paths, cleanup } = await temporary(t);
+  const installed = entry(home);
+  installed.manifest.run.status.starting = 'starting';
+  await mkdir(installed.data);
+  await writeFile(join(installed.data, 'start-delay'), '1700');
+  const logs = [];
+  const supervisor = new Supervisor({
+    paths, getEntry: () => installed, keychain: { get: async () => undefined }, redactor: createRedactor(),
+    pollInterval: 30, startTimeout: 500, startupGrace: 10_000, log: line => logs.push(line),
+  });
+  cleanup.push(() => runFixtureApp('stop', installed.data), () => supervisor.close());
+  await assert.rejects(supervisor.start(installed), /did not report that it started/);
+  assert.equal(supervisor.alive(installed), true);
+  assert.deepEqual(logs, []);
+  await eventually(async () => (await supervisor.status(installed)).running, 'The fixture never finished starting.');
+  await supervisor.stop(installed);
+});
+
+test('status timeouts preserve the declared startup answer until a stopped answer arrives', async t => {
+  const { home, paths } = await temporary(t);
+  const installed = entry(home, {}, { background: true });
+  installed.manifest.run.status.starting = 'starting';
+  let probes = 0;
+  const supervisor = new Supervisor({
+    paths, getEntry: () => installed, keychain: { get: async () => undefined }, redactor: createRedactor(),
+    pollInterval: 10, startTimeout: 60, startupGrace: 5000,
+    execute: async (argv, { timeoutMs }) => {
+      if (argv[2] !== 'status') return { code: 0 };
+      probes++;
+      if (probes === 1 || probes === 4) return { code: 0, stdout: '{"running":false}' };
+      if (probes === 2) return { code: 0, stdout: '{"starting":true}' };
+      if (probes === 3) {
+        await delay(timeoutMs);
+        return { timedOut: true };
+      }
+      assert.fail('The supervisor kept waiting after a stopped answer.');
+    },
+  });
+  t.after(() => supervisor.close());
+  await assert.rejects(supervisor.start(installed), /did not report that it started/);
+  assert.equal(probes, 4);
+});

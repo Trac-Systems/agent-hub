@@ -41,6 +41,11 @@ export function createKeysApi(keys, requests, mutate, changed) {
         requests.remove(requestId);
         return result;
       }
+      if (path === '/api/keys/share') {
+        const { fromApp, fromKey, toApp, toKey, confirm } = await body(req);
+        if (confirm !== true) throw new KeysError('Confirm identity sharing first.');
+        return mutate(() => keys.share(fromApp, fromKey, toApp, toKey)).finally(changed);
+      }
       if (path === '/api/keys/reveal') {
         const { appId, keyId, confirm } = await body(req);
         const result = await mutate(() => keys.reveal({ appId, keyId, confirm }));

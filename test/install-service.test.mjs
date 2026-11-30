@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { InstallService } from '../src/install/service.mjs';
 import { installDependencies } from '../src/install/npm.mjs';
@@ -390,6 +390,39 @@ test('GitHub staging rejects redirects, oversized archives, preparation hooks an
     } });
     await assert.rejects(service.plan(ref), message);
   }
+});
+
+test('a locked Git integrity mismatch repacks once, reports both digests and prevents npm ci', async t => {
+  const expected = 'sha512-' + Buffer.alloc(64).toString('base64');
+  const downloads = [], digests = [], commands = [];
+  let versions;
+  const { directory, service } = await setup(t, {
+    fetch: async url => { downloads.push(url); return new Response(gitArchive()); },
+    execute: async (argv, options) => {
+      const command = argv.find(word => ['pack', 'version', 'ci'].includes(word));
+      commands.push(command);
+      assert.notEqual(command, 'ci', 'a mismatched archive must never reach npm ci');
+      const result = await run(argv, options);
+      if (command === 'pack') {
+        const destination = argv[argv.indexOf('--pack-destination') + 1];
+        const [file] = await readdir(destination);
+        const bytes = await readFile(join(destination, file));
+        digests.push('sha512-' + createHash('sha512').update(bytes).digest('base64'));
+      } else if (command === 'version') versions = JSON.parse(result.stdout);
+      return result;
+    },
+  });
+  const ref = await gitFixture(join(directory, 'fixture'), { integrity: expected });
+  await assert.rejects(service.plan(ref), error => {
+    for (const text of ['fixture-marker', 'fixture/marker#' + COMMIT, expected, digests[1],
+      'Node.js ' + versions?.node, 'npm ' + versions?.npm]) {
+      assert.ok(text && error.message.includes(text), error.message);
+    }
+    return true;
+  });
+  assert.deepEqual(downloads, [GIT_URL, GIT_URL]);
+  assert.deepEqual(commands, ['pack', 'pack', 'version']);
+  assert.equal(digests.length, 2);
 });
 
 test('npm bin linking never runs an undeclared workspace prepare script', async t => {

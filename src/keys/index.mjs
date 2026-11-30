@@ -9,7 +9,7 @@ import { readJson, writeJsonAtomic } from '../state.mjs';
 import { checkPassphrase, decryptBackup, encryptBackup } from './backup.mjs';
 import { keyCommand, publicFields } from './commands.mjs';
 import { activateReplacement, archiveSize, keyLayout, recordBudget, snapshot, stageReplacement,
-  undoReplacement, validateRecords, writeRecords } from './files.mjs';
+  undoReplacement, under, validateRecords, writeRecords } from './files.mjs';
 import { KeysError } from './error.mjs';
 
 const appIdPattern = /^[a-z0-9-]{2,40}$/;
@@ -22,6 +22,7 @@ const same = (before, after) => digest(before.map(({ mode, ...file }) => file)) 
 const runDirect = operation => operation();
 const refused = result => result === false || result?.ok === false || result?.success === false;
 const running = result => result === true || result?.running === true || ['running', 'attached'].includes(result?.status);
+const shareable = key => key?.kind === 'network-identity' && key.shareable === true;
 
 function selection(input = {}) {
   const { appId, keyId } = input;
@@ -51,8 +52,8 @@ export class KeysService {
   #public = new Map();
 
   constructor({ paths, state, supervisor, now = Date.now, execute = run, stable = runDirect,
-    withAppMaintenance = (_ids, operation) => operation(), keychain, redactor }) {
-    Object.assign(this, { paths, state, supervisor, now, execute, stable, withAppMaintenance, keychain, redactor });
+    withAppMaintenance = (_ids, operation) => operation(), keychain, redactor, activity }) {
+    Object.assign(this, { paths, state, supervisor, now, execute, stable, withAppMaintenance, keychain, redactor, activity });
   }
 
   #entry(id) {
@@ -102,6 +103,7 @@ export class KeysService {
     const data = this.#metadata();
     const apps = [];
     const keysSeen = new Set();
+    const candidates = [];
     for (const entry of Object.values(this.state.read().apps)) {
       const { id, name } = entry.manifest;
       const app = { id, name, dataDir: entry.data, declared: Boolean(entry.manifest.keys?.length), keys: [] };
@@ -114,20 +116,37 @@ export class KeysService {
         const { id: keyId, label, kind, reveal } = definition;
         const metadataId = id + '/' + keyId;
         keysSeen.add(metadataId);
-        const basic = { id: keyId, label, kind, lastBackupAt: data[metadataId] ?? null };
+        const basic = { id: keyId, label, kind, lastBackupAt: data[metadataId] ?? null,
+          ...(shareable(definition) && { shareable: true, shareTargets: [] }) };
         if (!layout) {
           app.keys.push({ ...basic, files: [], available: false, canReveal: false });
           continue;
         }
         const key = layout.keys.get(keyId);
         const files = key.roots.map(path => join(entry.data, path));
-        let available = false, pathError = false;
-        try { available = (await snapshot(layout.root, key.roots, undefined, { metadataOnly: true })).length > 0; }
+        let records = [], pathError = false;
+        try { records = await snapshot(layout.root, key.roots, undefined, { metadataOnly: true }); }
         catch { pathError = true; }
+        const available = records.length > 0;
         const info = available ? await this.#inspect(entry, key, layout.root) : {};
-        app.keys.push({ ...basic, files, available, canReveal: Boolean(reveal) && available, ...info,
-          ...(pathError && { error: 'A key path is unsafe or unavailable.' }) });
+        const view = { ...basic, files, available, canReveal: Boolean(reveal) && available, ...info,
+          ...(pathError && { error: 'A key path is unsafe or unavailable.' }) };
+        app.keys.push(view);
+        if (view.shareable && key.public && !pathError) {
+          const present = new Set(records.map(record => record.path));
+          candidates.push({ app, view, complete: key.roots.every(path => present.has(path)) });
+        }
       }
+    }
+    for (const { app, view, complete } of candidates) {
+      const publicKey = view.public?.publicKey;
+      if (!complete || !publicKey) continue;
+      view.shareTargets = candidates.filter(other => other.app.id !== app.id && other.view.files.length === view.files.length)
+        .map(({ app: target, view: key }) => {
+          const samePublicKey = publicKey === key.public?.publicKey;
+          return { appId: target.id, appName: target.name, keyId: key.id, keyLabel: key.label, samePublicKey,
+            ...(samePublicKey && { status: `shared with ${target.name}` }) };
+        });
     }
     for (const id of this.#public.keys()) if (!keysSeen.has(id)) this.#public.delete(id);
     let archives = [], archiveUnavailable = false;
@@ -276,7 +295,8 @@ export class KeysService {
       this.#matchPreview(apps, preview);
       const changed = apps.filter(app => app.items.some(item => item.changed));
       const result = changed.length
-        ? await this.withAppMaintenance(changed.map(app => app.id), () => this.#restore(changed, preview))
+        ? await this.withAppMaintenance(changed.map(app => app.id), () =>
+          this.#replaceKeys(changed, () => this.#recheckRestore(preview)))
         : { ok: true, changed: false, archives: [] };
       return { ...result, ...(preview.requestId && { requestId: preview.requestId }) };
     });
@@ -286,6 +306,69 @@ export class KeysService {
     if (this.#fingerprint(apps) !== preview.fingerprint) {
       throw new KeysError('An app or its key files changed after preview. Preview the backup again.');
     }
+  }
+
+  async #recheckRestore(preview) {
+    this.#matchPreview(await this.#prepare(preview.payload), preview);
+  }
+
+  async #requireExclusiveData(id, root, operation) {
+    for (const [other, entry] of Object.entries(this.state.read().apps)) {
+      if (other === id) continue;
+      const data = await canonicalPath(entry.data);
+      if (inside(data, root) || inside(root, data)) {
+        throw new KeysError(`${operation} requires an app data folder that no other installed app shares.`);
+      }
+    }
+  }
+
+  share(fromAppId, fromKeyId, toAppId, toKeyId) {
+    return this.#exclusive(async () => {
+      if (!fromAppId || !fromKeyId || !toAppId || !toKeyId || fromAppId === toAppId) {
+        throw new KeysError('Choose a source key and a target key in different apps.');
+      }
+      this.validateSelection({ appId: fromAppId, keyId: fromKeyId });
+      this.validateSelection({ appId: toAppId, keyId: toKeyId });
+      const source = this.#entry(fromAppId), target = this.#entry(toAppId);
+      if (!shareable(source.manifest.keys.find(key => key.id === fromKeyId)) ||
+          !shareable(target.manifest.keys.find(key => key.id === toKeyId))) {
+        throw new KeysError('Both keys must be shareable network identities.');
+      }
+      const from = await keyLayout(source, this.paths), to = await keyLayout(target, this.paths);
+      const fromKey = from.keys.get(fromKeyId), toKey = to.keys.get(toKeyId);
+      if (!fromKey.public || !toKey.public) throw new KeysError('Both keys need a public key command to share an identity.');
+      if (fromKey.roots.length !== toKey.roots.length) throw new KeysError('The keys declare different numbers of file paths.');
+
+      await this.#requireExclusiveData(fromAppId, from.root, 'Identity sharing');
+      const sourceSnapshot = () => snapshot(from.root, fromKey.roots, undefined, { rejectHardLinks: true });
+      const sourceFiles = await sourceSnapshot();
+      const paths = new Set(sourceFiles.map(file => file.path));
+      if (!fromKey.roots.every(path => paths.has(path))) throw new KeysError('The source key is missing declared files.');
+      const { publicKey } = await this.#command(source, fromKey, 'public', from.root);
+      if (!publicKey) throw new KeysError('The source app did not report a public key.');
+      if (digest(sourceFiles) !== digest(await sourceSnapshot())) {
+        throw new KeysError('The source key files changed while reading them. Try again.');
+      }
+
+      const files = sourceFiles.map(file => {
+        const index = fromKey.roots.findIndex(path => under(path, file.path));
+        return { ...file, path: toKey.roots[index] + file.path.slice(fromKey.roots[index].length) };
+      });
+      const payload = { version: 1, apps: [{ id: toAppId, version: target.version ?? target.manifest.version,
+        keys: [{ id: toKeyId, files, public: { publicKey } }] }] };
+      const apps = await this.#prepare(payload);
+      const fingerprint = this.#fingerprint(apps);
+      apps[0].items[0].changed = true;
+      const recheck = async () => {
+        if (this.#fingerprint(await this.#prepare(payload)) !== fingerprint) {
+          throw new KeysError('The target app or its key files changed during sharing. Try again.');
+        }
+      };
+      const result = await this.withAppMaintenance([toAppId], () => this.#replaceKeys(apps, recheck, { sharing: true }));
+      await this.activity?.logActivity({ kind: 'app', appId: toAppId,
+        text: `${target.manifest.name} now uses the same identity as ${source.manifest.name}.` }).catch(() => {});
+      return result;
+    });
   }
 
   async #start(id) {
@@ -298,24 +381,23 @@ export class KeysService {
     if (refused(result) || running(result)) throw new KeysError('The app did not stop.');
   }
 
-  async #restore(changed, preview) {
+  async #replaceKeys(changed, recheck, { sharing = false } = {}) {
     const beforeRun = [], startup = [], swaps = [], scratch = [], archives = [];
-    let failure = 'Restore failed.';
+    const operation = sharing ? 'Identity sharing' : 'Restore';
+    let failure = `${operation} failed.`;
     try {
-      const installed = Object.entries(this.state.read().apps);
       for (const { id, root } of changed) {
-        for (const [other, entry] of installed) {
-          if (other === id) continue;
-          const data = await canonicalPath(entry.data);
-          if (inside(data, root) || inside(root, data)) throw new KeysError('Key restore requires an app data folder that no other installed app shares.');
+        await this.#requireExclusiveData(id, root, sharing ? operation : 'Key restore');
+        if (this.supervisor.isStarting?.(id)) {
+          throw new KeysError(`Wait for the app to start before ${sharing ? 'sharing' : 'restoring'} keys.`);
         }
-        if (this.supervisor.isStarting?.(id)) throw new KeysError('Wait for the app to start before restoring keys.');
-        if (running(await this.supervisor.status(id))) {
+        const status = await this.supervisor.status(id);
+        if (running(status) || (sharing && (status?.starting === true || this.supervisor.alive?.(id)))) {
           beforeRun.push(id);
           await this.#stop(id);
         }
       }
-      this.#matchPreview(await this.#prepare(preview.payload), preview);
+      await recheck();
 
       for (const { id, items } of changed) {
         const old = items.filter(item => item.changed).flatMap(item => item.before);
@@ -328,7 +410,7 @@ export class KeysService {
         archives.push({ appId: id, path });
       }
 
-      failure = 'Restore failed because the app could not validate the candidate keys.';
+      failure = `${operation} failed because the app could not validate the candidate keys.`;
       for (const { entry, items } of changed) {
         const needingCheck = items.filter(item => item.changed && item.key.check);
         if (!needingCheck.length) continue;
@@ -340,7 +422,7 @@ export class KeysService {
         }
       }
 
-      failure = 'Restore failed.';
+      failure = `${operation} failed.`;
       for (const { id, root, items } of changed) {
         const replaced = items.filter(item => item.changed);
         for (const { roots, records, before } of replaced) {
@@ -350,11 +432,15 @@ export class KeysService {
         }
       }
       for (const swap of swaps) await activateReplacement(swap);
-      failure = 'Restore failed because the app could not read the imported public information.';
+      failure = `${operation} failed because the app could not read the imported public information.`;
       for (const { entry, root, items } of changed) for (const { key, imported, changed: replace } of items) {
-        if (replace && key.public) matchPublic(imported, await this.#command(entry, key, 'public', root));
+        if (!replace || !key.public) continue;
+        const actual = await this.#command(entry, key, 'public', root);
+        if (sharing) {
+          if (actual.publicKey !== imported.publicKey) throw new KeysError('The target public key does not match the source public key.');
+        } else matchPublic(imported, actual);
       }
-      failure = 'Restore failed because an app could not restart.';
+      failure = `${operation} failed because an app could not restart.`;
       for (const id of beforeRun) {
         startup.push(id);
         await this.#start(id);
@@ -377,7 +463,7 @@ export class KeysService {
         const retain = new Set(swaps.filter(swap => failed.has(swap.id)).map(swap => swap.dir));
         for (const dir of scratch) if (!retain.has(dir)) await rm(dir, { recursive: true, force: true }).catch(() => {});
         scratch.length = 0;
-        throw Object.assign(new KeysError('Restore failed and recovery could not fully complete. Check the previous key files in the hub data archive.'), { archives });
+        throw Object.assign(new KeysError(`${operation} failed and recovery could not fully complete. Check the previous key files in the hub data archive.`), { archives });
       }
       throw Object.assign(new KeysError((error instanceof KeysError ? error.message : failure) + ' The previous keys were preserved.'), { archives });
     } finally {

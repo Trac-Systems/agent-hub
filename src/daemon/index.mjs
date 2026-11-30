@@ -171,11 +171,11 @@ export async function startDaemon({
     }
     const keyRequests = createKeyRequests(() => emit('keys', {}));
     keys = new KeysService({
-      paths, state, supervisor, keychain, redactor,
+      paths, state, supervisor, keychain, redactor, activity,
       stable: operation => install?.withInstalledApps ? install.withInstalledApps(operation) : Promise.resolve().then(operation),
       async withAppMaintenance(ids, operation) {
         if (ids.some(id => appWork.has(id) || supervisor.isStarting(id))) {
-          throw new KeysError('Wait for the app’s current work to finish, then preview the backup again.');
+          throw new KeysError('Wait for the app’s current work to finish, then try the Keys operation again.');
         }
         for (const id of ids) keyMaintenance.add(id);
         let resume;
@@ -192,7 +192,7 @@ export async function startDaemon({
               keyMaintenance.delete(id);
             }
             await reconcileApps();
-          } catch { log('Could not reconnect app tools after key restore.'); }
+          } catch { log('Could not reconnect app tools after the Keys operation.'); }
           finally { resume?.(); }
         }
       },
@@ -211,6 +211,7 @@ export async function startDaemon({
       hubUpdateStatus: () => hubUpdater.status,
       agents: () => [...agents.values()].map(({ name, version, pid }) => ({ name, version, pid })),
       readInbox: inbox.read, takeInbox: inbox.take, onChange: synchronize, runMutation, pageInstalls, keys, keyRequests, runAppWork,
+      onKeysChange: () => emit('keys', {}),
     });
     counter = createInstallCounter({ paths, version, log, changed: () => events.changed?.(), ...counterOptions });
     counter.start();
