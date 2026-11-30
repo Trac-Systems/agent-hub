@@ -47,6 +47,15 @@ export function writeState(paths, state) {
   writeJsonAtomic(filename(paths), state);
 }
 
+// A stop by the user must survive hub restarts and hub updates: autostart skips the app until the user starts it.
+export function markUserStopped(store, id, stopped) {
+  const state = store.read();
+  const entry = state.apps[id];
+  if (!entry || Boolean(entry.stopped) === stopped) return;
+  if (stopped) entry.stopped = true; else delete entry.stopped;
+  store.write(state);
+}
+
 export class StateStore {
   constructor(paths = hubPaths()) { this.paths = paths; }
   read() { return readState(this.paths); }

@@ -1,6 +1,7 @@
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { reviewPrompt } from '../instructions.mjs';
+import { markUserStopped } from '../state.mjs';
 import { scanSummaryText } from '../security/report.mjs';
 
 const string = { type: 'string', minLength: 1 };
@@ -127,8 +128,15 @@ export function createHubTools({
 
   const handlers = {
     hub_status: status,
-    hub_start: ({ id }) => supervisor.start(id),
-    hub_stop: ({ id, force }) => supervisor.stop(id, { force }),
+    hub_start: async ({ id }) => {
+      markUserStopped(state, id, false);
+      return supervisor.start(id);
+    },
+    hub_stop: async ({ id, force }) => {
+      const result = await supervisor.stop(id, { force });
+      markUserStopped(state, id, true);
+      return result;
+    },
     hub_logs: async ({ id, lines = 50 }) => ({ id, logs: await supervisor.logs(id, lines) }),
     hub_activity: args => activity.readActivity(args),
     hub_inbox: () => takeInbox(),

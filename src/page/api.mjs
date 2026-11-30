@@ -3,6 +3,7 @@ import { version } from '../version.mjs';
 import { hubToolNames } from '../tools/hub-tools.mjs';
 import { isMoneyTool, prefixedName } from '../gateway/index.mjs';
 import { reviewPrompt } from '../instructions.mjs';
+import { markUserStopped } from '../state.mjs';
 import { hideCredentials } from '../secrets/public-data.mjs';
 import { connectionInstructions } from '../connector/connect.mjs';
 import { BundledRegistryError } from '../sources/registry.mjs';
@@ -195,6 +196,7 @@ export function createPageApi({
       const input = await body(req);
       if (action === 'start') {
         if (!supervisor.isStarting(id)) {
+          markUserStopped(state, id, false);
           const start = supervisor.start(id);
           events.changed();
           void start.then(() => activity.logActivity({ kind: 'user', appId: id, text: `You started ${manifest.name}.` }),
@@ -207,6 +209,7 @@ export function createPageApi({
         needBool(input.force, 'force the app to stop');
         try { await supervisor.stop(id, { force: input.force }); }
         catch (error) { throw httpError(409, error.message, error.blocked ? { blocked: true, guard: error.guard, canForce: error.canForce } : undefined); }
+        markUserStopped(state, id, true);
         await activity.logActivity({ kind: 'user', appId: id, text: `You stopped ${manifest.name}.` });
         return { ok: true, message: `${manifest.name} stopped.` };
       }

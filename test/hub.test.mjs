@@ -241,6 +241,29 @@ test('restarting the daemon reattaches foreground keepers and background apps at
     }
   });
 
+test('an app the user stopped stays stopped across a hub restart until the user starts it', { timeout: 25_000 }, async t => {
+  const { home, paths, cleanup } = await temporary(t);
+  const app = entry(home, { autostart: true }, { id: 'background', prefix: 'background', background: true });
+  app.manifest.secrets = [];
+  await writeState(paths, { background: app });
+  cleanup.push(async () => { await cli(paths, 'stop'); await runFixtureApp('stop', app.data); });
+  assert.equal((await cli(paths, 'start')).code, 0);
+  await eventually(async () => JSON.parse((await runFixtureApp('status', app.data)).stdout).running,
+    'The app was not autostarted.');
+  const agent = await connectAgent(paths, 'stop-agent');
+  assert.equal((await call(agent, 'hub_stop', { id: 'background' })).structuredContent.running, false);
+  await agent.close();
+  assert.equal(JSON.parse(await readFile(paths.state, 'utf8')).apps.background.stopped, true);
+  assert.equal((await cli(paths, 'stop')).code, 0);
+  assert.equal((await cli(paths, 'start')).code, 0);
+  await delay(1500);
+  assert.equal(JSON.parse((await runFixtureApp('status', app.data)).stdout).running, false);
+  const again = await connectAgent(paths, 'start-agent');
+  cleanup.push(() => again.close());
+  assert.equal((await call(again, 'hub_start', { id: 'background' })).structuredContent.running, true);
+  assert.equal(JSON.parse(await readFile(paths.state, 'utf8')).apps.background.stopped, undefined);
+});
+
 test('a staged app joins the MCP gateway after activation finishes', { timeout: 12_000 }, async t => {
   const { home, paths, cleanup } = await temporary(t);
   const installed = entry(home);

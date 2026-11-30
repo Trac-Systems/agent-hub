@@ -260,7 +260,7 @@ export async function startDaemon({
     log('AgentHub is running.');
     updateSchedule = install?.scheduleUpdates?.({ onError: error => log('Could not check for updates. ' + error.message) });
     starting = Promise.allSettled(Object.entries(state.read().apps)
-      .filter(([, entry]) => entry.settings?.autostart && entry.settings?.enabled !== false)
+      .filter(([, entry]) => entry.settings?.autostart && entry.settings?.enabled !== false && !entry.stopped)
       .map(([id]) => supervisor.start(id).catch(error => log('Could not start ' + id + '. ' + error.message))));
     return { close, dashboard: id => supervisor.dashboard(id) };
   } catch (error) {

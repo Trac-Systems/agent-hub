@@ -367,6 +367,7 @@ export class InstallService {
       sourceId: stage.sourceId, trust: stage.trust, publisherKey: manifest.publisher?.key ?? null,
       installedAt: new Date(this.now()).toISOString(), hold: active?.hold ?? false, skip: active?.skip ?? [],
       settings: active?.settings ?? { autostart: true, moneyApproval: 'agent' },
+      ...(active?.stopped && { stopped: true }),
       ...(stage.containerEngine && { containerEngine: stage.containerEngine }),
     };
     if (await exists(app)) throw new Error('An application folder already exists for this version.');
