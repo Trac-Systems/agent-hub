@@ -65,6 +65,7 @@ const fmtDate = (iso) => new Date(iso).toLocaleString([], { day: 'numeric', mont
 export const openBackup = (selection = {}, requestId) => setState({ overlay: { type: 'keys-backup', selection, requestId } });
 export const openRestore = (requestId) => setState({ overlay: { type: 'keys-restore', requestId } });
 const openReveal = (appId, keyId) => setState({ overlay: { type: 'keys-reveal', appId, keyId } });
+const openShare = (share) => setState({ overlay: { type: 'keys-share', ...share } });
 
 // A public value: shortened, full on hover and on "Show all", with a copy button.
 function Value({ text, what = 'address' }) {
@@ -184,6 +185,11 @@ function KeyRow({ a, k }) {
           ${k.publicUnavailable && html`<p class="faint ksmall">The app could not show the public address right now.</p>`}`}
       ${k.error && html`<p class="kerr"><${Icon} name="alert" cls="ic-sm" />${k.error}</p>`}
       ${(k.files || []).map((f, i) => html`<div class="kline where"><span class="kl">${i ? '' : k.files.length > 1 ? 'Files' : 'File'}</span><${PathLine} path=${f} /></div>`)}
+      ${k.shareable && (k.shareTargets || []).length > 0 && html`<div class="kline"><span class="kl">Shared</span><span class="kshare">
+        ${k.shareTargets.map((t) => t.samePublicKey
+          ? html`<span class="kbadge" key=${t.appId}><${Icon} name="check" cls="ic-sm" />Same identity in ${t.appName}</span>`
+          : html`<button key=${t.appId} class="btn sm" onClick=${() => openShare({ fromApp: a.id, fromKey: k.id, toApp: t.appId, toKey: t.keyId })}
+              aria-label=${`Use ${a.name}'s ${k.label} in ${t.appName}`}><${Icon} name="key" cls="ic-sm" />Use in ${t.appName}</button>`)}</span></div>`}
     </div>
     <div class="ks">
       ${k.available && html`<span class=${'kbk' + (k.lastBackupAt ? ' ok' : ' warn')} title=${k.lastBackupAt ? fmtDate(k.lastBackupAt) : 'Back it up so you can get it back if this computer fails.'}>
@@ -453,6 +459,34 @@ export function RevealSheet({ appId, keyId }) {
         ? html`<button class="btn ghost" onClick=${close}>Cancel</button><button class="btn warn" data-autofocus disabled=${busy} onClick=${reveal}>${busy ? 'Opening…' : 'Yes, show the secret'}</button>`
         : html`<button class="btn pri" onClick=${close}>Hide and close</button>`}
     </span></div>
+  <//>`;
+}
+
+export function ShareSheet({ fromApp, fromKey, toApp, toKey }) {
+  const keys = useStore((s) => s.keys);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const k = keyOf(keys, fromApp, fromKey);
+  const from = nameOf(keys, fromApp), to = nameOf(keys, toApp);
+  const share = async () => {
+    setBusy(true); setErr('');
+    try {
+      await api.post('/api/keys/share', { fromApp, fromKey, toApp, toKey, confirm: true });
+      toast(`${to} now uses the same identity as ${from}`);
+      refreshKeys();
+      closeOverlay();
+    } catch (e) { setErr(e.message); setBusy(false); }
+  };
+  return html`<${Sheet} label=${'Use the same identity in ' + to} onClose=${closeOverlay} cls="keys-sheet">
+    <${Head} icon="key" title=${'Use the same identity in ' + to} sub=${from + ' · ' + (k?.label || 'Identity')} />
+    <div class="sheet-b">
+      <p>${to} will post and appear as the same account as ${from}. Both apps can run at the same time.</p>
+      <p class="muted">AgentHub copies only ${from}'s ${k?.label || 'identity'} to ${to}, keeps ${to}'s current key as a backup,
+        and restarts ${to}. Each app keeps its own network connection key.</p>
+      ${err && html`<p class="kerr" role="alert"><${Icon} name="alert" cls="ic-sm" />${err}</p>`}
+    </div>
+    <div class="sheet-f"><span class="end"><button class="btn ghost" onClick=${closeOverlay}>Cancel</button>
+      <button class="btn pri" data-autofocus disabled=${busy} onClick=${share}>${busy ? 'Switching…' : 'Use the same identity'}</button></span></div>
   <//>`;
 }
 

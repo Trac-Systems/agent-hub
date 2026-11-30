@@ -18,7 +18,9 @@ const DECLARED = {
       public: { address: 'trac1q8v4m3l0xz7kq2w9d6n5c4h8j0r3t7y2u6e5a9s4f1g3k8p0l2x7' }, canReveal: true },
     { id: 'peer', label: 'Peer identity', kind: 'network-identity', files: [`${dir}/store/keystore.json`, `${dir}/store/swarm.json`], available: true,
       lastBackupAt: new Date(now - 12 * DAY).toISOString(),
-      public: { publicKey: '3f9a1c7e5b2d8046f1a9c3e7b5d2f8a0c6e4b1d9f7a3c5e8b2d0f6a4c1e9b7d3', note: 'Other peers know this node by this key.' }, canReveal: false },
+      public: { publicKey: '3f9a1c7e5b2d8046f1a9c3e7b5d2f8a0c6e4b1d9f7a3c5e8b2d0f6a4c1e9b7d3', note: 'Other peers know this node by this key.' }, canReveal: false,
+      shareable: true, shareTargets: [{ appId: 'intercom-rocket', appName: 'Rocket', keyId: 'signing', keyLabel: 'Rocket identity', samePublicKey: false },
+        { appId: 'gator-social', appName: 'gator-social', keyId: 'signing', keyLabel: 'Identity', samePublicKey: true, status: 'shared with gator-social' }] },
   ],
   'intercom-dex': (dir, now) => [
     { id: 'wallet', label: 'Trading wallet', kind: 'trac-wallet', files: [`${dir}/wallet/keypair.json`], available: true,

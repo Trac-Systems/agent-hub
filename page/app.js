@@ -9,7 +9,7 @@ import { Home } from './components/home.js';
 import { AppView } from './components/app.js';
 import { Library, AddSource } from './components/library.js';
 import { Activity } from './components/activity.js';
-import { Keys, BackupSheet, RestoreSheet, RevealSheet } from './components/keys.js';
+import { Keys, BackupSheet, RestoreSheet, RevealSheet, ShareSheet } from './components/keys.js';
 import { Agents, SettingsView } from './components/agents.js';
 import { Palette } from './components/palette.js';
 import { InstallSheet, UpdateSheet } from './components/sheets.js';
@@ -34,6 +34,7 @@ function Overlay() {
   if (o.type === 'keys-backup') return html`<${BackupSheet} selection=${o.selection} requestId=${o.requestId} />`;
   if (o.type === 'keys-restore') return html`<${RestoreSheet} requestId=${o.requestId} />`;
   if (o.type === 'keys-reveal') return html`<${RevealSheet} appId=${o.appId} keyId=${o.keyId} />`;
+  if (o.type === 'keys-share') return html`<${ShareSheet} fromApp=${o.fromApp} fromKey=${o.fromKey} toApp=${o.toApp} toKey=${o.toKey} />`;
   if (o.type === 'source') return html`<div class="scrim" onClick=${closeOverlay}></div><${AddSource} onClose=${closeOverlay} />`;
   return null;
 }
