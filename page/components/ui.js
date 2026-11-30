@@ -59,7 +59,8 @@ export function TracMark({ cls = '' }) {
 }
 
 export function Glyph({ id, name, size = '' }) {
-  const icon = useStore((s) => s.icons?.[id]);
+  // Select the whole map: useStore keeps its first selector, and one Glyph is reused when the app page switches apps.
+  const icon = useStore((s) => s.icons)?.[id];
   if (icon) return html`<span class=${'glyph img ' + size} aria-hidden="true"><img src=${icon} alt="" draggable="false" /></span>`;
   const g = glyphOf(id, name);
   return html`<span class=${'glyph ' + size} style=${`--g:${g.color}`} aria-hidden="true">${g.letters}</span>`;
