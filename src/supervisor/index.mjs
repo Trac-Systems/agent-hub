@@ -9,6 +9,7 @@ import { capturedPath, tailLogs } from './logs.mjs';
 import { prepareCommand, runtimeVars } from './runtime.mjs';
 import { keeperPaths, launchKeeper, readKeeper } from './keeper.mjs';
 import { pidAlive } from '../daemon/instance.mjs';
+import { readJson } from '../state.mjs';
 
 const backoff = failures => Math.min(60_000, 1000 * 2 ** (failures - 1));
 const isContainer = entry => entry.manifest.runtime?.type === 'container';
@@ -24,8 +25,10 @@ export class Supervisor {
   #closing = new AbortController();
 
   constructor({ paths, getEntry, keychain, redactor, execute = run, fetch = globalThis.fetch,
-    log = () => {}, startTimeout = 120_000, stopTimeout = 45_000, pollInterval = 250, hubOrigin, exitWait = 5 * 60_000 }) {
-    Object.assign(this, { paths, getEntry, keychain, redactor, execute, fetch, log, startTimeout, stopTimeout, pollInterval, hubOrigin, exitWait });
+    log = () => {}, startTimeout = 120_000, stopTimeout = 45_000, pollInterval = 250, hubOrigin, exitWait = 5 * 60_000,
+    staleKeeperGrace = 10_000 }) {
+    Object.assign(this, { paths, getEntry, keychain, redactor, execute, fetch, log, startTimeout, stopTimeout, pollInterval, hubOrigin, exitWait,
+      staleKeeperGrace });
   }
 
   #entry(id) {
@@ -202,8 +205,19 @@ export class Supervisor {
       // still on its way out: an app can report stopped and then take minutes to flush its data and exit. Wait for it.
       if (keeper && (keeper.exit || keeper.identity !== keeperIdentity(entry))) {
         const gone = Date.now() + this.exitWait;
+        let appGoneSince = null, ended = false;
         while (readKeeper(keeperFiles)?.keeperPid === keeper.keeperPid && Date.now() < gone) {
           this.#closing.signal.throwIfAborted();
+          // A keeper whose app already exited has nothing left to protect. If it lingers past a short grace,
+          // end it instead of holding the new version back for the whole wait (11-30: a 6-minute Gator outage).
+          const recorded = readJson(keeperFiles.state, null);
+          const appGone = recorded?.keeperPid === keeper.keeperPid && (recorded.exit || (recorded.pid && !pidAlive(recorded.pid)));
+          if (appGone) appGoneSince ??= Date.now();
+          if (appGone && !ended && Date.now() - appGoneSince >= this.staleKeeperGrace) {
+            ended = true;
+            try { process.kill(keeper.keeperPid, 'SIGTERM'); } catch {}
+            this.log(`${manifest.name}: ended a previous keeper that outlived its app.`);
+          }
           await delay(Math.min(this.pollInterval * 2, Math.max(1, gone - Date.now())), undefined, { signal: this.#closing.signal });
         }
         keeper = readKeeper(keeperFiles);

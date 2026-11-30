@@ -375,3 +375,30 @@ test('a status or health command that times out while a busy app starts is retri
   slow = 0;
   await supervisor.stop(installed);
 });
+
+test('a previous keeper that outlives its exited app is ended after a short grace instead of blocking the start', { timeout: 20_000 }, async t => {
+  const { home, paths, cleanup } = await temporary(t);
+  const installed = entry(home);
+  const supervisor = new Supervisor({
+    paths, getEntry: () => installed, keychain: { get: async () => undefined }, redactor: createRedactor(), pollInterval: 30,
+    staleKeeperGrace: 300,
+  });
+  cleanup.push(() => runFixtureApp('stop', installed.data), () => supervisor.close());
+  // The previous version's keeper recorded its app's exit but its own process stays up (it would for a minute).
+  const { spawn } = await import('node:child_process');
+  const { mkdirSync, writeFileSync } = await import('node:fs');
+  const old = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' });
+  t.after(() => old.kill());
+  const exited = once(old, 'exit');
+  mkdirSync(paths.keepers, { recursive: true });
+  writeFileSync(join(paths.keepers, installed.manifest.id + '.pid'), String(old.pid));
+  writeFileSync(join(paths.keepers, installed.manifest.id + '.json'), JSON.stringify({
+    keeperPid: old.pid, pid: 2 ** 22 + 7, identity: 'previous-version', token: 'old', exit: { code: 0, signal: null } }));
+  const started = Date.now();
+  const status = await supervisor.start(installed.manifest.id);
+  assert.equal(status.running, true);
+  assert.ok(Date.now() - started < 10_000, 'the start did not wait for the whole exit wait');
+  const [, signal] = await exited;
+  assert.equal(signal, 'SIGTERM');
+  await supervisor.stop(installed);
+});
