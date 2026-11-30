@@ -71,6 +71,17 @@ export function containerCommand(entry, { argv, env }, interactive) {
     ...Object.entries(env).flatMap(([key, value]) => ['--env', key + '=' + value]), '--', containerName(entry), ...argv]);
 }
 
+export async function containerKeyCommand(entry, paths, data, argv, secrets, execute) {
+  const source = await mountSource({ ...entry, data }, paths);
+  await imageVolumes(entry, execute);
+  const prepared = engineCommand(entry, ['container', 'run', '--rm', '--pull=never', '--network', 'none',
+    '--security-opt', 'no-new-privileges', '--read-only',
+    '--mount', 'type=bind,src=' + source + ',dst=' + dataTarget(entry) + ',readonly',
+    ...Object.keys(secrets).flatMap(name => ['--env', name]),
+    '--entrypoint=' + argv[0], imageReference(entry), ...argv.slice(1)]);
+  return { ...prepared, env: { ...prepared.env, ...secrets } };
+}
+
 async function imageVolumes(entry, execute) {
   const result = await invoke(entry, ['image', 'inspect', '--format', '{{json .Config.Volumes}}',
     imageReference(entry)], execute);

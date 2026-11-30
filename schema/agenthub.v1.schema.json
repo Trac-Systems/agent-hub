@@ -281,6 +281,27 @@
         }
       ]
     },
+    "keys": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "kind", "files"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+          "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "kind": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "files": {
+            "type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1, "maxLength": 512 }
+          },
+          "public": { "$ref": "#/$defs/keyCommand" },
+          "check": { "$ref": "#/$defs/keyCommand" },
+          "reveal": { "$ref": "#/$defs/keyCommand" }
+        }
+      }
+    },
     "paths": {
       "type": "object",
       "properties": {
@@ -799,6 +820,19 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*[A-Za-z0-9_-]$|^[A-Za-z0-9_]$",
       "maxLength": 255
+    },
+    "keyCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["argv", "json"],
+      "properties": {
+        "json": { "const": true },
+        "argv": {
+          "type": "array", "minItems": 1, "maxItems": 32,
+          "prefixItems": [{ "type": "string", "minLength": 1, "maxLength": 4096 }],
+          "items": { "type": "string", "maxLength": 4096 }
+        }
+      }
     },
     "argv": {
       "type": "array",

@@ -31,10 +31,27 @@ async function call(method, path, body) {
   return data;
 }
 
+// POST that answers with a file (Keys backup): returns the bytes and the attachment's file name.
+async function download(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'X-Hub-Token': token(), 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let data = null;
+    try { data = await res.json(); } catch { /* empty */ }
+    throw new ApiError(res.status, data);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1];
+  return { blob: await res.blob(), filename: name || 'agenthub-keys.akb' };
+}
+
 export const api = {
   get: (p) => call('GET', p),
   post: (p, b = {}) => call('POST', p, b),
   del: (p) => call('DELETE', p),
+  download,
 };
 
 // Server-sent events. EventSource cannot send headers, so the token goes in the query for this one route.

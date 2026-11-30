@@ -6,6 +6,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
 import { WEATHER_APP } from './weather-station.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -21,6 +23,7 @@ await new Promise((r) => srv.stdout.once('data', r));
 const browser = await chromium.launch({ executablePath: process.env.PW_CHROME, headless: true });
 const errors = [];
 const step = (s) => console.log('·', s);
+const tmp = await mkdtemp(path.join(os.tmpdir(), 'agenthub-flow-keys-'));
 try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
@@ -249,6 +252,101 @@ try {
   }));
   assert.deepEqual({ sized: fill.sized, scrolls: fill.scrolls }, { sized: false, scrolls: false });
   assert.ok(fill.view - fill.bottom < 40, `fill frame ends ${fill.view - fill.bottom}px above the viewport bottom`);
+
+  step('Keys: the collapsed menu still reaches Keys, and its pip shows a waiting agent request');
+  await pg.goto(`${BASE}/#/`);
+  await pg.waitForSelector('.shell.collapsed');
+  assert.match(await pg.locator('.khint').innerText(), /Gator has keys that were never backed up/);
+  const keysNav = pg.locator('.side a.nav[title="Keys"]');
+  assert.equal(await keysNav.locator('.name').isVisible(), false);
+  assert.equal(await keysNav.locator('.nav-pip').isVisible(), true);
+  await keysNav.click();
+  await pg.waitForSelector('#h-keys');
+  assert.equal(await keysNav.getAttribute('aria-current'), 'page');
+  const gator = pg.locator('.kcard', { has: pg.locator('h2', { hasText: 'Gator' }) });
+  await gator.locator('.krow', { hasText: 'Trac wallet' }).getByText('Never backed up').waitFor();
+  assert.equal(await pg.locator('.kcard', { hasText: 'Not declared yet' }).locator('.kpath code').first().innerText(), '/Users/you/.weather-station');
+
+  step('Keys: dismiss an agent request');
+  assert.ok((await mockPost('/api/dev/keys', { action: 'restore' })).ok);
+  const restoreAsk = pg.locator('.strip.kreq', { hasText: 'restore keys from a backup' });
+  await restoreAsk.getByRole('button', { name: 'Dismiss' }).click();
+  await restoreAsk.waitFor({ state: 'detached' });
+  assert.equal(await pg.locator('.strip.kreq').count(), 1);
+
+  step('Keys: continue the agent request; the passphrase rules hold; the backup downloads');
+  await pg.locator('.strip.kreq', { hasText: "back up Gator's keys" }).getByRole('button', { name: 'Continue' }).click();
+  const sheet = pg.locator('.sheet.keys-sheet');
+  await sheet.getByRole('heading', { name: 'Back up Gator' }).waitFor();
+  assert.equal(await sheet.locator('.kinc li').count(), 2);
+  await sheet.getByText('Without this passphrase the backup cannot be opened. AgentHub cannot recover it.').waitFor();
+  const download = sheet.getByRole('button', { name: 'Download backup' });
+  await sheet.getByLabel('Passphrase', { exact: true }).fill('too short');
+  await sheet.getByLabel('Passphrase again').fill('too short');
+  assert.equal(await download.isDisabled(), true, '9 characters must not be enough');
+  await sheet.getByLabel('Passphrase', { exact: true }).fill('maple orbit 7 harbor');
+  await sheet.getByLabel('Passphrase again').fill('maple orbit 7 harbr');
+  await sheet.getByText('The two passphrases are not the same.').waitFor();
+  assert.equal(await download.isDisabled(), true);
+  await sheet.getByLabel('Passphrase again').fill('maple orbit 7 harbor');
+  const [one] = await Promise.all([pg.waitForEvent('download'), download.click()]);
+  assert.match(one.suggestedFilename(), /^agenthub-keys-\d{8}T\d{6}Z\.akb$/);
+  await sheet.getByText('Backup saved').waitFor();
+  assert.equal(await sheet.locator('input[type=password]').count(), 0, 'passphrase fields gone after saving');
+  await sheet.getByRole('button', { name: 'Done' }).click();
+  await sheet.waitFor({ state: 'detached' });
+  await pg.locator('.strip.kreq').waitFor({ state: 'detached' });
+  await gator.locator('.krow', { hasText: 'Trac wallet' }).getByText('Backed up just now').waitFor();
+  assert.equal(await keysNav.locator('.nav-pip').count(), 0);
+
+  step('Keys: back up all keys, then restore: wrong passphrase, preview, confirm, result');
+  await pg.getByRole('button', { name: 'Back up all keys' }).click();
+  await sheet.getByLabel('Passphrase', { exact: true }).fill('maple orbit 7 harbor');
+  await sheet.getByLabel('Passphrase again').fill('maple orbit 7 harbor');
+  const [all] = await Promise.all([pg.waitForEvent('download'), sheet.getByRole('button', { name: 'Download backup' }).click()]);
+  const akb = path.join(tmp, all.suggestedFilename());
+  await all.saveAs(akb);
+  assert.ok((await readFile(akb)).length > 0);
+  await sheet.getByRole('button', { name: 'Done' }).click();
+  await pg.goto(`${BASE}/#/`);
+  await pg.waitForSelector('.hgrid');
+  assert.equal(await pg.locator('.khint').count(), 0, 'no hint once every key is backed up');
+  await pg.goto(`${BASE}/#/keys`);
+  await pg.getByRole('button', { name: 'Restore from backup' }).click();
+  await sheet.locator('.kfile input').setInputFiles(akb);
+  await sheet.getByLabel('Passphrase', { exact: true }).fill('not the passphrase');
+  await sheet.getByRole('button', { name: 'Open backup' }).click();
+  await sheet.getByText('AgentHub could not open this backup. Check the file and the passphrase.').waitFor();
+  await sheet.getByLabel('Passphrase', { exact: true }).fill('maple orbit 7 harbor');
+  await sheet.getByRole('button', { name: 'Open backup' }).click();
+  await sheet.locator('table.kprev').waitFor();
+  const rows = await sheet.locator('table.kprev tbody tr').evaluateAll((trs) => trs.map((tr) => [tr.querySelector('b').textContent, tr.querySelector('.chip').textContent]));
+  assert.deepEqual(rows, [['Trac wallet', 'Same'], ['Peer identity', 'Different'], ['Trading wallet', 'Same'], ['USDC wallet', 'New']]);
+  assert.match(await sheet.locator('.kconfirm').innerText(), /^Gator and DEX will restart\. Your current keys are saved to the archive first\.$/);
+  await sheet.getByRole('button', { name: 'Restore keys' }).click();
+  await sheet.getByText('Keys restored').waitFor();
+  assert.deepEqual(await sheet.locator('table.kprev .chip').allInnerTexts(), ['Unchanged', 'Restored', 'Unchanged', 'Restored']);
+  assert.match(await sheet.locator('.kpath code').first().innerText(), /data-archive\/intercom-gator-keys-/);
+  await sheet.getByRole('button', { name: 'Done' }).click();
+  await sheet.waitFor({ state: 'detached' });
+  await pg.locator('.kar', { hasText: 'DEX' }).getByText('Replaced keys').waitFor();
+  await pg.locator('.krow', { hasText: 'USDC wallet' }).getByText(/0x7A3f9C/).waitFor();
+
+  step('Keys: reveal needs an explicit confirm, and the secret is gone after closing');
+  await pg.getByRole('button', { name: "Reveal Gator's Trac wallet" }).click();
+  await sheet.getByRole('heading', { name: 'Reveal Trac wallet' }).waitFor();
+  assert.equal(await sheet.locator('.ksecret').count(), 0, 'secret shown before the confirm click');
+  await sheet.getByRole('button', { name: 'Yes, show the secret' }).click();
+  const secret = await sheet.locator('.ksecret code').innerText();
+  assert.ok(secret.split(' ').length >= 12, 'secret shown: ' + secret);
+  await sheet.getByRole('button', { name: 'Hide and close' }).click();
+  await sheet.waitFor({ state: 'detached' });
+  assert.equal(await pg.evaluate((s) => document.documentElement.outerHTML.includes(s), secret), false);
+  await pg.getByRole('button', { name: "Reveal Gator's Trac wallet" }).click();
+  assert.equal(await sheet.locator('.ksecret').count(), 0, 'secret kept after closing');
+  await pg.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'detached' });
+
   await pg.getByRole('button', { name: 'Expand menu' }).click();
   await pg.waitForSelector('.shell:not(.collapsed)');
 
@@ -259,6 +357,7 @@ try {
 } finally {
   await browser.close();
   srv.kill();
+  await rm(tmp, { recursive: true, force: true });
 }
 if (errors.length) { console.error('Page errors:\n' + errors.join('\n')); process.exit(1); }
 console.log('all flows ok');

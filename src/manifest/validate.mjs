@@ -3,6 +3,7 @@ import { checkExpectSyntax } from './expand.mjs';
 import { networkHost, networkJsonPath, releaseNetworkPath } from './network.mjs';
 import { validRange } from './semver.mjs';
 import { pythonRange } from './python-range.mjs';
+import { keyPathTemplate } from './key-path.mjs';
 
 const schemas = new Map([
   [1, JSON.parse(readFileSync(new URL('../../schema/agenthub.v1.schema.json', import.meta.url)))],
@@ -80,12 +81,36 @@ function placeholders(value, path, errors, runtime) {
     const allowed = new Set(['app', 'data', 'config', 'node']);
     if (path.startsWith('manifest.paths.')) allowed.add('home');
     else if (runtime === 'binary' || runtime === 'python') allowed.add(runtime);
+    if (/^manifest\.keys\[\d+\]\.check\.argv\[/.test(path)) allowed.add('keyFile');
     for (const [token, name] of value.matchAll(/\{([A-Za-z_][\w.-]*)\}/g)) {
       if (!allowed.has(name)) errors.push(path + ' contains an unsupported placeholder ' + token + '.');
     }
   } else if (value && typeof value === 'object') {
     for (const [key, item] of Object.entries(value)) {
       placeholders(item, Array.isArray(value) ? path + '[' + key + ']' : path + '.' + key, errors, runtime);
+    }
+  }
+}
+
+function validateKeys(manifest, runtime, errors) {
+  if (!Array.isArray(manifest.keys)) return;
+  const ids = new Set();
+  for (const [index, key] of manifest.keys.entries()) {
+    if (!isObject(key)) continue;
+    const path = `manifest.keys[${index}]`;
+    if (ids.has(key.id)) errors.push(path + '.id must be unique.');
+    ids.add(key.id);
+    if (Array.isArray(key.files)) for (const [i, file] of key.files.entries()) {
+      if (typeof file === 'string' && (!keyPathTemplate(file) || (file === '{config}' && !manifest.paths?.config))) {
+        errors.push(`${path}.files[${i}] must name a file or directory inside {data} without traversal.`);
+      }
+    }
+    for (const name of ['public', 'check', 'reveal']) {
+      const argv = key[name]?.argv;
+      placeholders(argv, path + '.' + name + '.argv', errors, runtime);
+      if (name === 'check' && Array.isArray(argv) && !argv.some(arg => typeof arg === 'string' && arg.includes('{keyFile}'))) {
+        errors.push(path + '.check.argv must include {keyFile}.');
+      }
     }
   }
 }
@@ -105,6 +130,7 @@ export function validateManifest(manifest, options = {}) {
       if (PLACEHOLDER_FIELDS.has(field)) placeholders(value, 'manifest.' + field, errors, runtime);
       if (field === 'install') placeholders(value?.checks, 'manifest.install.checks', errors, runtime);
     }
+    validateKeys(manifest, runtime, errors);
     for (const [field, range] of [['runtime.node', manifest.runtime?.node], ['compat.hub', manifest.compat?.hub],
       ['compatibility.agentHub', manifest.compatibility?.agentHub]]) {
       if (range !== undefined && !validRange(range)) errors.push('manifest.' + field + ' must be a valid version range.');

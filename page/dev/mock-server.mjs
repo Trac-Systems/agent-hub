@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeFixtures, stagingFor } from './fixtures.mjs';
 import { WEATHER_APP, setStationState, weatherCall, weatherDetail, weatherSummary } from './weather-station.mjs';
+import { makeKeys, keysRoute, addRequest } from './keys-mock.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -34,6 +35,7 @@ const MIME = {
 };
 
 const db = makeFixtures(Date.now(), { fresh: FRESH });
+const keys = makeKeys({ fresh: FRESH });
 const AGENTS = db.agents.length ? db.agents : [{ name: 'Claude Code', kind: 'terminal', tools: 31, connectedAt: new Date().toISOString() }];
 const clients = new Set();
 
@@ -322,6 +324,19 @@ async function api(req, res, url) {
     ]);
   }
 
+  if (p === '/api/keys' || p.startsWith('/api/keys/')) {
+    const out = keysRoute(keys, {
+      method, path: p, body: method === 'POST' ? await readBody(req) : {}, apps: db.apps, details: db.details,
+      changed: () => emit('keys', {}), log: (text) => logActivity({ appId: null, kind: 'user', text }),
+    });
+    if (out.file) {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': out.file.bytes.length, 'cache-control': 'no-store',
+        'content-disposition': `attachment; filename="${out.file.filename}"` });
+      return res.end(out.file.bytes);
+    }
+    return json(res, out.status, out.body);
+  }
+
   if (p === '/api/approvals' && method === 'GET') return json(res, 200, db.approvals);
   if ((r = m(/^\/api\/approvals\/([\w-]+)$/)) && method === 'POST') {
     const a = db.approvals.find((x) => x.id === r[1]);
@@ -354,6 +369,16 @@ async function api(req, res, url) {
     } else db.agents = [];
     pushState();
     return json(res, 200, { ok: true });
+  }
+  // { action: 'backup'|'restore', selection? } queues an agent request for the Keys page; { clear: true } drops them all;
+  // { reset: true } puts the fixture keys, archives and the one pending request back.
+  if (p === '/api/dev/keys' && method === 'POST') {
+    const body = await readBody(req);
+    if (body.reset) Object.assign(keys, makeKeys({ fresh: FRESH }));
+    if (body.clear) keys.requests = [];
+    const made = body.action ? addRequest(keys, body) : null;
+    emit('keys', {});
+    return json(res, 200, { ok: true, id: made?.id });
   }
   if ((r = m(/^\/api\/dev\/stage\/([\w-]+)$/)) && method === 'POST') {
     const item = db.library.find((l) => l.id === r[1]);

@@ -7,7 +7,8 @@ import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import { WEATHER_APP } from './weather-station.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -35,6 +36,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const A = 'http://127.0.0.1:4417';
 const F = 'http://127.0.0.1:4418';
 const H = 'http://127.0.0.1:4420'; // own server for the agent hand-off shots, so their inbox and activity stay out of the others
+const K = 'http://127.0.0.1:4421'; // own server for Keys: backups and restores change its state; each shot resets it
 const api = (base, p, body = {}) => fetch(base + p, { method: 'POST', headers: { 'X-Hub-Token': 'shot', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
 const stationRoute = '#/app/' + WEATHER_APP.id;
 const setStation = body => api(A, '/api/dev/weather-station', body);
@@ -48,6 +50,56 @@ const pending = async () => {
     await api(H, '/api/inbox', { text, appId });
   }
 };
+
+// Keys: a fresh key state per shot, a real (mock) backup file for the restore shots, typed passphrases.
+const resetKeys = () => api(K, '/api/dev/keys', { reset: true });
+const PASS = 'maple orbit 7 harbor';
+let tmp;
+async function backupFile() {
+  const res = await fetch(K + '/api/keys/backup', { method: 'POST', headers: { 'X-Hub-Token': 'shot', 'content-type': 'application/json' }, body: JSON.stringify({ passphrase: PASS }) });
+  tmp ??= await mkdtemp(path.join(os.tmpdir(), 'agenthub-keys-shots-'));
+  const file = path.join(tmp, /filename="([^"]+)"/.exec(res.headers.get('content-disposition'))[1]);
+  await writeFile(file, Buffer.from(await res.arrayBuffer()));
+  return file;
+}
+const typeBackup = async (pg) => {
+  await pg.getByRole('button', { name: 'Back up all keys' }).click();
+  await pg.getByLabel('Passphrase', { exact: true }).fill(PASS);
+  await pg.getByLabel('Passphrase again').fill(PASS);
+};
+const restorePreview = async (pg) => {
+  const file = await backupFile();
+  await pg.getByRole('button', { name: 'Restore from backup' }).click();
+  await pg.locator('.kfile input').setInputFiles(file);
+  await pg.getByLabel('Passphrase', { exact: true }).fill(PASS);
+  await pg.getByRole('button', { name: 'Open backup' }).click();
+  await pg.waitForSelector('table.kprev');
+};
+const keysShots = [
+  { name: '40-keys', url: '#/keys' },
+  { name: '40b-keys-full', url: '#/keys', height: 1640 },
+  { name: '40c-keys-390', url: '#/keys', width: 390, height: 844 },
+  { name: '40d-keys-390-full', url: '#/keys', width: 390, height: 3100 },
+  { name: '40e-keys-menu-collapsed', url: '#/keys', collapsed: true },
+  { name: '40f-keys-value-expanded', url: '#/keys', after: (pg) => pg.getByRole('button', { name: 'Show full address' }).first().click() },
+  { name: '41-keys-backup', url: '#/keys', after: typeBackup },
+  { name: '41b-keys-backup-390', url: '#/keys', width: 390, height: 844, after: typeBackup },
+  { name: '41c-keys-backup-mismatch', url: '#/keys', after: async (pg) => { await typeBackup(pg); await pg.getByLabel('Passphrase again').fill('maple orbit'); } },
+  { name: '41d-keys-backup-saved', url: '#/keys', after: async (pg) => { await typeBackup(pg); await pg.getByRole('button', { name: 'Download backup' }).click(); await pg.waitForSelector('text=Backup saved'); } },
+  { name: '41e-keys-agent-request', url: '#/keys', after: (pg) => pg.getByRole('button', { name: 'Continue' }).click() },
+  { name: '42-keys-restore-pick', url: '#/keys', after: (pg) => pg.getByRole('button', { name: 'Restore from backup' }).click() },
+  { name: '42b-keys-restore-preview', url: '#/keys', after: restorePreview },
+  { name: '42c-keys-restore-preview-390', url: '#/keys', width: 390, height: 844, after: restorePreview },
+  { name: '42d-keys-restore-done', url: '#/keys', after: async (pg) => { await restorePreview(pg); await pg.getByRole('button', { name: 'Restore keys' }).click(); await pg.waitForSelector('text=Keys restored'); } },
+  { name: '43-keys-reveal-confirm', url: '#/keys', after: (pg) => pg.getByRole('button', { name: /^Reveal / }).click() },
+  { name: '43b-keys-reveal-shown', url: '#/keys', after: async (pg) => { await pg.getByRole('button', { name: /^Reveal / }).click(); await pg.getByRole('button', { name: 'Yes, show the secret' }).click(); await pg.waitForSelector('.ksecret'); } },
+  { name: '43c-keys-reveal-shown-390', url: '#/keys', width: 390, height: 844, after: async (pg) => { await pg.getByRole('button', { name: /^Reveal / }).click(); await pg.getByRole('button', { name: 'Yes, show the secret' }).click(); await pg.waitForSelector('.ksecret'); } },
+  { name: '44-keys-home-hint', url: '#/', height: 1200 },
+  { name: '44b-keys-home-hint-390', url: '#/', width: 390, height: 2400 },
+  { name: '44c-keys-gator-overview-hint', url: '#/app/intercom-gator', height: 1300 },
+  { name: '44d-keys-gator-settings', url: '#/app/intercom-gator/settings' },
+  { name: '44e-keys-reset-settings-undeclared', url: '#/app/reset/settings' },
+].map((s) => ({ ...s, base: K, before: resetKeys }));
 
 const shots = [
   { name: '01-home-overview', url: '#/' },
@@ -99,6 +151,7 @@ const shots = [
   { name: '30b-dex-dashboard-fill-collapsed', url: '#/app/intercom-dex/dashboard', collapsed: true },
   { name: '30c-dex-dashboard-fill-1024', url: '#/app/intercom-dex/dashboard', width: 1024 },
   { name: '30d-dex-dashboard-fill-768', url: '#/app/intercom-dex/dashboard', width: 768 },
+  ...keysShots,
 ];
 
 const SENSOR_STATES = [
@@ -180,6 +233,7 @@ try {
   await server(4417);
   await server(4418, ['--fresh']);
   await server(4420);
+  await server(4421);
   for (const theme of ['dark', 'light']) {
     for (const s of shots) {
       if (only && !s.name.includes(only)) continue;
@@ -205,6 +259,7 @@ try {
 } finally {
   for (const server of servers) server.kill();
   await browser.close();
+  if (tmp) await rm(tmp, { recursive: true, force: true });
 }
 if (errors.length) { console.log('Console errors:\n' + errors.join('\n')); process.exitCode = 1; }
 else console.log('ok');

@@ -53,8 +53,12 @@ export async function createArchive(paths, prefix, now, create) {
 export async function archiveEntries(paths) {
   const root = await archiveRoot(paths);
   if (!root) return [];
-  return (await readdir(root, { withFileTypes: true })).flatMap(entry => {
-    const match = entry.isDirectory() && /^([a-z0-9-]{2,40})-(\d{8}T\d{6}Z)$/.exec(entry.name);
-    return match ? [{ appId: match[1], stamp: match[2], path: join(root, entry.name) }] : [];
+  const entries = await readdir(root, { withFileTypes: true });
+  const markers = new Set(entries.filter(entry => entry.isFile() && entry.name.endsWith('.keys')).map(entry => entry.name));
+  return entries.flatMap(entry => {
+    const keyArchive = markers.has(entry.name + '.keys');
+    const match = entry.isDirectory() && (keyArchive ? /^([a-z0-9-]{2,40})-keys-(\d{8}T\d{6}Z)$/
+      : /^([a-z0-9-]{2,40})-(\d{8}T\d{6}Z)$/).exec(entry.name);
+    return match ? [{ appId: match[1], stamp: match[2], path: join(root, entry.name), keyArchive }] : [];
   }).sort((a, b) => b.stamp.localeCompare(a.stamp));
 }

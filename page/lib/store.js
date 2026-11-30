@@ -7,6 +7,7 @@ let state = {
   library: null,
   updates: [],
   approvals: [],
+  keys: null, // GET /api/keys: apps with their keys, archives, agent requests (never secrets)
   inbox: [], // GET /api/inbox: requests waiting for an agent
   connect: [], // GET /api/connect: one connect command per agent
   handoff: null, // { line }: the "no agent connected" sheet with the line to paste

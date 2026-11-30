@@ -132,6 +132,17 @@ test('real daemon flows in Chrome Headless Shell', { skip, timeout: 45_000 }, as
     return rows.length > 0 && rows.every(row => row.classList.contains('money'));
   });
 
+  // Keys against the real API: an app without declarations shows its data folder; an agent's request shows and is dismissed.
+  assert.match((await agentTool(agent, 'keys_backup', {})).message, /Keys/);
+  await tab.locator('.side a.nav[title="Keys"]').click();
+  await tab.waitForSelector('#h-keys');
+  const undeclared = tab.locator('.kcard').filter({ hasText: 'Not declared yet' });
+  await undeclared.getByText(page.echo.data, { exact: true }).waitFor();
+  const asked = tab.locator('.strip.kreq').filter({ hasText: 'Your agent asked to back up all keys' });
+  await asked.getByRole('button', { name: 'Dismiss' }).click();
+  await asked.waitFor({ state: 'detached' });
+  assert.deepEqual((await ok(page, '/api/keys')).requests, []);
+
   await tab.locator('.side').getByText('Settings', { exact: true }).click();
   await tab.locator('.seg').getByText('Light').click();
   assert.equal(await tab.evaluate(() => document.documentElement.dataset.theme), 'light');

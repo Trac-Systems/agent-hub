@@ -16,8 +16,9 @@ export function Sidebar() {
   const agents = hub?.agents || [];
   const cur = (name, id) => (route.name === name && (!id || route.params.id === id) ? 'page' : undefined);
 
-  const nav = (name, icon, label, href) => html`<a class="nav" href=${href} aria-current=${cur(name)} title=${label}>
-    <${Icon} name=${icon} /><span class="name">${label}</span></a>`;
+  const keyRequests = useStore((s) => s.keys?.requests?.length || 0);
+  const nav = (name, icon, label, href, end) => html`<a class="nav" href=${href} aria-current=${cur(name)} title=${label}>
+    ${end ? html`<span class="nav-g"><${Icon} name=${icon} /><span class="nav-pip" aria-hidden="true"></span></span>` : html`<${Icon} name=${icon} />`}<span class="name">${label}</span>${end && html`<span class="end">${end}</span>`}</a>`;
 
   return html`<nav class="side" id="side-menu" aria-label="Main">
     <div class="brand-row">
@@ -31,6 +32,7 @@ export function Sidebar() {
     ${nav('home', 'home', 'Home', hrefFor.home())}
     ${nav('library', 'library', 'Library', hrefFor.library())}
     ${nav('activity', 'activity', 'Activity', hrefFor.activity())}
+    ${nav('keys', 'key', 'Keys', hrefFor.keys(), keyRequests > 0 && html`<span class="count" title="Your agent is waiting for you here">${keyRequests}</span>`)}
 
     ${apps.length > 0 && html`<div class="nav-label">Apps<a href="#/library" title="Add an app" aria-label="Add an app">+</a></div>
       <div class="sep-line"></div>`}

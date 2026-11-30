@@ -31,6 +31,8 @@ export function manifestCommands(manifest) {
     ['mcp', manifest.mcp?.argv],
     ['dashboard.ticket', manifest.dashboard?.ticket],
     ...(manifest.install?.checks ?? []).map((cmd, i) => ['install.checks[' + i + ']', cmd.argv]),
+    ...(manifest.keys ?? []).flatMap((key, i) => ['public', 'check', 'reveal']
+      .map(name => ['keys[' + i + '].' + name, key[name]?.argv])),
   ];
 }
 

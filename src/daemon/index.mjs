@@ -18,6 +18,9 @@ import { listenPage } from '../page/server.mjs';
 import { createPageEvents } from '../page/events.mjs';
 import { createApprovals } from '../page/approvals.mjs';
 import { createInbox } from '../page/inbox.mjs';
+import { createKeyRequests } from '../page/key-requests.mjs';
+import { KeysService } from '../keys/index.mjs';
+import { KeysError } from '../keys/error.mjs';
 import { createPageInstalls } from '../page/installs.mjs';
 import { createPageApi } from '../page/api.mjs';
 import { hidePrivateLinks } from '../secrets/public-data.mjs';
@@ -42,10 +45,13 @@ export async function startDaemon({
   }
 
   let server, gateway, supervisor, watcher, install, updateSchedule, closing, starting;
-  let page, events, approvals, hubUpdater, handoff, ready, pagePublished = false;
+  let page, events, approvals, keys, hubUpdater, handoff, ready, pagePublished = false;
   const peers = new Set();
   const agents = new Map();
   const mutations = new Set();
+  const appWork = new Map();
+  const keyMaintenance = new Set();
+  const deferredMcp = new Map();
   let gatingWork = 0, epoch = 0;
   const stopSignals = ['SIGTERM', 'SIGINT'];
   const shutdown = () => { void close().catch(error => log(error.message)); };
@@ -63,6 +69,7 @@ export async function startDaemon({
       for (const peer of peers) peer.close();
       try {
         await Promise.allSettled([...mutations]);
+        keys?.close();
         const results = await Promise.allSettled([
           gateway?.close(), supervisor?.close(), starting, Promise.resolve().then(() => install?.close?.()),
         ]);
@@ -89,12 +96,25 @@ export async function startDaemon({
     return mutation.finally(() => mutations.delete(mutation));
   }
 
-  async function runAppWork(entry, operation) {
-    if (!entry?.manifest.update?.whenIdle) return operation();
-    epoch++;
-    gatingWork++;
-    try { return await operation(); }
-    finally { gatingWork--; }
+  function runAppWork(entry, operation) {
+    if (!entry) return operation();
+    const { id, update } = entry.manifest;
+    if (keyMaintenance.has(id)) throw new Error('A Keys operation is in progress for this app.');
+    appWork.set(id, (appWork.get(id) ?? 0) + 1);
+    if (update?.whenIdle) {
+      epoch++;
+      gatingWork++;
+    }
+    // Start the operation now so supervisor.isStarting observes it within the same turn.
+    return (async () => {
+      try { return await operation(); }
+      finally {
+        const count = appWork.get(id) - 1;
+        if (count) appWork.set(id, count);
+        else appWork.delete(id);
+        if (update?.whenIdle) gatingWork--;
+      }
+    })();
   }
 
   try {
@@ -137,10 +157,48 @@ export async function startDaemon({
       },
     });
     install = await installFactory({ paths, state, activity, supervisor, hubUpdater, now: Date.now });
+    async function reconcileApps() {
+      const { apps } = state.read();
+      for (const [id, installedApp] of deferredMcp) {
+        const entry = apps[id];
+        if (entry?.app !== installedApp || (await supervisor.status(id).catch(() => ({}))).running) deferredMcp.delete(id);
+      }
+      const enabled = Object.fromEntries(Object.entries(apps).map(([id, entry]) => [id,
+        keyMaintenance.has(id) || deferredMcp.has(id) ? { ...entry, settings: { ...entry.settings, enabled: false } } : entry]));
+      await gateway.reconcile(enabled);
+    }
+    const keyRequests = createKeyRequests(() => emit('keys', {}));
+    keys = new KeysService({
+      paths, state, supervisor, keychain, redactor,
+      stable: operation => install?.withInstalledApps ? install.withInstalledApps(operation) : Promise.resolve().then(operation),
+      async withAppMaintenance(ids, operation) {
+        if (ids.some(id => appWork.has(id) || supervisor.isStarting(id))) {
+          throw new KeysError('Wait for the app’s current work to finish, then preview the backup again.');
+        }
+        for (const id of ids) keyMaintenance.add(id);
+        let resume;
+        try {
+          resume = await supervisor.pauseRestarts(ids);
+          await reconcileApps();
+          return await operation();
+        } finally {
+          try {
+            // A tool server that starts the app must wait until a stopped app is started.
+            for (const id of ids) {
+              const entry = getEntry(id);
+              if (entry?.manifest.mcp?.startsApp) deferredMcp.set(id, entry.app);
+              keyMaintenance.delete(id);
+            }
+            await reconcileApps();
+          } catch { log('Could not reconnect app tools after key restore.'); }
+          finally { resume?.(); }
+        }
+      },
+    });
     const synchronize = async () => {
       // The install service selects the release in state before its startup and health checks finish.
       if (closing || mutations.size) return;
-      try { await gateway.reconcile(state.read().apps); }
+      try { await reconcileApps(); }
       catch (error) { log('Could not refresh the app list. ' + error.message); }
       events.changed();
     };
@@ -150,12 +208,13 @@ export async function startDaemon({
       supervisor, gateway, activity, state, install: () => install,
       hubUpdateStatus: () => hubUpdater.status,
       agents: () => [...agents.values()].map(({ name, version, pid }) => ({ name, version, pid })),
-      readInbox: inbox.read, takeInbox: inbox.take, onChange: synchronize, runMutation, pageInstalls,
+      readInbox: inbox.read, takeInbox: inbox.take, onChange: synchronize, runMutation, pageInstalls, keys, keyRequests, runAppWork,
     });
     page.setHandler(createPageApi({
       state, supervisor, gateway, keychain, activity, install, installs: pageInstalls, inbox, approvals, events,
       hubUpdateStatus: () => hubUpdater.status,
       agents: () => [...agents.values()], synchronize, runAppWork, redact: redactPage, log, fetch: pageOptions.fetch,
+      keys, keyRequests, runMutation,
     }));
     pagePublished = true;
     const tokenFile = paths.pageToken + '.' + randomUUID() + '.tmp';
@@ -204,7 +263,10 @@ export async function startDaemon({
               return redactor.json({ running: true, pid: process.pid, version, ...await tools.status() });
             case 'daemon/stop':
               if (session.role !== 'cli') throw new RpcError(-32601, 'Use agent-hub stop.');
-              if (params.all === true) await runMutation(() => supervisor.stopAll(state.read().apps));
+              if (params.all === true) await runMutation(() => {
+                if (keyMaintenance.size) throw new Error('Wait for the Keys operation before stopping the apps.');
+                return supervisor.stopAll(state.read().apps);
+              });
               setImmediate(shutdown);
               return { pid: process.pid };
             case 'tools/list':
@@ -212,7 +274,7 @@ export async function startDaemon({
             case 'tools/call': {
               if (hubToolNames.includes(params.name)) return redactor.json(await tools.call(params, { agent: session.name }));
               const entry = typeof params.name === 'string' && Object.values(state.read().apps).find(item =>
-                item.manifest.update?.whenIdle && params.name.startsWith(prefixedName(item.manifest, '')));
+                params.name.startsWith(prefixedName(item.manifest, '')));
               return runAppWork(entry, () => gateway.callTool(params, {
                 signal, progress, agent: session.name,
                 ask: (name, tool, details) => approvals.request({

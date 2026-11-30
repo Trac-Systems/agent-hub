@@ -22,6 +22,8 @@ ${runtimeInstructions}
 
 If the user pastes a request that is also waiting in the AgentHub inbox, handle it once and clear that inbox item.
 
+Use hub_keys to discover declared wallets and identities. Use hub_keys_backup or hub_keys_restore to ask the owner to finish in the AgentHub Keys page. Keep key material and backup passphrases out of chat.
+
 App tools and prompts use prefix_name. Read agent-hub://<id>/skill for the app's SKILL.md manual. Keep secrets out of chat. Ask the user to run agent-hub secret set <id> <ENV> in their terminal. Money tools follow the app's own rules.`;
 
 export function reviewPrompt(action, appRef) {

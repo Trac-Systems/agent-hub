@@ -86,6 +86,14 @@ Apps bring their own databases and keep persistent files in their app data folde
 An app's data, including its wallets and keys, is never deleted. Removing the data folder moves it to the hub's archive.
 AgentHub keeps the data folder in place by default. Uninstall with `keepData: false` to move a hub-managed data folder to `data-archive/` under the hub home. Reinstall reports the archive paths without restoring them automatically.
 
+## Keys: your apps' wallets and identities
+
+The **Keys** page lists every wallet and identity your apps use: what it is, its public address, and where the file
+lives. Back up one key, one app or everything into a single file locked with a passphrase you choose, and restore it
+on any machine. A restore shows which addresses change before anything happens and saves the current keys to the
+archive first. Agents can list keys and ask for a backup, but only you finish it on the page; agents never see key
+material or your passphrase. Apps declare their keys with `keys` in `agenthub.json` (see the manifest spec).
+
 An app becomes an AgentHub app with one manifest file, `agenthub.json`: see [docs/manifest-spec.md](docs/manifest-spec.md).
 To be listed, open a pull request in [agent-hub-apps](https://github.com/Trac-Systems/agent-hub-apps).
 How AgentHub works inside: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

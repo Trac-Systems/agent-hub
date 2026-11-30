@@ -94,6 +94,9 @@ export class InstallService {
     return next;
   }
 
+  // Keys takes a stable view of the installed release and data paths while it works.
+  withInstalledApps(work) { return this.#serial(work); }
+
   async #log(kind, appId, text) {
     try {
       const entry = { kind, appId, text };
@@ -385,7 +388,7 @@ export class InstallService {
       throw new Error('Choose a data folder outside the hub’s private files.');
     }
     const archives = !active ? await archiveEntries(this.paths).catch(() => []) : [];
-    const archivedData = archives.filter(entry => entry.appId === id).map(entry => entry.path);
+    const archivedData = archives.filter(entry => entry.appId === id && !entry.keyArchive).map(entry => entry.path);
     let release = {
       manifest, version, previous: active?.version ?? null, app, data: vars.data, source: manifest.source,
       sourceId: stage.sourceId, trust: stage.trust, publisherKey: manifest.publisher?.key ?? null,
@@ -623,7 +626,8 @@ export class InstallService {
       this.#checkedUpdates = false;
       await this.#log('uninstall', id, 'Removed ' + active.manifest.name + '.' +
         (archivedData ? ' App data moved to ' + archivedData + '.' : keepData ? ' App data kept at ' + active.data + '.' : ' No app data folder was present.'));
-      return { id, keptData: keepData, ...(archivedData && { archivedData }) };
+      return { id, keptData: keepData, ...(archivedData && { archivedData }),
+        ...(active.manifest.keys?.length && { keys: true, message: 'Open the AgentHub page → Keys to manage this app’s keys.' }) };
     });
   }
 

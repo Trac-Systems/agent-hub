@@ -23,6 +23,7 @@ export function hubPaths(home = hubHome()) {
     reviews: join(home, 'reviews'),           // reviews/<id>/<version>.json
     data: join(home, 'data'),                 // default data folders when a manifest has none
     dataArchive: join(home, 'data-archive'),
+    keyBackups: join(home, 'key-backups.json'),
     logs: join(home, 'logs'),                 // logs/hub.log, logs/<id>.log (captured app output)
     keepers: join(home, 'keepers'),           // foreground app process records
     hub: join(home, 'hub'),                   // versioned AgentHub releases

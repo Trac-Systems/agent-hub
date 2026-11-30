@@ -7,10 +7,12 @@ import { Icon, Glyph, Dot, TracMark, Trust } from './ui.js';
 import { Sparkline } from './charts.js';
 import { fmtNum, plural } from '../lib/format.js';
 import { Timeline } from './activity.js';
+import { KeysHint, scopeText } from './keys.js';
 
 export function Home() {
   const hub = useStore((s) => s.hub);
   const approvals = useStore((s) => s.approvals);
+  const keys = useStore((s) => s.keys);
   const tick = useStore((s) => s.activityTick);
   const [recent, setRecent] = useState(null);
   useEffect(() => { api.get('/api/activity?limit=5').then(setRecent).catch(() => setRecent([])); }, [tick]);
@@ -46,6 +48,13 @@ export function Home() {
       </div>`);
     }
   }
+  for (const r of keys?.requests || []) {
+    needs.push(html`<div class="strip">
+      <span class="si"><${Icon} name="key" /></span>
+      <div class="txt"><b>${r.action === 'backup' ? `Your agent asked to back up ${scopeText(keys, r.selection)}` : 'Your agent asked to restore keys from a backup'}</b><span>Waiting for you on the Keys page</span></div>
+      <a class="btn pri" href=${hrefFor.keys()}>Open Keys</a>
+    </div>`);
+  }
   for (const h of hs.filter((x) => x.update)) {
     needs.push(html`<div class="strip update">
       <span class="si"><${Icon} name=${h.update.security ? 'shield' : 'update'} /></span>
@@ -64,6 +73,7 @@ export function Home() {
     ${needs.length > 0 && html`<div class="needs" aria-label="Needs you">${needs}</div>`}
 
     <div class="hgrid">${hs.map((h) => html`<${HCard} h=${h} />`)}</div>
+    <${KeysHint} />
 
     <div class="card">
       <div class="card-h"><h2>Recent</h2><div class="end"><a class="link" href=${hrefFor.activity()}>All activity <${Icon} name="arrow" cls="ic-sm" /></a></div></div>

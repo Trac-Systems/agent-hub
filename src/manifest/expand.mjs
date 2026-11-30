@@ -1,5 +1,5 @@
 // Placeholder expansion and `expect` evaluation for agenthub.json (docs/manifest-spec.md).
-const PLACEHOLDER = /\{(app|data|config|node|home|binary|python)\}/g;
+const PLACEHOLDER = /\{(app|data|config|node|home|binary|python|keyFile)\}/g;
 
 export function expandString(value, vars) {
   if (typeof value !== 'string') throw new TypeError('Expected a string');

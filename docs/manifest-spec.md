@@ -11,7 +11,7 @@ The machine-readable schema is `schema/agenthub.v1.schema.json`. This page expla
 
 ## Placeholders
 
-String values in `run`, `mcp`, `dashboard`, `install.checks`, `update` and `paths` may use these placeholders. The hub
+String values in `run`, `mcp`, `dashboard`, `install.checks`, `update`, `paths` and key command arguments may use these placeholders. The hub
 expands them before it runs anything. Nothing else is expanded, and no value is ever passed through a shell.
 
 | Placeholder | Value |
@@ -23,6 +23,7 @@ expands them before it runs anything. Nothing else is expanded, and no value is 
 | `{binary}` | Installed executable selected by the binary runtime |
 | `{python}` | Interpreter in the Python app's virtual environment |
 | `{home}` | The user's home folder (only allowed inside `paths.*` defaults) |
+| `{keyFile}` | The first imported file or directory in declaration order (only in `keys[].check.argv`) |
 
 Inside container commands, `{app}` is `.` in the image's working directory, `{data}` is the container mount
 target, `{config}` is relative to that target and `{node}` is the image's `node` command. HTTP probes and
@@ -43,6 +44,59 @@ host log file paths use host values.
 - `publisher`: `{ "name": "...", "key": "ed25519:<base64>" }`. The key signs release checksums (see Sources). On the first
   install the hub pins it; a different key later blocks updates until the user confirms.
 - `homepage`, `license`.
+
+### Keys
+
+Use the optional `keys` array to expose up to 64 independently manageable wallets or identities in AgentHub 0.2.0.
+Each entry has an app-local `id` (1–40 lowercase letters, digits or hyphens, starting with a letter or digit),
+a `label` for the owner, and a display-only `kind` such as `trac-wallet`, `network-identity`, `evm-wallet`,
+`solana-wallet`, `bitcoin-wallet` or `other`. Custom kinds are allowed. A keyring with multiple keys in a single
+file is one entry so its contents can be backed up and restored together.
+
+```json
+{
+  "keys": [{
+    "id": "wallet",
+    "label": "Trac wallet",
+    "kind": "trac-wallet",
+    "files": ["{data}/wallet/keypair.json"],
+    "public": {
+      "argv": ["{node}", "{app}/bin/key-info.mjs", "show", "--data", "{data}"],
+      "json": true
+    },
+    "check": {
+      "argv": ["{node}", "{app}/bin/key-info.mjs", "check", "--file", "{keyFile}"],
+      "json": true
+    }
+  }]
+}
+```
+
+- `files` names 1–32 regular files or directories. Use slash-separated paths relative to `{data}`, with an
+  optional `{data}/` prefix. `{config}` may name a declared config file inside the data folder. Declare only
+  the files needed to preserve the identity. Paths must be distinct and must not overlap across entries.
+  AgentHub rejects traversal, symlinks inside the data folder and special files. Directory entries include
+  their contents recursively. For backups, individual files are limited to 1 MiB.
+- `public` is optional. Output a JSON object with the public string fields `address`, `publicKey` and/or `note`.
+  Agents can see these fields. Keep the command read-only and safe to run while the app is running or stopped.
+  AgentHub discards other fields and stderr, caps output at 8 KiB, gives the command four seconds and caches
+  listings for 30 seconds.
+- `check` is optional. AgentHub runs it against a private temporary data tree before the imported keys are
+  activated. `{data}` points to that tree, and `{keyFile}` points to the first imported file or directory for
+  the key. The command may inspect the other imported files in the tree. Report success with exit code 0 and
+  the same public JSON shape. Use a nonzero exit code or `{ "ok": false }` to reject the candidate. The command
+  must work with the app stopped and must not change the candidate or start the app.
+- `reveal` is optional. Output `{ "value": "<secret to show the owner>" }`. AgentHub calls this command only
+  after confirmation on the local page. The command must be read-only.
+
+All three commands use argv arrays with `"json": true`. They receive the app’s declared environment secrets
+from AgentHub’s keychain when available. The backup passphrase stays in the hub. Container hooks use
+the installed image with a read-only data mount and networking disabled.
+
+Backups contain the opaque files and recorded public info. A restore requires the app and the key declaration
+to be installed and the saved paths to still match it. Missing files are omitted from the backup and kept in
+place on restore. AgentHub archives the previous versions of replaced keys under `data-archive/`. Apps should
+account for any separate data needed to use a restored key, such as an encrypted trade database.
 
 ### Source
 

@@ -1,7 +1,7 @@
 # AgentHub local API (page ⇄ hub)
 
-The contract between the page in `page/` and the hub. The mock in `page/dev/mock-server.mjs` implements all of it;
-the real hub must implement the same. Fields marked **(added)** are additions to the brief's draft, needed by the page.
+The contract between the page in `page/` and the hub. The local hub serves the Keys API. The existing page mock
+supports the earlier screens. Fields marked **(added)** are additions to the brief's draft, needed by the page.
 
 ## Basics
 
@@ -271,6 +271,89 @@ Verifies and stages the signed AgentHub release. The owner approves it through t
 
 ### `POST /api/updates/:id/hold` · `POST /api/updates/:id/skip` → `{ ok }`
 
+## Keys
+
+Every Keys route requires `X-Hub-Token`. POST and DELETE also require the page's loopback `Origin`.
+Send sensitive input as JSON in the request body. All responses use `Cache-Control: no-store`.
+
+### `GET /api/keys`
+
+```jsonc
+{
+  "apps": [{
+    "id": "my-app",
+    "name": "My app",
+    "dataDir": "/absolute/app/data",
+    "declared": true,
+    "keys": [{
+      "id": "wallet", "label": "Trac wallet", "kind": "trac-wallet",
+      "files": ["/absolute/app/data/wallet/keypair.json"],
+      "available": true,
+      "lastBackupAt": "ISO timestamp or null",
+      "public": { "address": "trac1…", "publicKey": "…", "note": "…" },
+      "canReveal": false
+    }]
+  }],
+  "archives": [{
+    "appId": "my-app", "date": "ISO timestamp", "size": 327,
+    "kind": "data", "path": "/absolute/hub/data-archive/my-app-20261130T123456Z"
+  }],
+  "requests": [{ "id": "uuid", "action": "backup", "selection": { "appId": "my-app", "keyId": "wallet" }, "at": "ISO timestamp" }]
+}
+```
+
+Show apps with `declared: false` and `keys: []` as “Not declared” and show their data folder. `public` is optional
+and contains only fields the app supplied. `publicUnavailable: true` means the command failed. An unsafe path can
+produce an `error` on the app or key row. Archive kinds are `data` and `keys`. Size is the sum of regular-file
+bytes, or `null` if it could not be read. `archiveUnavailable: true` means the archive could not be listed.
+
+`hub_keys` returns the same app and archive information. `hub_keys_backup { appId?, keyId? }` and
+`hub_keys_restore {}` queue owner requests and return `{ requestId, message }`. Requests disappear after
+completion, dismissal, expiry (24 hours) or daemon restart. `DELETE /api/keys/requests/:id` dismisses a request.
+The optional `requestId` in the following endpoints lets the page complete it. The owner can use the same
+actions directly from the page.
+
+### `POST /api/keys/backup`
+
+Body `{ appId?, keyId?, passphrase, requestId? }`. Omit both IDs to back up all declared keys that have files.
+Set `appId` for one app and both IDs for one key. A request ID uses the scope saved with that request.
+Passphrases require at least 10 characters and at most 1024 UTF-8 bytes.
+
+Returns an OS download response with `Content-Type: application/octet-stream` and an attachment named
+`agenthub-keys-<UTC YYYYMMDDThhmmssZ>.akb`. The page can save the response as a Blob and use the attachment filename.
+The hub’s filesystem backup writer uses mode `0600`. The browser manages permissions for its downloaded copy.
+
+The UTF-8 file is a version-1 JSON envelope. `kdf` contains `{ name: "scrypt", N: 131072, r: 8, p: 1, salt }`.
+`cipher` contains `{ name: "aes-256-gcm", nonce, tag }`. Salt, nonce, tag and `ciphertext` use standard base64.
+The authenticated payload records the app IDs and versions, public info, relative paths, file and directory
+modes, and base64 file bytes. The encrypted file is limited to 10 MiB and each source file to 1 MiB.
+
+### `POST /api/keys/restore/preview`
+
+Body `{ backup, passphrase, requestId? }`, where `backup` is the UTF-8 text of the `.akb` file (for example,
+`await file.text()`). The upload limit for the file is 10 MiB. Invalid credentials or authentication return
+a generic error. On success the response is `{ previewId, expiresAt, keys }`. Each key row contains
+`{ appId, keyId, label, version, backupVersion, current, imported, changed }`. `current` and `imported` contain
+the available public fields. Imported fields were recorded when the backup was created.
+
+AgentHub retains one preview in memory for five minutes. A new preview replaces it. A preview ID is consumed
+by confirmation and is valid only for the current app versions, declarations and key contents.
+
+### `POST /api/keys/restore/confirm`
+
+Body `{ previewId, confirm: true }`. Returns `{ ok: true, changed, archives: [{ appId, path }] }`.
+Identical key contents return `changed: false` without restarting the app. Otherwise AgentHub stops affected
+running apps, saves previous key files in private `data-archive/<id>-keys-<timestamp>/` directories, checks
+the candidates, replaces files and restarts apps that were running. If a step fails, the response describes
+whether recovery completed and can include the paths of the previous key archives in `archives`.
+AgentHub refuses a restore when another installed app shares the app's data folder. A stale preview must be uploaded
+and previewed again.
+
+### `POST /api/keys/reveal`
+
+Body `{ appId, keyId, confirm: true }`. Returns `{ value }` from the app's declared reveal command.
+Display the value only in the confirmation flow. Keep it out of event payloads, page storage and logs.
+
 ## Agent hand-off
 
 - `POST /api/inbox { appId?, text }` → `{ ok, id }`: queued for the agent (`hub_inbox`). With no agent connected the page
@@ -294,6 +377,7 @@ Verifies and stages the signed AgentHub release. The owner approves it through t
 | `activity` | one new activity entry |
 | `install` | the full `/api/installs/:stagingId` body on every step change |
 | `update` | `{}` — refetch `/api/updates` |
+| `keys` | `{}` — refetch `/api/keys` |
 | `approval` | `{ id, done? }` — refetch `/api/approvals` |
 
 The page reconnects with backoff (1 s → 15 s) and shows "Lost the hub. Reconnecting…" meanwhile.
@@ -305,3 +389,6 @@ The page reconnects with backoff (1 s → 15 s) and shows "Lost the hub. Reconne
 the flow test.
 `POST /api/dev/agents { connected, count?, drop? }` disconnects every agent, or connects them again (only the first
 `count`); connected agents pick up the inbox. `drop` empties the inbox first (screenshots and the flow test).
+`POST /api/dev/keys { action?, selection?, clear?, reset? }` queues a Keys request like `hub_keys_backup`/`hub_keys_restore`
+(`action: "backup"|"restore"`), drops all requests (`clear`) or puts the fixture keys back (`reset`). The mock's `.akb`
+files are not encrypted; they only carry a passphrase hash so the page flows can run (`page/dev/keys-mock.mjs`).

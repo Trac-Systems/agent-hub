@@ -3,12 +3,13 @@ import { html, render, useEffect } from './lib/html.js';
 import { takeToken, events } from './lib/api.js';
 import { useStore, setState, getState, applyTheme } from './lib/store.js';
 import { startRouter } from './lib/router.js';
-import { refreshState, refreshLibrary, refreshUpdates, refreshApprovals, refreshInbox, refreshConnect, openPalette, closeOverlay, closeHandoff } from './lib/actions.js';
+import { refreshState, refreshLibrary, refreshUpdates, refreshApprovals, refreshInbox, refreshConnect, refreshKeys, openPalette, closeOverlay, closeHandoff } from './lib/actions.js';
 import { Sidebar } from './components/sidebar.js';
 import { Home } from './components/home.js';
 import { AppView } from './components/app.js';
 import { Library, AddSource } from './components/library.js';
 import { Activity } from './components/activity.js';
+import { Keys, BackupSheet, RestoreSheet, RevealSheet } from './components/keys.js';
 import { Agents, SettingsView } from './components/agents.js';
 import { Palette } from './components/palette.js';
 import { InstallSheet, UpdateSheet } from './components/sheets.js';
@@ -30,6 +31,9 @@ function Overlay() {
   if (o.type === 'palette') return html`<${Palette} prefill=${o.prefill} />`;
   if (o.type === 'install') return html`<${InstallSheet} id=${o.id} />`;
   if (o.type === 'update') return html`<${UpdateSheet} id=${o.id} />`;
+  if (o.type === 'keys-backup') return html`<${BackupSheet} selection=${o.selection} requestId=${o.requestId} />`;
+  if (o.type === 'keys-restore') return html`<${RestoreSheet} requestId=${o.requestId} />`;
+  if (o.type === 'keys-reveal') return html`<${RevealSheet} appId=${o.appId} keyId=${o.keyId} />`;
   if (o.type === 'source') return html`<div class="scrim" onClick=${closeOverlay}></div><${AddSource} onClose=${closeOverlay} />`;
   return null;
 }
@@ -40,6 +44,7 @@ function View() {
     case 'app': return html`<${AppView} id=${r.params.id} tab=${r.params.tab} />`;
     case 'library': return html`<${Library} />`;
     case 'activity': return html`<${Activity} />`;
+    case 'keys': return html`<${Keys} />`;
     case 'agents': return html`<${Agents} />`;
     case 'settings': return html`<${SettingsView} />`;
     default: return html`<${Home} />`;
@@ -89,12 +94,15 @@ async function boot() {
   startRouter();
   render(html`<${App} />`, document.getElementById('root'));
   await refreshState();
-  refreshLibrary(); refreshUpdates(); refreshApprovals(); refreshInbox(); refreshConnect();
+  refreshLibrary(); refreshUpdates(); refreshApprovals(); refreshInbox(); refreshConnect(); refreshKeys();
   events({
     state: (s) => {
-      const before = getState().hub?.inbox;
+      const before = getState().hub;
       setState({ hub: s });
-      if (s.inbox !== before) refreshInbox();
+      if (s.inbox !== before?.inbox) refreshInbox();
+      // Installed apps changed (install, uninstall, update): their keys may have too.
+      const ids = (h) => (h?.apps || []).map((a) => a.id + '@' + a.version).join();
+      if (before && ids(s) !== ids(before)) refreshKeys();
     },
     activity: () => setState((st) => ({ activityTick: st.activityTick + 1 })),
     install: (s) => {
@@ -103,9 +111,10 @@ async function boot() {
     },
     update: () => refreshUpdates(),
     approval: () => refreshApprovals(),
+    keys: () => refreshKeys(),
   }, (ok) => {
     setState({ online: ok });
-    if (ok) { refreshUpdates(); refreshApprovals(); }
+    if (ok) { refreshUpdates(); refreshApprovals(); refreshKeys(); }
   });
 }
 boot();

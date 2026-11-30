@@ -9,6 +9,7 @@ import { connectionInstructions } from '../connector/connect.mjs';
 import { BundledRegistryError } from '../sources/registry.mjs';
 import { HUB_ID } from '../updates/index.mjs';
 import { createDashboard } from './dashboard.mjs';
+import { createKeysApi } from './keys.mjs';
 import { body, httpError, json, object } from './server.mjs';
 import { activityView, appSummary, logsView, panelActions, panelViews, settingsView, toolData, updateView } from './views.mjs';
 
@@ -30,6 +31,7 @@ function needBool(value, name) {
 export function createPageApi({
   state, supervisor, gateway, keychain, activity, install, installs, inbox, approvals, events, agents, synchronize,
   redact, log, hubUpdateStatus = () => undefined, runAppWork = (_entry, run) => run(), fetch = globalThis.fetch,
+  keys, keyRequests, runMutation = run => run(),
 }) {
   function entryFor(id) {
     const { apps } = state.read();
@@ -37,6 +39,7 @@ export function createPageApi({
     return apps[id];
   }
   const dashboard = createDashboard({ supervisor, entryFor, fetch });
+  const keysRoute = createKeysApi(keys, keyRequests, runMutation, () => events.emit('keys', {}));
 
   function service() {
     if (!install) throw httpError(503, 'Installs and updates are unavailable in this build.');
@@ -196,20 +199,26 @@ export function createPageApi({
       const input = await body(req);
       if (action === 'start') {
         if (!supervisor.isStarting(id)) {
-          markUserStopped(state, id, false);
-          const start = supervisor.start(id);
+          let start;
+          try { start = runAppWork(entry, () => {
+            markUserStopped(state, id, false);
+            return supervisor.start(id);
+          }); }
+          catch (error) { throw httpError(409, error.message); }
           events.changed();
           void start.then(() => activity.logActivity({ kind: 'user', appId: id, text: `You started ${manifest.name}.` }),
             error => activity.logActivity({ kind: 'app', appId: id, text: error.message })).catch(error => log(error.message))
-            .finally(() => events.changed());
+            .finally(synchronize);
         }
         return { ok: true, message: `Starting ${manifest.name}…` };
       }
       if (action === 'stop') {
         needBool(input.force, 'force the app to stop');
-        try { await supervisor.stop(id, { force: input.force }); }
+        try { await runAppWork(entry, async () => {
+          await supervisor.stop(id, { force: input.force });
+          markUserStopped(state, id, true);
+        }); }
         catch (error) { throw httpError(409, error.message, error.blocked ? { blocked: true, guard: error.guard, canForce: error.canForce } : undefined); }
-        markUserStopped(state, id, true);
         await activity.logActivity({ kind: 'user', appId: id, text: `You stopped ${manifest.name}.` });
         return { ok: true, message: `${manifest.name} stopped.` };
       }
@@ -253,6 +262,7 @@ export function createPageApi({
     const query = url.searchParams;
     if (get && path === '/api/events') return events.connect(res);
     if (get && path === '/api/state') return readState();
+    if (path === '/api/keys' || path.startsWith('/api/keys/')) return keysRoute(req, res, path);
     const appMatch = /^\/api\/app\/([a-z0-9-]+)(?:\/([a-z]+))?$/.exec(path);
     if (appMatch) return appRoute(req, res, appMatch[1], appMatch[2], origin);
     if (get && path === '/api/activity') {

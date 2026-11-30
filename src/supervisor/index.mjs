@@ -128,6 +128,22 @@ export class Supervisor {
     return Boolean(this.#entries.get(id)?.starting);
   }
 
+  async pauseRestarts(ids) {
+    const records = ids.map(id => this.#record(id));
+    for (const record of records) {
+      record.restartsPaused = true;
+      clearTimeout(record.timer);
+      record.timer = undefined;
+    }
+    await Promise.all(records.map(record => record.pending));
+    return () => {
+      for (const record of records) {
+        record.restartsPaused = false;
+        if (!record.keeper) this.#retry(record);
+      }
+    };
+  }
+
   start(id) {
     const entry = this.#entry(id);
     const record = this.#record(entry.manifest.id);
@@ -202,12 +218,12 @@ export class Supervisor {
 
   #retry(record) {
     clearTimeout(record.stable);
-    if (record.timer || !record.wanted || this.#closing.signal.aborted) return;
+    if (record.timer || !record.wanted || record.restartsPaused || this.#closing.signal.aborted) return;
     record.failures = (record.failures ?? 0) + 1;
     record.timer = setTimeout(() => {
       record.timer = undefined;
       this.#serialize(record, async () => {
-        if (record.wanted && !this.#closing.signal.aborted) await this.#start(record.entry, record);
+        if (record.wanted && !record.restartsPaused && !this.#closing.signal.aborted) await this.#start(record.entry, record);
       }).catch(() => {
         if (!record.keeper && !this.#closing.signal.aborted) this.#retry(record);
       });

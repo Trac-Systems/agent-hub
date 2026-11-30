@@ -27,15 +27,19 @@ export function object(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-export async function body(req) {
+export async function body(req, limit = bodyLimit) {
   if (!/^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
     throw httpError(415, 'Send the request as JSON.');
   }
   const chunks = [];
   let size = 0;
+  if (Number(req.headers['content-length']) > limit) {
+    req.resume();
+    throw httpError(413, 'This request is too large.');
+  }
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > bodyLimit) {
+    if (size > limit) {
       req.resume();
       throw httpError(413, 'This request is too large.');
     }

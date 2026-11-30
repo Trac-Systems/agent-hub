@@ -3,6 +3,7 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { reviewPrompt } from '../instructions.mjs';
 import { markUserStopped } from '../state.mjs';
 import { scanSummaryText } from '../security/report.mjs';
+import { KeysError } from '../keys/error.mjs';
 
 const string = { type: 'string', minLength: 1 };
 const bool = { type: 'boolean' };
@@ -52,6 +53,9 @@ const tools = [
   }, ['stagingId']],
   ['rollback', 'Switch to the previously installed release.', { id }, ['id']],
   ['uninstall', "Uninstall an app. An app's data, including its wallets and keys, is never deleted. Removing the data folder moves it to the hub's archive. Set keepData to false to archive managed data.", { id, keepData: bool }, ['id']],
+  ['keys', 'List app key declarations, public information and data archives.', {}],
+  ['keys_backup', 'Ask the owner to create an encrypted key backup on the AgentHub page.', { appId: id, keyId: string }],
+  ['keys_restore', 'Ask the owner to preview and confirm a key restore on the AgentHub page.', {}],
   ['sources', 'List, refresh, add, or remove app sources.', {
     action: choice('list', 'refresh', 'add', 'remove'), url: string, id: string,
   }],
@@ -83,6 +87,7 @@ function failure(error) {
 export function createHubTools({
   supervisor, gateway, activity, state, install, agents, readInbox, onChange, runMutation = run => run(),
   takeInbox = readInbox, pageInstalls, hubUpdateStatus = () => undefined,
+  keys, keyRequests, runAppWork = (_entry, run) => run(),
 }) {
   const service = async () => {
     const instance = await install();
@@ -97,6 +102,10 @@ export function createHubTools({
     if (!Object.hasOwn(entries, key)) throw new Error(`App "${key}" is not installed.`);
     return entries[key];
   };
+  function keysService() {
+    if (!keys || !keyRequests) throw new KeysError('Keys are unavailable in this build.');
+    return keys;
+  }
   async function status() {
     const entries = state.read().apps;
     const updates = async () => {
@@ -128,15 +137,18 @@ export function createHubTools({
 
   const handlers = {
     hub_status: status,
-    hub_start: async ({ id }) => {
+    hub_start: ({ id }) => runAppWork(lookup(state.read().apps, id), () => {
       markUserStopped(state, id, false);
-      return supervisor.start(id);
-    },
-    hub_stop: async ({ id, force }) => {
+      return Promise.resolve(supervisor.start(id)).then(async result => {
+        await onChange();
+        return result;
+      });
+    }),
+    hub_stop: ({ id, force }) => runAppWork(lookup(state.read().apps, id), async () => {
       const result = await supervisor.stop(id, { force });
       markUserStopped(state, id, true);
       return result;
-    },
+    }),
     hub_logs: async ({ id, lines = 50 }) => ({ id, logs: await supervisor.logs(id, lines) }),
     hub_activity: args => activity.readActivity(args),
     hub_inbox: () => takeInbox(),
@@ -166,6 +178,15 @@ export function createHubTools({
     hub_confirm_update: confirmRelease,
     hub_rollback: ({ id }) => change(async () => (await service()).rollback(id)),
     hub_uninstall: ({ id, keepData = true }) => change(async () => (await service()).uninstall(id, { keepData })),
+    hub_keys: () => keysService().list(),
+    hub_keys_backup: args => {
+      const filter = keysService().validateSelection(args);
+      return keyRequests.create('backup', filter);
+    },
+    hub_keys_restore: () => {
+      keysService();
+      return keyRequests.create('restore');
+    },
     hub_sources: async ({ action = 'list', url, id }) => {
       const { sources } = await service();
       if (action === 'add') {
@@ -207,10 +228,13 @@ export function createHubTools({
     async call({ name, arguments: args = {} }, context = {}) {
       const validate = validations.get(name);
       if (!validate) throw new McpError(ErrorCode.MethodNotFound, 'Unknown hub tool.');
+      const keysTool = name === 'hub_keys' || name.startsWith('hub_keys_');
       const { valid, errorMessage } = validate(args);
-      if (!valid) return failure(new Error('Check the tool arguments. ' + errorMessage));
+      if (!valid) return failure(new Error(keysTool ? 'Check the Keys tool arguments.' : 'Check the tool arguments. ' + errorMessage));
       try { return response(await handlers[name](args, context), name === 'hub_security_scan'); }
-      catch (error) { return failure(error); }
+      catch (error) {
+        return failure(keysTool && !(error instanceof KeysError) ? new Error('AgentHub could not complete the Keys request.') : error);
+      }
     },
     prompts: hubPromptNames.map(name => ({
       name, description: name === 'install' ? 'Review and install an app.' : 'Review and update an app.',

@@ -16,6 +16,12 @@ export async function refreshApprovals() {
   try { setState({ approvals: await api.get('/api/approvals') }); } catch { /* ignore */ }
 }
 
+export async function refreshKeys() {
+  try { setState({ keys: await api.get('/api/keys') }); } catch (e) {
+    if (!getState().keys || getState().keys.failed) setState({ keys: { failed: e.message, apps: [], archives: [], requests: [] } });
+  }
+}
+
 export async function refreshInbox() {
   try { setState({ inbox: await api.get('/api/inbox') }); } catch { /* ignore */ }
 }

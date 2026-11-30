@@ -7,6 +7,7 @@ import { Icon, Glyph, Trust, Tip, Toggle, Seg, Copy, Chip, Skeleton, copyText } 
 import { Panels } from './panels.js';
 import { fmtNum } from '../lib/format.js';
 import { acceptHeight } from '../lib/embed.js';
+import { KeysHint } from './keys.js';
 
 // Overview first, then the app's own tabs (declared in its manifest), then the hub's tabs.
 const HUB_TABS = ['overview', 'dashboard', 'logs', 'settings'];
@@ -126,7 +127,8 @@ function Overview({ h, d, approvals }) {
       <h2 style="font-size:17px">${h.name} is stopped</h2>
       <p>${h.phase === 'Starting' ? 'Starting…' : 'Start it to see live numbers. Your agent can use its tools while it runs.'}</p>
       ${d.secrets?.some((s) => !s.set) && html`<p class="faint" style="font-size:12.5px">${d.secrets.filter((s) => !s.set).map((s) => s.label).join(', ')} not set. <a class="link" href=${hrefFor.app(h.id, 'settings')}>Settings</a></p>`}
-    </div></div>`;
+    </div></div>
+    <${KeysHint} appId=${h.id} />`;
   }
   const strips = (h.attention || []).filter((a) => a.kind !== 'money' && a.tab);
   return html`
@@ -143,7 +145,8 @@ function Overview({ h, d, approvals }) {
       <button class="btn money" onClick=${() => answerApproval(a, true)}>Approve</button>
     </div>`)}
     ${d.panels?.some(onOverview) ? html`<${Panels} panels=${d.panels.filter(onOverview)} appSummary=${h} />`
-      : html`<div class="card"><div class="stopped"><p>${h.name} has no panels yet. Its own dashboard and logs are in the tabs above.</p></div></div>`}`;
+      : html`<div class="card"><div class="stopped"><p>${h.name} has no panels yet. Its own dashboard and logs are in the tabs above.</p></div></div>`}
+    <${KeysHint} appId=${h.id} />`;
 }
 
 const onOverview = (p) => !p.tab || p.tab === 'overview';
@@ -202,6 +205,8 @@ function Logs({ h, d }) {
 
 function Settings({ h, d, onSaved }) {
   const [s, setS] = useState(d.settings || {});
+  const keyApp = useStore((st) => st.keys)?.apps?.find((a) => a.id === h.id);
+  const keyCount = (keyApp?.keys || []).filter((k) => k.available).length;
   const save = async (patch) => {
     const next = { ...s, ...patch };
     setS(next);
@@ -234,10 +239,13 @@ function Settings({ h, d, onSaved }) {
   <div class="card set">
     <div class="set-row"><div><div class="l">Data folder</div><div class="d mono">${d.dataDir}</div></div>
       <div class="ctl"><button class="btn sm" onClick=${() => copyText(d.dataDir)}><${Icon} name="copy" cls="ic-sm" />Copy path</button></div></div>
+    ${keyApp && html`<div class="set-row"><div><div class="l"><${Icon} name="key" cls="ic-sm" />Keys</div><div class="d">${!keyApp.declared ? 'Not declared by this app. Any keys it has are in the data folder.'
+        : keyCount ? `${keyCount === 1 ? '1 wallet or identity' : keyCount + ' wallets and identities'}. Back them up, restore or reveal them on the Keys page.` : 'No key files yet.'}</div></div>
+      <div class="ctl"><a class="btn sm" href=${hrefFor.keys()}><${Icon} name="key" cls="ic-sm" />Open Keys</a></div></div>`}
     <div class="set-row"><div><div class="l">Agent tools</div><div class="d"><span class="mono">${d.toolPrefix}_*</span> · ${d.tools} tools · ${d.publisher}</div></div>
       <div class="ctl"><${Chip} tone=${h.mcp === 'ok' ? 'ok' : h.mcp === 'failing' ? 'bad' : ''}>${h.mcp === 'ok' ? 'Working' : h.mcp === 'failing' ? 'Failing' : 'Off'}<//></div></div>
     <div class="set-row"><div><div class="l">Network</div><div class="d">${(d.permissions?.network || []).join(' · ')}</div></div><div class="ctl"></div></div>
-    <div class="set-row"><div><div class="l">Remove ${h.name}</div><div class="d">Your agent uninstalls it. The data folder stays.</div></div>
+    <div class="set-row"><div><div class="l">Remove ${h.name}</div><div class="d">Your agent uninstalls it. The data folder and its keys stay.</div></div>
       <div class="ctl"><button class="btn sm danger" onClick=${uninstall}><${Icon} name="copy" cls="ic-sm" />Copy prompt</button></div></div>
   </div>`;
 }
