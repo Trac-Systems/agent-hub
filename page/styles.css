@@ -149,6 +149,10 @@ p { margin: 0; }
   background: var(--surface); text-decoration: none; font-size: 13px; transition: border-color .15s;
 }
 .agents-chip:hover { border-color: var(--accent-line); }
+.installs { display: flex; align-items: center; gap: 6px; padding: 0 12px 6px; font-size: 11.5px; color: var(--faint); }
+.installs b { color: var(--muted); font-weight: 600; }
+.shell.collapsed .installs { display: none; }
+@media (max-width: 900px) { .installs { display: none; } }
 .agents-chip small { display: block; color: var(--faint); font-size: 12px; line-height: 1.3; }
 .agents-chip .stack { display: flex; }
 .agents-chip .stack .dot + .dot { margin-left: -2px; }

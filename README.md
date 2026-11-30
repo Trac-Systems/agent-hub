@@ -100,6 +100,14 @@ How AgentHub works inside: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Tests: `npm test`. Runtime smoke tests: `node --test test/real/runtimes.test.mjs` (reports tools that are missing).
 
+## Install counter
+
+The menu shows how many AgentHubs exist. Once a day each hub sends a random install ID (made on your machine, stored in
+`counter.json` in the hub folder) and its version to `https://openmayhem.ai/agenthub/v1`, nothing else: no apps, no
+keys, no agent data. The service stores the ID, the first and last day it was seen and the version; it keeps no IP
+addresses. Its source is `counter/server.mjs`. Turn it off in Settings ("Count this install") or start the hub with
+`AGENT_HUB_COUNTER=off`.
+
 ## License
 
 MIT

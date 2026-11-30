@@ -32,7 +32,7 @@ function needBool(value, name) {
 export function createPageApi({
   state, supervisor, gateway, keychain, activity, install, installs, inbox, approvals, events, agents, synchronize,
   redact, log, hubUpdateStatus = () => undefined, runAppWork = (_entry, run) => run(), fetch = globalThis.fetch,
-  keys, keyRequests, runMutation = run => run(),
+  keys, keyRequests, runMutation = run => run(), counter,
 }) {
   function entryFor(id) {
     const { apps } = state.read();
@@ -95,7 +95,9 @@ export function createPageApi({
     }));
     const update = available.find(item => item.kind === 'hub') ??
       (hubUpdateStatus() && updateView({ kind: 'hub', name: 'AgentHub', ...hubUpdateStatus(), currentVersion: version }));
-    return { hub: { version, ...(update && { update }) }, apps, agents: connected, inbox: inbox.read().length, installs: stages };
+    const installTotal = counter?.count();
+    return { hub: { version, ...(update && { update }), ...(installTotal && { installs: installTotal }),
+      ...(counter?.available() && { counter: counter.enabled() }) }, apps, agents: connected, inbox: inbox.read().length, installs: stages };
   }
   events.setStateReader(readState);
 
@@ -359,6 +361,13 @@ export function createPageApi({
       return { text: action === 'uninstall' ? `Uninstall ${id} with hub_uninstall. Keep its data folder.` : reviewPrompt(action, id) };
     }
     if (get && path === '/api/connect') return connectionInstructions();
+    if (post && path === '/api/counter') {
+      const { enabled } = await body(req);
+      if (typeof enabled !== 'boolean' || !counter?.available()) throw httpError(400, 'Choose whether to count this install.');
+      counter.setEnabled(enabled);
+      events.changed();
+      return { ok: true };
+    }
     if (get && path === '/api/approvals') return approvals.list();
     const approval = /^\/api\/approvals\/([\w-]+)$/.exec(path);
     if (post && approval) {

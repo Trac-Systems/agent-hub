@@ -196,7 +196,7 @@ export function makeFixtures(now = Date.now(), { fresh = false } = {}) {
   ];
 
   return {
-    hub: { version: '0.1.0' },
+    hub: { version: '0.1.0', installs: { installs: 1284, active7d: 812 }, counter: true },
     agents: [
       { name: 'Claude Code', kind: 'terminal', tools: 61, connectedAt: ago(74 * MIN) },
       { name: 'Claude Desktop', kind: 'extension', tools: 61, connectedAt: ago(5 * HOUR) },

@@ -2,7 +2,7 @@ import { html, useEffect, useState } from '../lib/html.js';
 import { useStore, applyTheme, toast } from '../lib/store.js';
 import { api } from '../lib/api.js';
 import { refreshState, refreshLibrary, refreshInbox, refreshConnect, pasteLine } from '../lib/actions.js';
-import { Icon, Copy, Seg, Trust, Tip } from './ui.js';
+import { Icon, Copy, Seg, Trust, Tip, Toggle } from './ui.js';
 import { ago, plural } from '../lib/format.js';
 
 export function Agents() {
@@ -66,6 +66,10 @@ export function SettingsView() {
         <div class="ctl">${s.builtIn ? html`<span class="faint" style="font-size:12.5px">Built in</span>` : html`<button class="btn sm ghost danger" onClick=${() => remove(s)}><${Icon} name="trash" cls="ic-sm" />Remove</button>`}</div>
       </div>`)}</div>
     </div>
+    ${hub?.hub?.counter !== undefined && html`<div class="card set">
+      <div class="set-row"><div><div class="l">Count this install</div><div class="d">Once a day AgentHub sends a random install ID and its version, nothing else, so the menu can show how many hubs exist.</div></div>
+        <div class="ctl"><${Toggle} label="Count this install" checked=${hub.hub.counter} onChange=${async (v) => { try { await api.post('/api/counter', { enabled: v }); toast(v ? 'This install is counted' : 'This install is no longer counted'); } catch (e) { toast(e.message, { error: true }); } }} /></div></div>
+    </div>`}
     <div class="card set">
       <div class="set-row"><div><div class="l">AgentHub</div><div class="d"><span class="mono">v${hub?.hub?.version}</span> · listens on 127.0.0.1 only</div></div><div class="ctl"></div></div>
     </div>

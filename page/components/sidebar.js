@@ -4,7 +4,7 @@ import { hrefFor } from '../lib/router.js';
 import { openPalette } from '../lib/actions.js';
 import { Icon, TracMark, Dot, Kbd, Glyph, modKey } from './ui.js';
 import { PasteLines } from './handoff.js';
-import { plural } from '../lib/format.js';
+import { plural, fmtNum } from '../lib/format.js';
 
 export function Sidebar() {
   const hub = useStore((s) => s.hub);
@@ -58,6 +58,8 @@ export function Sidebar() {
         <${PasteLines} items=${inbox} />
         ${inbox.length > 3 && html`<a class="si-more" href=${hrefFor.agents()}>See all ${inbox.length}</a>`}
       </section>`}
+      ${hub?.hub?.installs && html`<div class="installs" title=${`AgentHub installs, counted anonymously${hub.hub.installs.active7d != null ? `. ${fmtNum(hub.hub.installs.active7d)} active this week.` : '.'}`}>
+        <${Icon} name="globe" cls="ic-sm" /><span><b>${fmtNum(hub.hub.installs.installs)}</b> ${hub.hub.installs.installs === 1 ? 'install' : 'installs'}</span></div>`}
       <a class="agents-chip" href=${hrefFor.agents()} aria-current=${cur('agents')} title="Agents">
         <span class="stack">${agents.length ? agents.slice(0, 3).map(() => html`<span class="dot run"></span>`) : html`<span class="dot off"></span>`}</span>
         <div>${agents.length ? plural(agents.length, 'agent') + ' connected' : 'No agent connected'}

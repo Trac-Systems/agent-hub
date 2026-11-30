@@ -260,6 +260,20 @@ The hub shows the dashboard full width below its header; the page scrolls inside
 one tall page may opt in to being sized to its content by posting `{ type: 'agenthub:height', height }` to its parent
 (see `page/API.md`, "Dashboard height").
 
+An app with a dashboard opens on it. The hub shows a spinner until the page loads, and a message with a Start button
+when the app is stopped.
+
+Inside AgentHub, do not repeat the hub's header: the hub already shows the app's icon and name above the frame. Detect
+the frame early (before first paint, e.g. in a theme-boot script) and hide your own logo and app name, so your menu
+starts at the top. Opened on its own, the page keeps its logo:
+
+```js
+try { if (window.top !== window.self) document.documentElement.classList.add('embedded'); }
+catch { document.documentElement.classList.add('embedded'); }
+```
+
+Use the same file as the browser tab icon (`<link rel="icon">`) and as the manifest `icon`.
+
 ### Secrets
 
 `secrets`: list of `{ "env": "NAME", "label": "Short label", "required": true|false, "help": "tooltip text" }`.

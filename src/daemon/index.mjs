@@ -27,12 +27,13 @@ import { hidePrivateLinks } from '../secrets/public-data.mjs';
 import { activityView } from '../page/views.mjs';
 import { HubUpdater, launchHandoff } from '../updates/hub.mjs';
 import { pendingHandoff } from '../updates/hub-launch.mjs';
+import { createInstallCounter } from '../counter.mjs';
 
 const ELICITATION = 'elicitation/create';
 
 export async function startDaemon({
   paths = hubPaths(), keychain = createKeychain({ paths }), installFactory = loadInstall,
-  supervisorOptions = {}, pageOptions = {}, handoffId,
+  supervisorOptions = {}, pageOptions = {}, handoffId, counterOptions = {},
 } = {}) {
   ensureHome(paths);
   const release = acquirePid(paths);
@@ -45,7 +46,7 @@ export async function startDaemon({
   }
 
   let server, gateway, supervisor, watcher, install, updateSchedule, closing, starting;
-  let page, events, approvals, keys, hubUpdater, handoff, ready, pagePublished = false;
+  let page, events, approvals, keys, hubUpdater, handoff, ready, counter, pagePublished = false;
   const peers = new Set();
   const agents = new Map();
   const mutations = new Set();
@@ -61,6 +62,7 @@ export async function startDaemon({
       for (const signal of stopSignals) process.removeListener(signal, shutdown);
       watcher?.close();
       updateSchedule?.stop();
+      counter?.stop();
       hubUpdater?.close();
       approvals?.close();
       events?.close();
@@ -210,11 +212,13 @@ export async function startDaemon({
       agents: () => [...agents.values()].map(({ name, version, pid }) => ({ name, version, pid })),
       readInbox: inbox.read, takeInbox: inbox.take, onChange: synchronize, runMutation, pageInstalls, keys, keyRequests, runAppWork,
     });
+    counter = createInstallCounter({ paths, version, log, changed: () => events.changed?.(), ...counterOptions });
+    counter.start();
     page.setHandler(createPageApi({
       state, supervisor, gateway, keychain, activity, install, installs: pageInstalls, inbox, approvals, events,
       hubUpdateStatus: () => hubUpdater.status,
       agents: () => [...agents.values()], synchronize, runAppWork, redact: redactPage, log, fetch: pageOptions.fetch,
-      keys, keyRequests, runMutation,
+      keys, keyRequests, runMutation, counter,
     }));
     pagePublished = true;
     const tokenFile = paths.pageToken + '.' + randomUUID() + '.tmp';
