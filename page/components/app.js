@@ -102,6 +102,7 @@ export function AppView({ id, tab }) {
 
 function StatusLine({ h }) {
   if (h.phase === 'Starting') return html`<span class="dot busy"></span><span>Starting…</span>`;
+  if (h.phase === 'Not answering') return html`<span class="dot busy"></span><span>Running, not answering right now (busy)</span>`;
   if (!h.running) return html`<span class="dot off"></span><span>Stopped</span>`;
   const bits = [h.phase && h.phase !== 'Running' ? h.phase : 'Running'];
   return html`<span class=${'dot ' + (h.mcp === 'failing' ? 'bad' : 'run')}></span><span>${bits.join(' · ')}</span>

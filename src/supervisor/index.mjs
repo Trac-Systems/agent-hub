@@ -8,6 +8,7 @@ import { containerLogs, containerStatus, startContainer, stopContainer } from '.
 import { capturedPath, tailLogs } from './logs.mjs';
 import { prepareCommand, runtimeVars } from './runtime.mjs';
 import { keeperPaths, launchKeeper, readKeeper } from './keeper.mjs';
+import { pidAlive } from '../daemon/instance.mjs';
 
 const backoff = failures => Math.min(60_000, 1000 * 2 ** (failures - 1));
 const isContainer = entry => entry.manifest.runtime?.type === 'container';
@@ -122,6 +123,15 @@ export class Supervisor {
     }
     return { running, owned, attached: running && !owned, details: this.redactor.json(details),
       ...(keeper && { keeperPid: keeper.keeperPid, appPid: keeper.pid }) };
+  }
+
+  // A foreground app whose process is alive. Its status command can time out while the app is busy; that app is
+  // not answering, not stopped.
+  alive(id) {
+    const entry = this.#entry(id);
+    if (!isForeground(entry)) return false;
+    const keeper = readKeeper(keeperPaths(this.paths, entry.manifest.id));
+    return Boolean(keeper?.pid && !keeper.exit && pidAlive(keeper.pid));
   }
 
   isStarting(id) {
