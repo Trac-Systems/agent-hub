@@ -402,3 +402,43 @@ test('a previous keeper that outlives its exited app is ended after a short grac
   assert.equal(signal, 'SIGTERM');
   await supervisor.stop(installed);
 });
+
+test('a start does not count another version’s running process as this version', { timeout: 20_000 }, async t => {
+  const { home, paths, cleanup } = await temporary(t);
+  const previous = entry(home);
+  // Same data folder, different release folder: what an update's new version looks like to the supervisor.
+  const next = { ...entry(home), app: previous.app + '/.' };
+  let current = previous;
+  const supervisor = new Supervisor({
+    paths, getEntry: () => current, keychain: { get: async () => undefined }, redactor: createRedactor(), pollInterval: 30,
+  });
+  cleanup.push(() => runFixtureApp('stop', previous.data), () => supervisor.close());
+  assert.equal((await supervisor.start(previous.manifest.id)).running, true);
+  current = next;
+  await assert.rejects(supervisor.start(next.manifest.id), /Another version of this app is still running/);
+  current = previous;
+  await supervisor.stop(previous);
+});
+
+for (const [startupGrace, ready] of [[10_000, true], [300, false]]) {
+  test(`a foreground app that is alive but slow to report ready ${ready ? 'gets the startup grace' : 'still fails after a short grace'}`, { timeout: 20_000 }, async t => {
+    const { home, paths, cleanup } = await temporary(t);
+    const installed = entry(home);
+    const { mkdirSync, writeFileSync } = await import('node:fs');
+    mkdirSync(installed.data, { recursive: true });
+    writeFileSync(join(installed.data, 'start-delay'), '1200');
+    const logs = [];
+    const supervisor = new Supervisor({
+      paths, getEntry: () => installed, keychain: { get: async () => undefined }, redactor: createRedactor(), pollInterval: 30,
+      startTimeout: 300, startupGrace, log: line => logs.push(line),
+    });
+    cleanup.push(() => runFixtureApp('stop', installed.data), () => supervisor.close());
+    if (!ready) {
+      await assert.rejects(supervisor.start(installed.manifest.id), /did not report that it started|Could not check whether/);
+      return;
+    }
+    assert.equal((await supervisor.start(installed.manifest.id)).running, true);
+    assert.ok(logs.some(line => /is still starting/.test(line)));
+    await supervisor.stop(installed);
+  });
+}

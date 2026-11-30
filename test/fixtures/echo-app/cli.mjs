@@ -26,7 +26,7 @@ switch (command) {
     };
     process.on('SIGTERM', stop);
     process.on('SIGINT', stop);
-    if (existsSync(join(data, 'start-delay'))) await delay(350);
+    if (existsSync(join(data, 'start-delay'))) await delay(Number(readFileSync(join(data, 'start-delay'), 'utf8')) || 350);
     if (process.env.AGENT_HUB_ORIGIN) writeFileSync(join(data, 'hub-origin'), process.env.AGENT_HUB_ORIGIN);
     writeFileSync(marker, String(process.pid));
     appendFileSync(join(data, 'starts'), 'start\n');

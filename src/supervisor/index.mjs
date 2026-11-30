@@ -25,9 +25,9 @@ export class Supervisor {
   #closing = new AbortController();
 
   constructor({ paths, getEntry, keychain, redactor, execute = run, fetch = globalThis.fetch,
-    log = () => {}, startTimeout = 120_000, stopTimeout = 45_000, pollInterval = 250, hubOrigin, exitWait = 5 * 60_000,
+    log = () => {}, startTimeout = 120_000, startupGrace = 10 * 60_000, stopTimeout = 45_000, pollInterval = 250, hubOrigin, exitWait = 5 * 60_000,
     staleKeeperGrace = 10_000 }) {
-    Object.assign(this, { paths, getEntry, keychain, redactor, execute, fetch, log, startTimeout, stopTimeout, pollInterval, hubOrigin, exitWait,
+    Object.assign(this, { paths, getEntry, keychain, redactor, execute, fetch, log, startTimeout, startupGrace, stopTimeout, pollInterval, hubOrigin, exitWait,
       staleKeeperGrace });
   }
 
@@ -184,7 +184,14 @@ export class Supervisor {
     this.#closing.signal.throwIfAborted();
     const { manifest } = entry;
     const current = await this.patientStatus(entry);
-    if (current.running) return current;
+    if (current.running) {
+      // Another version's process can answer for the shared data folder. That is not this version running.
+      const owner = isForeground(entry) ? readKeeper(keeperPaths(this.paths, manifest.id)) : undefined;
+      if (owner?.pid && owner.identity && owner.identity !== keeperIdentity(entry) && pidAlive(owner.pid)) {
+        throw new Error('Another version of this app is still running.');
+      }
+      return current;
+    }
     const command = manifest.run.start;
     let keeper, keeperFiles;
     let deadline = Date.now() + this.startTimeout;
@@ -246,7 +253,19 @@ export class Supervisor {
       if (result.code !== 0) throw this.#commandError(entry, 'start', result);
     }
 
-    while (Date.now() < deadline) {
+    const waitStart = Date.now();
+    let slowStart = false;
+    for (;;) {
+      if (Date.now() >= deadline) {
+        // A foreground app whose process is still alive is still starting: opening a large local database can take
+        // minutes (11-30: Gator needed just over 120 s and its update rolled back). Keep waiting up to startupGrace.
+        const now = Date.now(), current = keeper && readKeeper(keeperFiles);
+        const alive = current?.token === keeper?.token && current?.pid && !current.exit && pidAlive(current.pid);
+        if (!alive || now >= waitStart + this.startupGrace) break;
+        deadline = Math.min(now + this.startTimeout, waitStart + this.startupGrace);
+        if (!slowStart) this.log(`${manifest.name} is still starting.`);
+        slowStart = true;
+      }
       this.#closing.signal.throwIfAborted();
       if (keeper && readKeeper(keeperFiles)?.token !== keeper.token) {
         throw new Error(`${manifest.name} exited before it was ready.`);
@@ -254,8 +273,9 @@ export class Supervisor {
       let status = null;
       try { status = await this.status(entry, Math.min(15_000, Math.max(1, deadline - Date.now()))); }
       catch (error) {
-        // A status command that times out while the app starts means "not ready yet", not a failed start.
-        if (!error.timedOut || Date.now() >= deadline) throw error;
+        // A status command that times out while the app starts means "not ready yet", not a failed start; the loop
+        // head decides whether the start deadline (or the startup grace) has run out.
+        if (!error.timedOut) throw error;
       }
       if (status && isContainer(entry) && !status.running) throw new Error(`${manifest.name}’s container exited before it was ready.`);
       if (status?.running && (!isContainer(entry) || !manifest.run.health || (await this.health(entry)).ok)) {
