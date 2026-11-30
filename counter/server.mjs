@@ -3,7 +3,8 @@
 // For each install, stores the random ID the hub made, the first and last day it was seen, and the hub version.
 // No IP addresses are stored or logged. Abuse limits use a salted hash of the client address, kept in memory for a day.
 // POST /challenge/whitelist and /challenge/finding accept wallet-signed requests under the same base path.
-// GITHUB_TOKEN_FILE points to a file containing the token for issues, comments and draft advisories.
+// GitHub access: GITHUB_APP_ID + GITHUB_APP_INSTALLATION_ID + GITHUB_APP_KEY_FILE (a GitHub App, preferred), or
+// GITHUB_TOKEN_FILE (a file holding a token). Either needs issues and repository security advisories write access.
 // GET /challenge/winners requires a bearer token from CHALLENGE_ADMIN_TOKEN_FILE.
 //   PORT=47390 DB=/var/lib/agenthub-counter/counter.db node counter/server.mjs
 import { createServer } from 'node:http';

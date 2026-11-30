@@ -259,3 +259,32 @@ test('upstream failures and malformed responses never echo credentials or preven
   assert.deepEqual(await (await f.submit('finding', alice, report)).json(), { url: issue, first: true });
   assert.deepEqual(logs, []);
 });
+
+test('GitHub App credentials sign a JWT, cache the installation token and refresh it before expiry', async t => {
+  const { generateKeyPairSync, verify: verifySignature } = await import('node:crypto');
+  const { githubCredentials } = await import('../counter/challenge.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'challenge-app-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const keyFile = join(dir, 'app.pem');
+  writeFileSync(keyFile, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  let time = Date.parse('2026-12-01T10:00:00.000Z');
+  let minted = 0;
+  const fetch = async (target, options) => {
+    assert.equal(target, 'https://api.github.com/app/installations/42/access_tokens');
+    assert.equal(options.method, 'POST');
+    const [header, payload, signature] = options.headers.Authorization.slice('Bearer '.length).split('.');
+    assert.ok(verifySignature('sha256', Buffer.from(header + '.' + payload), publicKey, Buffer.from(signature, 'base64url')));
+    assert.equal(JSON.parse(Buffer.from(payload, 'base64url')).iss, '7');
+    minted++;
+    return Response.json({ token: 'installation-' + minted, expires_at: new Date(time + 3_600_000).toISOString() });
+  };
+  const credentials = githubCredentials({ appId: '7', installationId: '42', appKeyFile: keyFile, fetch, now: () => time });
+  assert.deepEqual(await Promise.all([credentials(), credentials()]), ['installation-1', 'installation-1']);
+  time += 54 * 60_000;
+  assert.equal(await credentials(), 'installation-1');
+  time += 2 * 60_000;
+  assert.equal(await credentials(), 'installation-2');
+  assert.equal(githubCredentials({ appId: '7', installationId: '42', appKeyFile: join(dir, 'missing.pem'), fetch }), undefined);
+  assert.equal(githubCredentials({ fetch }), undefined);
+});

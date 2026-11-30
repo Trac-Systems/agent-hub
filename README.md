@@ -116,10 +116,12 @@ The same service and SQLite database handle Trac Testnet Challenge submissions u
 - `GET /challenge/winners` returns the finding ledger as `{ findings: [{ key, first, later }] }`. The first reporter
   has `address`, `contact`, `at` and `url`. Later reporters have `address`, `contact` and `at`.
 
-Set `GITHUB_TOKEN_FILE` to the path of a file containing a GitHub token with permissions to write issues in both
-repositories and create draft repository security advisories in `Trac-Systems/main_settlement_bus`.
+GitHub access comes from a GitHub App: set `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_KEY_FILE`
+(the path of the App's private key). The service refreshes the one-hour installation token itself. Without the App
+settings it uses `GITHUB_TOKEN_FILE`, the path of a file containing a token. Either way it needs write access to issues
+in both repositories and to repository security advisories in `Trac-Systems/main_settlement_bus`.
 Set `CHALLENGE_ADMIN_TOKEN_FILE` to the path of a file containing a separate bearer token for the winners route.
-The service reads both files at startup. The install counter works without the token files.
+The service reads these files at startup. The install counter works without them.
 
 ## License
 

@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, timingSafeEqual, verify } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, sign, timingSafeEqual, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const DAY = 86_400_000;
@@ -96,8 +96,54 @@ function digest(value) {
   return createHash('sha256').update(value).digest();
 }
 
-function githubClient(token, fetch) {
+const b64url = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+
+// GitHub credentials: a GitHub App (preferred; installation tokens last one hour and are refreshed here) or a fixed
+// token file. Returns undefined when neither is configured. Key and token values never leave this function's closure.
+export function githubCredentials({ tokenFile, appId, installationId, appKeyFile, fetch, now = Date.now }) {
+  if (appId && installationId && appKeyFile) {
+    if (!/^\d+$/.test(String(appId)) || !/^\d+$/.test(String(installationId))) return undefined;
+    let key;
+    try {
+      key = createPrivateKey(readFileSync(appKeyFile, 'utf8'));
+    } catch {
+      return undefined;
+    }
+    let cached, refreshing;
+    async function refresh(signal) {
+      const seconds = Math.floor(now() / 1000);
+      const unsigned = b64url({ alg: 'RS256', typ: 'JWT' }) + '.' +
+        b64url({ iat: seconds - 60, exp: seconds + 540, iss: String(appId) });
+      const jwt = unsigned + '.' + sign('sha256', Buffer.from(unsigned), key).toString('base64url');
+      const response = await fetch('https://api.github.com/app/installations/' + installationId + '/access_tokens', {
+        method: 'POST', redirect: 'error', signal,
+        headers: { Authorization: 'Bearer ' + jwt, Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'agenthub-counter' },
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error('GitHub App authorization failed.');
+      }
+      const { token, expires_at: expiresAt } = await response.json();
+      const expires = Date.parse(expiresAt);
+      if (typeof token !== 'string' || !token || !Number.isFinite(expires)) throw new Error('GitHub App authorization failed.');
+      cached = { token, expires };
+      return token;
+    }
+    return async signal => {
+      // Refresh five minutes before expiry; concurrent requests share one refresh.
+      if (cached && cached.expires - now() > 300_000) return cached.token;
+      refreshing ??= refresh(signal).finally(() => { refreshing = undefined; });
+      return refreshing;
+    };
+  }
+  const token = readToken(tokenFile);
+  return token ? async () => token : undefined;
+}
+
+function githubClient(credentials, fetch) {
   return async (path, signal, body) => {
+    const token = await credentials(signal);
     const response = await fetch('https://api.github.com' + path, {
       method: body === undefined ? 'GET' : 'POST',
       headers: {
@@ -219,11 +265,14 @@ export function createChallengeStore(db, now) {
   }
 
   return function createChallengeHandler({ fetch = globalThis.fetch,
-    githubTokenFile = process.env.GITHUB_TOKEN_FILE, adminTokenFile = process.env.CHALLENGE_ADMIN_TOKEN_FILE } = {}) {
-    const token = readToken(githubTokenFile);
+    githubTokenFile = process.env.GITHUB_TOKEN_FILE, githubAppId = process.env.GITHUB_APP_ID,
+    githubInstallationId = process.env.GITHUB_APP_INSTALLATION_ID, githubAppKeyFile = process.env.GITHUB_APP_KEY_FILE,
+    adminTokenFile = process.env.CHALLENGE_ADMIN_TOKEN_FILE } = {}) {
+    const credentials = githubCredentials({ tokenFile: githubTokenFile, appId: githubAppId, installationId: githubInstallationId,
+      appKeyFile: githubAppKeyFile, fetch, now });
     const adminToken = readToken(adminTokenFile);
     const adminDigest = adminToken && digest('Bearer ' + adminToken);
-    const github = githubClient(token, fetch);
+    const github = credentials && githubClient(credentials, fetch);
 
     async function matchingIssue(repo, query, marker, signal) {
       const q = new URLSearchParams({ q: 'repo:' + repo + ' is:issue ' + query });
@@ -269,7 +318,7 @@ export function createChallengeStore(db, now) {
     }
 
     return async function handleChallenge(req, send, kind, allowSource) {
-      if (!token) {
+      if (!github) {
         req.resume();
         return send(503, notConfigured);
       }
