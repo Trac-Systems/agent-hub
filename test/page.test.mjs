@@ -230,7 +230,9 @@ test('library sources, update controls, prompts, connector state and inbox use r
   assert.equal(connected.agents[0].kind, 'extension');
   assert.ok(connected.agents[0].tools > 3);
   assert.ok(Date.parse(connected.agents[0].connectedAt));
-  assert.deepEqual((await call(agent, 'hub_inbox')).structuredContent.items, queued);
+  const { items: seen } = (await call(agent, 'hub_inbox')).structuredContent;
+  assert.ok(Date.parse(seen[0].seenAt));
+  assert.deepEqual(seen, [{ ...queued[0], delivery: 'seen', seenAt: seen[0].seenAt }]);
   assert.deepEqual((await call(agent, 'hub_inbox')).structuredContent.items, []);
   assert.deepEqual(await ok(page, '/api/inbox'), []);
   await event('state', value => value.agents.length === 1 && value.inbox === 0);

@@ -65,6 +65,8 @@ test('two MCP sessions share tools, prompts, resources, progress, approval and d
   for (const name of ['hub_status', 'hub_confirm_update', 'echo_echo', 'echo_ping', 'echo_progress']) assert.ok(names.includes(name));
   assert.ok(!names.includes('echo_echo_ping'));
   assert.deepEqual(await allNames(agentB), names);
+  const firstStatus = await call(agentA, 'hub_status');
+  assert.equal(firstStatus.content[1].text, '1 AgentHub page request is waiting: call hub_inbox.');
   assert.equal(await assertParity({ hub: agentA, ...first, data: join(home, 'parity-data') }), 3);
   await assert.rejects(call(agentA, 'echo_echo', { protocolError: true }), {
     code: -32602, message: 'MCP error -32602: Fixture protocol failure.', data: { fixture: true },

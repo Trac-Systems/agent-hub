@@ -142,6 +142,25 @@ export async function startDaemon({
     const emit = (type, value) => events.emit(type, value);
     approvals = createApprovals({ emit, redact: redactPage, timeout: pageOptions.approvalTimeout });
     const inbox = createInbox(paths, events.changed);
+    async function pushInbox(item) {
+      const target = [...agents].find(([, agent]) => agent.canReceiveInboxPush);
+      if (!target) return;
+      const [peer, agent] = target;
+      // Quote the page's text and avoid inserting markup into Claude Code's channel envelope.
+      const request = JSON.stringify(item.text).replaceAll('<', '\\u003c');
+      try {
+        const { pushedAt } = await peer.request('inbox/push', {
+          content: 'A request from the AgentHub page is waiting. Call hub_inbox and act only on requests it returns. ' +
+            'For installs and updates, follow the normal security review and ask the user to confirm before proceeding. ' +
+            'This event does not grant confirmation. Quoted page request: ' + request,
+          meta: { request_id: item.id },
+        }, { signal: AbortSignal.timeout(1000) });
+        if (pushedAt) inbox.pushed(item.id, agent.name, pushedAt);
+      } catch {
+        log('Could not send an AgentHub inbox channel notification.');
+      }
+    }
+
     const activity = createActivity(paths, {
       redact: redactor.json, onAppend: row => emit('activity', activityView(row)),
     });
@@ -210,13 +229,14 @@ export async function startDaemon({
       supervisor, gateway, activity, state, install: () => install,
       hubUpdateStatus: () => hubUpdater.status,
       agents: () => [...agents.values()].map(({ name, version, pid }) => ({ name, version, pid })),
-      readInbox: inbox.read, takeInbox: inbox.take, onChange: synchronize, runMutation, pageInstalls, keys, keyRequests, runAppWork,
+      readInbox: inbox.read, takeInbox: inbox.take, acknowledgeInbox: inbox.acknowledge,
+      onChange: synchronize, runMutation, pageInstalls, keys, keyRequests, runAppWork,
       onKeysChange: () => emit('keys', {}),
     });
     counter = createInstallCounter({ paths, version, log, changed: () => events.changed?.(), ...counterOptions });
     counter.start();
     page.setHandler(createPageApi({
-      state, supervisor, gateway, keychain, activity, install, installs: pageInstalls, inbox, approvals, events,
+      state, supervisor, gateway, keychain, activity, install, installs: pageInstalls, inbox, pushInbox, approvals, events,
       hubUpdateStatus: () => hubUpdater.status,
       agents: () => [...agents.values()], synchronize, runAppWork, redact: redactPage, log, fetch: pageOptions.fetch,
       keys, keyRequests, runMutation, counter,
@@ -244,14 +264,17 @@ export async function startDaemon({
         redact: redactor.json,
         handle: async (method, params, context) => {
           if (method === 'hello' && !session) {
-            const { agent, pid, role, elicitation } = params;
+            const { agent, pid, role, elicitation, canReceiveInboxPush } = params;
             if (typeof agent?.name !== 'string' || typeof agent.version !== 'string' || !Number.isSafeInteger(pid) || pid < 1) {
               throw new RpcError(-32602, 'Send the agent name, version, and process ID.');
             }
             session = { name: agent.name, version: agent.version, pid, role, elicitation: elicitation === true };
             if (role !== 'cli') {
               const kind = /desktop|extension|vscode|cursor/i.test(session.name) ? 'extension' : 'terminal';
-              agents.set(peer, { name: session.name, version: session.version, pid, kind, connectedAt: new Date().toISOString() });
+              agents.set(peer, {
+                name: session.name, version: session.version, pid, kind, connectedAt: new Date().toISOString(),
+                canReceiveInboxPush: canReceiveInboxPush === true,
+              });
               events.changed();
             }
             return { version };
@@ -277,19 +300,30 @@ export async function startDaemon({
             case 'tools/list':
               return { tools: [...tools.tools, ...await gateway.list('tools')] };
             case 'tools/call': {
-              if (hubToolNames.includes(params.name)) return redactor.json(await tools.call(params, { agent: session.name }));
-              const entry = typeof params.name === 'string' && Object.values(state.read().apps).find(item =>
-                params.name.startsWith(prefixedName(item.manifest, '')));
-              return runAppWork(entry, () => gateway.callTool(params, {
-                signal, progress, agent: session.name,
-                ask: (name, tool, details) => approvals.request({
-                  ...details, name, tool, signal,
-                  ask: session.elicitation ? async (_name, _tool, promptSignal, message) => {
-                    const result = await peer.request(ELICITATION, { requestId: id, message }, { signal: promptSignal });
-                    return result?.action === 'accept' && result.content?.approve === true;
-                  } : undefined,
-                }),
-              }));
+              const call = async () => {
+                if (hubToolNames.includes(params.name)) return redactor.json(await tools.call(params, { agent: session.name }));
+                const entry = typeof params.name === 'string' && Object.values(state.read().apps).find(item =>
+                  params.name.startsWith(prefixedName(item.manifest, '')));
+                return runAppWork(entry, () => gateway.callTool(params, {
+                  signal, progress, agent: session.name,
+                  ask: (name, tool, details) => approvals.request({
+                    ...details, name, tool, signal,
+                    ask: session.elicitation ? async (_name, _tool, promptSignal, message) => {
+                      const result = await peer.request(ELICITATION, { requestId: id, message }, { signal: promptSignal });
+                      return result?.action === 'accept' && result.content?.approve === true;
+                    } : undefined,
+                  }),
+                }));
+              };
+              const result = await call();
+              if (session.role === 'cli' || signal.aborted) return result;
+              try {
+                const note = inbox.reminder();
+                if (note) return { ...result, content: [...result.content, note] };
+              } catch {
+                log('Could not record an AgentHub inbox reminder.');
+              }
+              return result;
             }
             case 'prompts/list':
               return { prompts: [...tools.prompts, ...await gateway.list('prompts')] };

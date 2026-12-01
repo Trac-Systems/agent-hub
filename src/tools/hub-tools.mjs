@@ -22,7 +22,9 @@ const tools = [
   ['stop', 'Stop an app after checking whether it is safe to stop.', { id, force: bool }, ['id']],
   ['logs', 'Read recent lines from an app log.', { id, lines: integer(1, 1000) }, ['id']],
   ['activity', 'Read recent hub activity.', { limit: integer(0, 1000), kind: string }],
-  ['inbox', 'Read the hub inbox.', {}],
+  ['inbox', 'Claim waiting AgentHub page requests. To mark claimed requests handled, call again with handledIds after dealing with them.', {
+    handledIds: { ...array(string), description: 'IDs of requests already handled. This call only acknowledges those requests.' },
+  }],
   ['settings', 'Read or change an app’s autostart and money approval settings.', {
     id, autostart: bool, moneyApproval: choice('agent', 'ask'),
   }, ['id']],
@@ -89,7 +91,7 @@ function failure(error) {
 
 export function createHubTools({
   supervisor, gateway, activity, state, install, agents, readInbox, onChange, runMutation = run => run(),
-  takeInbox = readInbox, pageInstalls, hubUpdateStatus = () => undefined,
+  takeInbox = readInbox, acknowledgeInbox = () => {}, pageInstalls, hubUpdateStatus = () => undefined,
   keys, keyRequests, onKeysChange = () => {}, runAppWork = (_entry, run) => run(),
 }) {
   const service = async () => {
@@ -154,7 +156,10 @@ export function createHubTools({
     }),
     hub_logs: async ({ id, lines = 50 }) => ({ id, logs: await supervisor.logs(id, lines) }),
     hub_activity: args => activity.readActivity(args),
-    hub_inbox: () => takeInbox(),
+    hub_inbox: ({ handledIds }) => {
+      if (handledIds === undefined) return takeInbox();
+      acknowledgeInbox(handledIds);
+    },
     hub_settings: async ({ id, autostart, moneyApproval }) => {
       const snapshot = state.read();
       const entry = lookup(snapshot.apps, id);

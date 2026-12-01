@@ -29,10 +29,18 @@ const methods = [
 ];
 const TOOLS_CHANGED = 'notifications/tools/list_changed';
 const listChanges = new Set(['tools', 'prompts', 'resources'].map(kind => 'notifications/' + kind + '/list_changed'));
+const CLAUDE_CHANNEL = 'claude/channel';
 
 function supportsForm(capabilities) {
   const elicitation = capabilities?.elicitation;
   return Boolean(elicitation && (elicitation.form || Object.keys(elicitation).length === 0));
+}
+
+function supportsInboxPush(server) {
+  if (server.getClientCapabilities()?.experimental?.[CLAUDE_CHANNEL]) return true;
+  // Claude Code advertises the server side of Channels only. Its launch configuration supplies the opt-in.
+  return process.env.AGENT_HUB_CLAUDE_CHANNEL === '1' &&
+    /^(claude-code|claude code)$/i.test(server.getClientVersion()?.name ?? '');
 }
 
 export async function startConnector({
@@ -40,20 +48,30 @@ export async function startConnector({
 } = {}) {
   await ensureDaemon(paths);
   const server = new Connector({ name: 'agent-hub', version }, {
-    instructions, capabilities: { tools: { listChanged: true }, prompts: { listChanged: true }, resources: { listChanged: true } },
+    instructions,
+    capabilities: {
+      experimental: { [CLAUDE_CHANNEL]: {} },
+      tools: { listChanged: true }, prompts: { listChanged: true }, resources: { listChanged: true },
+    },
   });
   const lifetime = new AbortController();
   let peer, connecting, tools;
   const notify = (method, params) => void server.notification({ method, params }).catch(() => {});
   const handleDaemonRequest = {
-    handle: async (method, { message }, { parent, signal }) => {
+    handle: async (method, params, { parent, signal }) => {
+      if (method === 'inbox/push') {
+        if (!supportsInboxPush(server)) throw new McpError(ErrorCode.MethodNotFound, 'Inbox push is disabled for this agent.');
+        signal.throwIfAborted();
+        await server.notification({ method: 'notifications/' + CLAUDE_CHANNEL, params });
+        return { pushedAt: new Date().toISOString() };
+      }
       if (method !== 'elicitation/create' || !parent || !supportsForm(server.getClientCapabilities())) {
         throw new McpError(ErrorCode.MethodNotFound, 'This agent cannot ask the user for approval.');
       }
       return parent.sendRequest({
         method,
         params: {
-          mode: 'form', message,
+          mode: 'form', message: params.message,
           requestedSchema: {
             type: 'object', properties: { approve: { type: 'boolean', title: 'Approve' } }, required: ['approve'],
           },
@@ -78,6 +96,7 @@ export async function startConnector({
         connection = new RpcPeer(await connectSocket(paths.socket), handleDaemonRequest);
         await connection.request('hello', {
           agent: server.getClientVersion(), pid: process.pid, elicitation: supportsForm(server.getClientCapabilities()),
+          canReceiveInboxPush: supportsInboxPush(server),
         }, { signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]) });
         signal.throwIfAborted();
         peer = connection;
