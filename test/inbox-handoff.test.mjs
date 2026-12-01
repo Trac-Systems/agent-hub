@@ -146,6 +146,7 @@ test('tool results get one separate reminder per waiting request and the page se
   const arguments_ = { text: 'App result', nested: { sample: true } };
   const appCall = () => call(client, 'echo_echo', arguments_);
   const results = await Promise.all([appCall(), appCall()]);
+  // The echo tool declares an output schema, so its structured data stays exactly as the app returned it.
   assert.deepEqual(results.map(result => result.structuredContent), [arguments_, arguments_]);
   const contents = results.map(result => result.content.map(block => block.text));
   assert.ok(contents.every(([original]) => original === JSON.stringify(arguments_)));
@@ -154,7 +155,10 @@ test('tool results get one separate reminder per waiting request and the page se
   const third = await post(page, inboxPath, { text: 'Three' });
   const hubResult = await call(client, 'hub_activity', { limit: 1 });
   assert.equal(hubResult.content[1].text, '1 AgentHub page request is waiting: call hub_inbox.');
-  assert.deepEqual(JSON.parse(hubResult.content[0].text), hubResult.structuredContent);
+  // Hub tools declare no output schema: the note also goes into structuredContent, which Claude Code shows instead of content.
+  const { agentHubInbox, ...hubData } = hubResult.structuredContent;
+  assert.equal(agentHubInbox, '1 AgentHub page request is waiting: call hub_inbox.');
+  assert.deepEqual(JSON.parse(hubResult.content[0].text), hubData);
   assert.equal((await call(client, 'hub_status')).content.length, 1);
 
   const claimed = (await call(client, 'hub_inbox')).structuredContent.items;

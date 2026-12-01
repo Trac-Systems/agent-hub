@@ -320,7 +320,17 @@ export async function startDaemon({
               if (session.role === 'cli' || signal.aborted) return result;
               try {
                 const note = inbox.reminder();
-                if (note) return { ...result, content: [...result.content, note] };
+                if (note) {
+                  const withNote = { ...result, content: [...(result.content ?? []), note] };
+                  // Clients such as Claude Code show structuredContent instead of content when both exist, so the note
+                  // goes there too, unless the tool declares an output schema that an extra field could break.
+                  const structured = result.structuredContent;
+                  if (structured && typeof structured === 'object' && !Array.isArray(structured)) {
+                    const definition = [...tools.tools, ...await gateway.list('tools')].find(tool => tool.name === params.name);
+                    if (!definition?.outputSchema) withNote.structuredContent = { ...structured, agentHubInbox: note.text };
+                  }
+                  return withNote;
+                }
               } catch {
                 log('Could not record an AgentHub inbox reminder.');
               }
