@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs';
 import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
 import { tmpdir } from 'node:os';
 import { run } from '../exec.mjs';
 import { gitPin, stageGitDependencies } from './git-dependencies.mjs';
@@ -23,6 +24,21 @@ export function npmEnvironment(node) {
   if (node) path.unshift(dirname(node));
   env.PATH = [...new Set(path)].join(delimiter);
   return env;
+}
+
+// Windows installs npm as npm.cmd, which spawn() cannot start without a shell. Run npm's own CLI script with Node
+// instead: first the copy next to the Node that runs the app, then the copy next to an npm.cmd on PATH.
+export function npmCommand(node, { platform = process.platform, exists = existsSync, env = process.env } = {}) {
+  if (platform !== 'win32') return ['npm'];
+  const runtime = node ?? process.execPath;
+  const cli = dir => win32.join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  const candidates = [cli(win32.dirname(runtime))];
+  for (const dir of (env.PATH ?? env.Path ?? '').split(';').filter(dir => win32.isAbsolute(dir))) {
+    if (exists(win32.join(dir, 'npm.cmd'))) candidates.push(cli(dir));
+  }
+  const script = candidates.find(path => exists(path));
+  if (!script) throw new Error('The hub could not find npm next to Node. Reinstall Node.js with npm included.');
+  return [runtime, script];
 }
 
 function unsafeSpec(value) {
@@ -155,7 +171,7 @@ async function npm(argv, directory, execute, node, npmCache, message) {
   const cache = npmCache ?? await mkdtemp(join(tmpdir(), 'agent-hub-npm-'));
   const config = ['--userconfig=' + join(cache, 'user.npmrc'), '--globalconfig=' + join(cache, 'global.npmrc')];
   try {
-    const result = await execute(['npm', ...config, '--cache=' + cache, '--prefix=' + directory, '--no-update-notifier', ...argv], {
+    const result = await execute([...npmCommand(node), ...config, '--cache=' + cache, '--prefix=' + directory, '--no-update-notifier', ...argv], {
       cwd: directory, env: npmEnvironment(node), timeoutMs: 180_000,
     });
     if (result.code !== 0 || result.timedOut) throw new Error(message);

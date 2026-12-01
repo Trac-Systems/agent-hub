@@ -34,6 +34,9 @@ export function createKeychain({ paths = hubPaths(), platform = process.platform
   }
 
   async function get(id, env) {
+    // Without system secret storage nothing can be stored, so every secret reads as not set. Optional secrets then
+    // stay unset and the app starts; a required one still asks for agent-hub secret set, which explains the limit.
+    if (!supported) { checkSecretNames(id, env); return undefined; }
     const args = identifiers(id, env);
     const argv = platform === 'darwin'
       ? [MAC, 'find-generic-password', ...args, '-w']
