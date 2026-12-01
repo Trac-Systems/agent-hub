@@ -1064,6 +1064,7 @@ table.kprev tr.kp-same td.mono span:last-child { color: var(--muted); }
 .sheet.handoff .next { padding: 16px; }
 .handoff .ho-done + .sheet-f, .handoff .sheet-b[role="status"]:not(.ho-done) { text-align: left; }
 .handoff .sheet-b[role="status"]:not(.ho-done) { justify-items: start; }
+.handoff .sheet-b[role="status"] > .next { justify-self: stretch; }
 .fnext { margin-top: 4px; }
 .nx-on { display: flex; gap: 8px; align-items: center; padding: 9px 12px; border-radius: 10px; background: var(--info-soft); color: var(--ink); font-size: 13px; animation: in .2s var(--ease); }
 .nx-on.done { background: var(--ok-soft); }
@@ -1100,6 +1101,9 @@ table.kprev tr.kp-same td.mono span:last-child { color: var(--muted); }
 .dock-f .link + .link { color: var(--muted); font-weight: 500; }
 @media (max-width: 600px) {
   .dock { left: 10px; right: 10px; bottom: 10px; width: auto; }
+  .dock-l { white-space: normal; line-height: 1.4; }
   .dock-copy { padding-left: 10px; padding-right: 10px; }
   .nx-s { margin-left: 0; }
 }
+/* room under the last card so the indicator never hides it */
+body:has(.dock) .view:not(.fill) { padding-bottom: 96px; }

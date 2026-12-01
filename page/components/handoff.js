@@ -5,7 +5,7 @@
 import { html, useEffect, useState } from '../lib/html.js';
 import { useStore, setState } from '../lib/store.js';
 import { hrefFor } from '../lib/router.js';
-import { closeHandoff, pasteLine, refreshConnect, patchHandoff, forgetHandoff, removeRequest } from '../lib/actions.js';
+import { closeHandoff, pasteLine, refreshConnect, refreshInbox, patchHandoff, forgetHandoff, removeRequest } from '../lib/actions.js';
 import { INBOX_LINE, phaseOf, recordFor, stagingFor, visible, stateText, leadFor, canPush, agentLabel, kindOf, DONE_MS } from '../lib/handoff.js';
 import { Icon, Copy, copyText } from './ui.js';
 import { Sheet } from './sheets.js';
@@ -210,6 +210,15 @@ export function HandoffDock() {
       else if (p.phase === 'done' && now - entry.doneAt > DONE_MS * 10) forgetHandoff(entry.id);
     }
   });
+
+  // State events can arrive coalesced, so a request the agent took may never change the inbox count the page saw.
+  // While one of ours waits, read the inbox every few seconds too (local and small).
+  const polling = rows.some(({ entry, p }) => !entry.untracked && p.wait);
+  useEffect(() => {
+    if (!polling) return;
+    const t = setInterval(refreshInbox, 3000);
+    return () => clearInterval(t);
+  }, [polling]);
 
   const shown = rows.filter(({ entry, p }) => visible(entry, p, now));
   if (!shown.length || route.name === 'agents' || sheet || overlay?.type === 'install' || overlay?.type === 'update') return null;
