@@ -58,11 +58,11 @@ export function runFixtureApp(command, data) {
   });
 }
 
-export async function connectAgent(paths, name, options, configure) {
+export async function connectAgent(paths, name, options, configure, env) {
   const client = new Client({ name, version: '1.0.0' }, options);
   configure?.(client);
   const transport = new StdioClientTransport({
-    command: process.execPath, args: [bin, 'mcp'], env: { AGENT_HUB_HOME: paths.home }, stderr: 'ignore',
+    command: process.execPath, args: [bin, 'mcp'], env: { ...env, AGENT_HUB_HOME: paths.home }, stderr: 'ignore',
   });
   try { await client.connect(transport, { timeout: 15_000 }); }
   catch (error) { await transport.close(); throw error; }

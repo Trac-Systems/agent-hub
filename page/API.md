@@ -22,7 +22,8 @@ supports the earlier screens. Fields marked **(added)** are additions to the bri
 ```jsonc
 {
   "hub": { "version": "0.1.0" },
-  "agents": [{ "name": "Claude Code", "kind": "terminal" | "extension", "tools": 61, "connectedAt": "ISO" }],
+  "agents": [{ "name": "claude-code", "kind": "terminal" | "extension", "tools": 61, "connectedAt": "ISO",
+               "canReceiveInboxPush": true }],
   "apps": [{
     "id": "weather-station", "name": "Weather Station", "version": "0.2.0",
     "trust": "verified" | "community",
@@ -39,6 +40,8 @@ supports the earlier screens. Fields marked **(added)** are additions to the bri
                     "tab": "alerts" }]  // optional; tab (added, round 2): where Review leads
   }],
   "inbox": 0,                          // requests waiting for the agent
+  "inboxItems": [{ "id": "request-id", "at": "ISO", "appId": "pixel-oracle", "delivery": "seen",
+                   "pushedTo": "claude-code", "pushedAt": "ISO", "seenAt": "ISO" }],
   "installs": [{ "stagingId": "stg_…", "id": "pixel-oracle", "name": "pixel-oracle",
                  "kind": "install" | "update", "step": "fetch" | "scan" | "review" | "confirm" | "start" | "done" | "failed" }]  // (added)
 }
@@ -365,10 +368,26 @@ Display the value only in the confirmation flow. Keep it out of event payloads, 
 
 - `POST /api/inbox { appId?, text }` → `{ ok, id }`: queued for the agent (`hub_inbox`). With no agent connected the page
   shows the request as one short line to paste into a new agent chat (`Use AgentHub to install <id>`, `Use AgentHub: <text>`).
-- `GET /api/inbox` → `[{ id, at, appId, text }]` **(added)**, `DELETE /api/inbox/:id` **(added)**.
+- `GET /api/inbox` returns unclaimed requests with `id`, `at` (queued at), `appId` (or `null`), `text`, and the delivery fields below.
+  Add `?includeHistory=1` to include up to 100 recent seen and handled records. These records omit request text.
+- `DELETE /api/inbox/:id` → `{ ok: true }` removes a pending request and records it as handled. It also marks a seen request handled.
+- `/api/state.inbox` counts unclaimed requests. `/api/state.inboxItems` lists delivery metadata for unclaimed and recent seen or handled requests.
+  State events carry the same fields. Match records by the ID returned by `POST /api/inbox`.
+- `/api/state.agents[].canReceiveInboxPush` is true when the session opted into the Claude Code channel protocol.
+  The hub sends at most one notification for a new request, to the first connected session with that field set to true.
 - `GET /api/prompt?action=install|update|uninstall&id=` → `{ text }` (`id` **added**), e.g. `Install RESET with AgentHub.`
 - `GET /api/connect` → `[{ agent, command, note }]` **(added)**: the one-line connect command per agent for the Agents view.
   The hub owns these so they stay right as agents change their CLIs.
+
+| `delivery` | Meaning | Additional fields |
+|---|---|---|
+| `queued` | Waiting for the agent to read the inbox | |
+| `pushed` | The notification was written to a connected client | `pushedTo` (client name), `pushedAt` (ISO timestamp) |
+| `seen` | An agent claimed the request with `hub_inbox` | `seenAt` (ISO timestamp) |
+| `handled` | The agent acknowledged the request with `hub_inbox { handledIds }`, or the user removed it | `handledAt` (ISO timestamp) |
+
+Later states keep earlier delivery fields when available. `pushed` records a transport write. Wait for `seenAt` to know
+that an agent read the request. Install and update status is tracked separately in `/api/state.installs`.
 
 ## Money approvals
 

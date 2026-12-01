@@ -48,7 +48,14 @@ export async function loadInstall(options) {
 }
 
 export function readInbox(paths) {
+  return readInboxState(paths).items;
+}
+
+export function readInboxState(paths) {
   const inbox = json(paths.inbox, []);
   const items = Array.isArray(inbox) ? inbox : inbox?.items;
-  return Array.isArray(items) ? items : [];
+  return {
+    items: Array.isArray(items) ? items : [],
+    history: Array.isArray(inbox?.history) ? inbox.history : [],
+  };
 }

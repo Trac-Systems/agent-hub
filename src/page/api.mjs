@@ -31,7 +31,7 @@ function needBool(value, name) {
 }
 
 export function createPageApi({
-  state, supervisor, gateway, keychain, activity, install, installs, inbox, approvals, events, agents, synchronize,
+  state, supervisor, gateway, keychain, activity, install, installs, inbox, pushInbox, approvals, events, agents, synchronize,
   redact, log, hubUpdateStatus = () => undefined, runAppWork = (_entry, run) => run(), fetch = globalThis.fetch,
   keys, keyRequests, runMutation = run => run(), counter,
 }) {
@@ -89,7 +89,9 @@ export function createPageApi({
     const [available, processes, toolCount] = await Promise.all([
       stateUpdates(), Promise.all(entries.map(processFor)), sessions.length ? gateway.toolCount() : 0,
     ]);
-    const connected = sessions.map(({ name, kind, connectedAt }) => ({ name, kind, tools: toolCount + hubToolNames.length, connectedAt }));
+    const connected = sessions.map(({ name, kind, connectedAt, canReceiveInboxPush }) => ({
+      name, kind, tools: toolCount + hubToolNames.length, connectedAt, canReceiveInboxPush,
+    }));
     const apps = entries.map((entry, index) => summary(entry, processes[index], available.find(item => item.id === entry.manifest.id)));
     // One entry per app: the newest plan. Older plans for the same app stay reviewable by ID until they are pruned.
     const newest = new Map(installs.list().map(stage => [stage.id, stage]));
@@ -99,8 +101,10 @@ export function createPageApi({
     const update = available.find(item => item.kind === 'hub') ??
       (hubUpdateStatus() && updateView({ kind: 'hub', name: 'AgentHub', ...hubUpdateStatus(), currentVersion: version }));
     const installTotal = counter?.count();
+    const { pending, items } = inbox.snapshot();
     return { hub: { version, ...(update && { update }), ...(installTotal && { installs: installTotal }),
-      ...(counter?.available() && { counter: counter.enabled() }) }, apps, agents: connected, inbox: inbox.read().length, installs: stages };
+      ...(counter?.available() && { counter: counter.enabled() }) },
+      apps, agents: connected, inbox: pending, inboxItems: items, installs: stages };
   }
   events.setStateReader(readState);
 
@@ -365,14 +369,15 @@ export function createPageApi({
       events.emit('update', {});
       return { ok: true };
     }
-    if (get && path === '/api/inbox') return inbox.read();
+    if (get && path === '/api/inbox') return inbox.read(query.get('includeHistory') === '1');
     if (post && path === '/api/inbox') {
       const { text, appId } = await body(req);
       if (typeof text !== 'string' || !text.trim() || text.length > 16_000 || (appId != null && (typeof appId !== 'string' || !appIdPattern.test(appId)))) {
         throw httpError(400, 'Enter a request for your agent.');
       }
-      const { id } = inbox.enqueue({ text: redact(text.trim()), appId });
-      return { ok: true, id };
+      const item = inbox.enqueue({ text: redact(text.trim()), appId });
+      await pushInbox(item);
+      return { ok: true, id: item.id };
     }
     const queued = /^\/api\/inbox\/([\w-]+)$/.exec(path);
     if (remove && queued) {
