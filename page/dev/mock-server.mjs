@@ -43,8 +43,9 @@ const clients = new Set();
 // How the simulated agent gets page requests (POST /api/dev/delivery, page/API.md "Inbox"):
 //   auto   it reads each request about a step after it is queued (as if the user told it, or it was woken)
 //   manual it waits until told: POST /api/dev/delivery { take: true } (the request stays `queued`)
-//   push   the hub wakes the first agent (`pushed`, then read a step later unless { hold: true })
+//   push   the hub wakes the first agent (`pushed`, then read a step later)
 //   legacy an older hub: no delivery fields, a read request just leaves the inbox
+// { hold: true } with push or legacy: the agent waits until told, as in manual.
 let delivery = { mode: 'auto', hold: false };
 db.inboxHistory = [];
 const receipt = ({ text, ...r }) => r;
@@ -159,7 +160,7 @@ function finishInstall(s) {
 }
 
 function agentPicksUp(req, now = false) {
-  if (delivery.mode === 'manual' || (delivery.mode === 'push' && delivery.hold)) return;
+  if (delivery.mode === 'manual' || delivery.hold) return;
   setTimeout(() => {
     if (!db.inbox.some((r) => r.id === req.id)) return;
     db.inbox = db.inbox.filter((r) => r.id !== req.id);
