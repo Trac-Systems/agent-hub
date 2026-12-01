@@ -2,6 +2,7 @@
 import { api } from './api.js';
 import { getState, setState, toast } from './store.js';
 import { go } from './router.js';
+import { KEEP_MS, kindOf } from './handoff.js';
 
 export async function refreshState() {
   try { setState({ hub: await api.get('/api/state') }); } catch (e) { if (e.status === 401) setState({ locked: true }); }
@@ -27,7 +28,7 @@ export async function refreshKeys() {
 }
 
 export async function refreshInbox() {
-  try { setState({ inbox: await api.get('/api/inbox') }); } catch { /* ignore */ }
+  try { const at = Date.now(); setState({ inbox: await api.get('/api/inbox'), inboxAt: at }); } catch { /* ignore */ }
 }
 export async function refreshConnect() {
   if (getState().connect.length) return;
@@ -67,23 +68,50 @@ export function pasteLine(text) {
   return m ? `Use AgentHub to ${m[1].toLowerCase()} ${m[2]}` : `Use AgentHub: ${t}`;
 }
 
-export function sentTo(agents) {
-  const names = agents.map((a) => a.name);
-  return names.length === 1
-    ? `Sent to ${names[0]}. It picks this up at its next turn.`
-    : `Sent to ${names.slice(0, -1).join(', ')} and ${names.at(-1)}. The first to look picks this up at its next turn.`;
+// Requests this page queued, so the page can show where each one is until the agent has it (lib/handoff.js).
+// Kept in localStorage so a reload keeps the state on the install sheet and in the indicator.
+const HANDOFFS = 'agent-hub.handoffs';
+export function loadHandoffs() {
+  try {
+    const list = JSON.parse(localStorage.getItem(HANDOFFS) || '[]');
+    return Array.isArray(list) ? list.filter((e) => e && typeof e.id === 'string' && Date.now() - e.at < KEEP_MS) : [];
+  } catch { return []; }
+}
+function saveHandoffs(list) {
+  try { localStorage.setItem(HANDOFFS, JSON.stringify(list)); } catch { /* the page still tracks them until reload */ }
+}
+export function setHandoffs(fn) {
+  setState((s) => {
+    const handoffs = fn(s.handoffs).filter((e) => Date.now() - e.at < KEEP_MS).slice(-30);
+    saveHandoffs(handoffs);
+    return { handoffs };
+  });
+}
+export const trackHandoff = (entry) => setHandoffs((list) => [...list.filter((e) => e.id !== entry.id), entry]);
+export const patchHandoff = (id, patch) => setHandoffs((list) => list.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+export const forgetHandoff = (id) => setHandoffs((list) => list.filter((e) => e.id !== id));
+
+export async function removeRequest(id) {
+  try { await api.del('/api/inbox/' + id); } catch (e) { toast(e.message, { error: true }); return; }
+  forgetHandoff(id);
+  refreshState(); refreshInbox();
 }
 
-// Always queues. With an agent connected a toast says who gets it; without one a sheet shows the line to paste.
-export async function askAgent(text, appId, line) {
+// Always queues, and returns the request id (or null). The page then shows the next step where the user clicked:
+// `inline` callers (the install sheet, panel forms) draw it themselves; otherwise the global indicator opens. With no
+// agent connected a sheet shows the line to paste and the connect commands, unless the caller shows those too.
+export async function askAgent(text, appId, line, { inline = false, noAgentSheet = !inline, kind, target, name } = {}) {
   try {
-    await api.post('/api/inbox', { text, appId: appId || undefined });
+    const r = await api.post('/api/inbox', { text, appId: appId || undefined });
+    const k = kind ? { kind, target } : kindOf(text);
+    const pasted = line || pasteLine(text);
+    if (r?.id) trackHandoff({ id: r.id, at: Date.now(), text, line: pasted, appId: appId || null, name, ...k });
     const agents = getState().hub?.agents || [];
-    if (agents.length) toast(sentTo(agents), { ms: 4200 });
-    else setState({ handoff: { line: line || pasteLine(text) } });
+    if (!agents.length && noAgentSheet) setState({ handoff: { line: pasted, id: r?.id } });
+    else if (agents.length && !inline) setState({ dockOpen: true });
     refreshInbox();
-    return true;
-  } catch (e) { toast(e.message, { error: true }); return false; }
+    return r?.id || true;
+  } catch (e) { toast(e.message, { error: true }); return null; }
 }
 export const closeHandoff = () => setState({ handoff: null });
 

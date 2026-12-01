@@ -47,6 +47,8 @@ test('real daemon flows in Chrome Headless Shell', { skip, timeout: 45_000 }, as
   await tab.locator('.side').getByText('Echo', { exact: true }).click();
   await tab.locator('.hhead').getByRole('button', { name: 'Start', exact: true }).click();
   await tab.locator('.hhead').getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  // An app with a dashboard opens on it; the panels are on Overview.
+  await tab.locator('#tab-overview').click();
   await tab.getByText('Panel arguments arrived.').waitFor();
   await writeFile(join(page.echo.data, 'blocked'), '');
   await tab.locator('.hhead').getByRole('button', { name: 'Stop', exact: true }).click();
@@ -56,7 +58,7 @@ test('real daemon flows in Chrome Headless Shell', { skip, timeout: 45_000 }, as
 
   await tab.waitForSelector('#tab-dashboard');
   await tab.focus('#tab-overview');
-  await tab.keyboard.press('ArrowRight');
+  await tab.keyboard.press('ArrowLeft'); // Dashboard comes first
   await tab.frameLocator('iframe').getByText('Use Open in browser to view this dashboard.').waitFor();
   const opened = context.waitForEvent('page');
   await tab.getByRole('link', { name: 'Open in browser' }).click();
@@ -80,11 +82,15 @@ test('real daemon flows in Chrome Headless Shell', { skip, timeout: 45_000 }, as
   assert.deepEqual(await handoff.locator('.cl-a').allInnerTexts(), ['Claude Code', 'Codex', 'Claude Desktop']);
   const agent = await connectAgent(page.paths, 'Browser fixture');
   page.cleanup.push(() => agent.close());
+  // Connected, but the agent still has to be told: the sheet shows the inbox line until the agent has the request.
   await handoff.getByRole('heading', { name: 'Agent connected' }).waitFor();
-  await handoff.waitFor({ state: 'detached' });
+  await handoff.locator('.next.tell').getByText('Check the AgentHub inbox', { exact: true }).waitFor();
+  assert.deepEqual(await handoff.locator('.next .nx-ag').allInnerTexts(), ['Browser fixture']);
   const inbox = await agentTool(agent, 'inbox');
   assert.equal(inbox.items[0].text, 'Echo: Check the fixture inbox.');
   assert.equal(inbox.items[0].appId, echoId);
+  await handoff.getByText('Browser fixture has your request.').waitFor();
+  await handoff.waitFor({ state: 'detached' });
 
   await post(page, echoPath + '/settings', { moneyApproval: 'ask' });
   await tab.locator('.side').getByText('Home', { exact: true }).click();
@@ -96,9 +102,16 @@ test('real daemon flows in Chrome Headless Shell', { skip, timeout: 45_000 }, as
   await tab.locator('.side').getByText('Library', { exact: true }).click();
   await tab.locator('.lcard').filter({ hasText: manifest.name }).getByRole('button', { name: 'Install' }).click();
   await tab.locator('.sheet').getByRole('button', { name: 'Send to agent' }).click();
-  await tab.locator('.toast').getByText('Sent to Browser fixture. It picks this up at its next turn.').waitFor();
+  // Right in the sheet: who does the work, the line to tell the agent, who is connected, and that it waits.
+  const next = tab.locator('.sheet .next.tell');
+  await next.getByText('Next: tell your agent').waitFor();
+  await next.getByText('Your agent does the review and install. Tell it:').waitFor();
+  assert.equal(await next.locator('.copy.prompt code').innerText(), 'Check the AgentHub inbox');
+  assert.deepEqual(await next.locator('.nx-ag').allInnerTexts(), ['Browser fixture']);
+  await tab.locator('.sheet-f').getByText('Waiting for your agent').waitFor();
   await eventually(async () => (await ok(page, '/api/inbox')).length, 'The install request did not reach the inbox.');
   assert.match((await agentTool(agent, 'inbox')).items[0].text, /hub_install_plan/);
+  await tab.locator('.sheet .next.on-it').getByText('Your agent is on it').waitFor();
   const stage = await agentTool(agent, 'install_plan', { ref: manifest.id });
   await review(agent, stage.stagingId, true);
   const accept = tab.locator('.sheet-f input[type=checkbox]');
@@ -114,6 +127,7 @@ test('real daemon flows in Chrome Headless Shell', { skip, timeout: 45_000 }, as
   await tab.locator('.hhead').getByRole('button', { name: /Update to/ }).click();
   await tab.getByText('Security fixes for the fixture.').waitFor();
   await tab.locator('.sheet').getByRole('button', { name: 'Send to agent' }).click();
+  await tab.locator('.sheet .next.tell').getByText('Your agent does the review and update. Tell it:').waitFor();
   await eventually(async () => (await ok(page, '/api/inbox')).length, 'The update request did not reach the inbox.');
   assert.match((await agentTool(agent, 'inbox')).items[0].text, /hub_update_plan/);
   const update = await agentTool(agent, 'update_plan', { id: echoId });

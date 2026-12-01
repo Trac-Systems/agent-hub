@@ -3,14 +3,12 @@ import { useStore, setSideCollapsed } from '../lib/store.js';
 import { hrefFor } from '../lib/router.js';
 import { openPalette } from '../lib/actions.js';
 import { Icon, HubMark, Dot, Kbd, Glyph, modKey } from './ui.js';
-import { PasteLines } from './handoff.js';
 import { plural, fmtNum } from '../lib/format.js';
 
 export function Sidebar() {
   const hub = useStore((s) => s.hub);
   const route = useStore((s) => s.route);
   const approvals = useStore((s) => s.approvals);
-  const inbox = useStore((s) => s.inbox);
   const collapsed = useStore((s) => s.sideCollapsed);
   const apps = hub?.apps || [];
   const agents = hub?.agents || [];
@@ -52,12 +50,6 @@ export function Sidebar() {
     <div class="side-foot">
       <div class="sep-line"></div>
       ${nav('settings', 'settings', 'Settings', hrefFor.settings())}
-      ${!agents.length && inbox.length > 0 && html`<section class="side-inbox" aria-labelledby="si-h">
-        <div class="si-h" id="si-h"><${Icon} name="inbox" cls="ic-sm" />${plural(inbox.length, 'request')} waiting</div>
-        <p>Paste a line into a new chat with your agent:</p>
-        <${PasteLines} items=${inbox} />
-        ${inbox.length > 3 && html`<a class="si-more" href=${hrefFor.agents()}>See all ${inbox.length}</a>`}
-      </section>`}
       ${hub?.hub?.installs && html`<div class="installs" title=${`AgentHub installs, counted anonymously${hub.hub.installs.active7d != null ? `. ${fmtNum(hub.hub.installs.active7d)} active this week.` : '.'}`}>
         <${Icon} name="globe" cls="ic-sm" /><span><b>${fmtNum(hub.hub.installs.installs)}</b> ${hub.hub.installs.installs === 1 ? 'install' : 'installs'}</span></div>`}
       <a class="agents-chip" href=${hrefFor.agents()} aria-current=${cur('agents')} title="Agents">

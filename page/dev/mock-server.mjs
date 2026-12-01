@@ -40,6 +40,15 @@ const db = makeFixtures(Date.now(), { fresh: FRESH });
 const keys = makeKeys({ fresh: FRESH });
 const AGENTS = db.agents.length ? db.agents : [{ name: 'Claude Code', kind: 'terminal', tools: 31, connectedAt: new Date().toISOString() }];
 const clients = new Set();
+// How the simulated agent gets page requests (POST /api/dev/delivery, page/API.md "Inbox"):
+//   auto   it reads each request about a step after it is queued (as if the user told it, or it was woken)
+//   manual it waits until told: POST /api/dev/delivery { take: true } (the request stays `queued`)
+//   push   the hub wakes the first agent (`pushed`, then read a step later)
+//   legacy an older hub: no delivery fields, a read request just leaves the inbox
+// { hold: true } with push or legacy: the agent waits until told, as in manual.
+let delivery = { mode: 'auto', hold: false };
+db.inboxHistory = [];
+const receipt = ({ text, ...r }) => r;
 
 // ---------- helpers ----------
 const json = (res, code, body) => {
@@ -70,9 +79,10 @@ function syncStation() {
 function publicState() {
   return {
     hub: db.hub,
-    agents: db.agents,
+    agents: delivery.mode === 'legacy' ? db.agents.map(({ canReceiveInboxPush, ...a }) => a) : db.agents,
     apps: db.apps,
     inbox: db.inbox.length,
+    ...(delivery.mode !== 'legacy' && { inboxItems: [...db.inbox.map(receipt), ...db.inboxHistory] }),
     installs: Object.values(db.installs).filter((s) => s.step !== 'done' || Date.now() - s.doneAt < 60_000)
       .map(({ stagingId, id, name, kind, step }) => ({ stagingId, id, name, kind, step })),
   };
@@ -149,9 +159,12 @@ function finishInstall(s) {
   }, STEP);
 }
 
-function agentPicksUp(req) {
+function agentPicksUp(req, now = false) {
+  if (delivery.mode === 'manual' || delivery.hold) return;
   setTimeout(() => {
+    if (!db.inbox.some((r) => r.id === req.id)) return;
     db.inbox = db.inbox.filter((r) => r.id !== req.id);
+    if (delivery.mode !== 'legacy') db.inboxHistory = [...db.inboxHistory, receipt({ ...req, delivery: 'seen', seenAt: new Date().toISOString() })].slice(-100);
     logActivity({ appId: req.appId || null, kind: 'agent', text: `Picked up your request: “${req.text}”`, agent: db.agents[0]?.name || 'Your agent' });
     const m = /^(install|update) (.+?) with AgentHub/i.exec(req.text);
     if (m) {
@@ -166,7 +179,7 @@ function agentPicksUp(req) {
       }
     }
     pushState();
-  }, STEP);
+  }, now ? 0 : STEP);
 }
 
 // ---------- API ----------
@@ -300,12 +313,17 @@ async function api(req, res, url) {
     const text = String(body.text || '').trim().slice(0, 2000);
     if (!text) return json(res, 400, { ok: false, message: 'Empty request.' });
     const item = { id: 'in_' + randomUUID().slice(0, 8), at: new Date().toISOString(), appId: body.appId || null, text };
+    if (delivery.mode !== 'legacy') item.delivery = 'queued';
+    const woken = delivery.mode === 'push' && db.agents.find((a) => a.canReceiveInboxPush);
+    if (woken) Object.assign(item, { delivery: 'pushed', pushedTo: woken.name, pushedAt: new Date().toISOString() });
     db.inbox.push(item);
     pushState();
     if (db.agents.length) agentPicksUp(item);
     return json(res, 200, { ok: true, id: item.id });
   }
   if ((r = m(/^\/api\/inbox\/([\w-]+)$/)) && method === 'DELETE') {
+    const gone = db.inbox.find((x) => x.id === r[1]);
+    if (gone && delivery.mode !== 'legacy') db.inboxHistory.push(receipt({ ...gone, delivery: 'handled', handledAt: new Date().toISOString() }));
     db.inbox = db.inbox.filter((x) => x.id !== r[1]);
     pushState();
     return json(res, 200, { ok: true });
@@ -369,13 +387,30 @@ async function api(req, res, url) {
   // { count: 1 } connects only the first. { drop: true } empties the inbox first (resets between screenshots).
   if (p === '/api/dev/agents' && method === 'POST') {
     const body = await readBody(req);
-    if (body.drop) db.inbox = [];
+    if (body.drop) { db.inbox = []; db.inboxHistory = []; }
     if (body.connected) {
       db.agents = AGENTS.slice(0, body.count || AGENTS.length).map((a) => ({ ...a, connectedAt: new Date().toISOString() }));
       for (const item of db.inbox) agentPicksUp(item);
     } else db.agents = [];
     pushState();
     return json(res, 200, { ok: true });
+  }
+  // { mode: 'auto'|'manual'|'push'|'legacy', hold? } sets how the simulated agent gets requests (see `delivery` above);
+  // { take: true } makes it read everything waiting now; { handled: true } marks what it read as handled.
+  if (p === '/api/dev/delivery' && method === 'POST') {
+    const body = await readBody(req);
+    if (body.mode) {
+      delivery = { mode: body.mode, hold: !!body.hold };
+      for (const a of db.agents) a.canReceiveInboxPush = body.mode === 'push' && a === db.agents[0];
+      for (const a of AGENTS) a.canReceiveInboxPush = body.mode === 'push' && a === AGENTS[0];
+    }
+    if (body.take) { const mode = delivery; delivery = { mode: mode.mode === 'legacy' ? 'legacy' : 'auto' }; for (const item of db.inbox) agentPicksUp(item, true); delivery = mode; }
+    if (body.handled) {
+      const at = new Date().toISOString();
+      db.inboxHistory = db.inboxHistory.map((x) => (x.delivery === 'seen' ? { ...x, delivery: 'handled', handledAt: at } : x));
+    }
+    pushState();
+    return json(res, 200, { ok: true, delivery });
   }
   // { action: 'backup'|'restore', selection? } queues an agent request for the Keys page; { clear: true } drops them all;
   // { reset: true } puts the fixture keys, archives and the one pending request back.

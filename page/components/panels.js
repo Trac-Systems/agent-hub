@@ -4,6 +4,7 @@ import { Icon, Tip, Chip, copyText } from './ui.js';
 import { Sparkline, LineChart } from './charts.js';
 import { fmtNum } from '../lib/format.js';
 import { askAgent, callTool } from '../lib/actions.js';
+import { RequestStatus } from './handoff.js';
 import { hrefFor } from '../lib/router.js';
 import { ago } from '../lib/format.js';
 import { Timeline } from './activity.js';
@@ -283,6 +284,7 @@ function FormPanel({ p, appSummary }) {
   const [vals, setVals] = useState(() => Object.fromEntries(d.fields.map((f) => [f.name, f.value ?? ''])));
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [sent, setSent] = useState(null); // the inbox request this form queued: its next step shows under the button
   const money = d.submit.to === 'tool' && d.submit.money;
   const fill = (t) => t.replace(/\{(\w+)\}/g, (_, k) => String(vals[k]));
   const runTool = async () => {
@@ -298,7 +300,8 @@ function FormPanel({ p, appSummary }) {
     if (d.submit.to === 'tool') { await runTool(); return; }
     setBusy(true);
     const text = d.submit.template.replace(/\{(\w+)\}/g, (_, k) => String(vals[k]).toLowerCase());
-    await askAgent(text, appSummary.id);
+    const id = await askAgent(text, appSummary.id, undefined, { inline: true, noAgentSheet: true });
+    if (typeof id === 'string') setSent(id);
     setBusy(false);
   };
   const m = d.meter;
@@ -321,5 +324,6 @@ function FormPanel({ p, appSummary }) {
             <button class="btn sm money" type="button" data-autofocus disabled=${busy} onClick=${runTool}>Confirm · ${vals[money.field]} ${money.unit}</button></div>
         </div>`
       : html`<div class="fsub"><button class="btn" type="submit" disabled=${busy}><${Icon} name="send" cls="ic-sm" />${d.submit.label}</button></div>`}
+    ${sent && html`<div class="fnext"><${RequestStatus} id=${sent} /></div>`}
   </form>`;
 }

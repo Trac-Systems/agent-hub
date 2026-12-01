@@ -4,6 +4,7 @@ import { api } from '../lib/api.js';
 import { hrefFor, go } from '../lib/router.js';
 import { startApp, stopApp, answerApproval, openUpdate, openPalette, getPrompt } from '../lib/actions.js';
 import { Icon, Glyph, Trust, Tip, Toggle, Seg, Copy, Chip, Skeleton, copyText } from './ui.js';
+import { RequestButton } from './handoff.js';
 import { Panels } from './panels.js';
 import { fmtNum } from '../lib/format.js';
 import { acceptHeight } from '../lib/embed.js';
@@ -75,7 +76,7 @@ export function AppView({ id, tab }) {
         </div>
       </div>
       <div class="acts">
-        ${h.update && html`<button class="btn" onClick=${() => openUpdate(h.id)}><${Icon} name=${h.update.security ? 'shield' : 'update'} cls="ic-sm" />${h.update.requiresAgentHub ? 'Update AgentHub first' : `Update to ${h.update.version}`}</button>`}
+        ${h.update && html`<${RequestButton} kind="update" target=${h.id} cls="btn" onClick=${() => openUpdate(h.id)}><${Icon} name=${h.update.security ? 'shield' : 'update'} cls="ic-sm" />${h.update.requiresAgentHub ? 'Update AgentHub first' : `Update to ${h.update.version}`}<//>`}
         <button class="btn" onClick=${() => openPalette('')} title="Ask your agent about this app"><${Icon} name="sparkle" cls="ic-sm" />Ask agent</button>
         ${h.running
           ? html`<${StopButton} h=${h} />`

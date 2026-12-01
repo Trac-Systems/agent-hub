@@ -3,7 +3,7 @@ import { html, render, useEffect } from './lib/html.js';
 import { takeToken, events } from './lib/api.js';
 import { useStore, setState, getState, applyTheme } from './lib/store.js';
 import { startRouter } from './lib/router.js';
-import { refreshState, refreshLibrary, refreshUpdates, refreshApprovals, refreshInbox, refreshConnect, refreshKeys, refreshIcons, openPalette, closeOverlay, closeHandoff } from './lib/actions.js';
+import { refreshState, refreshLibrary, refreshUpdates, refreshApprovals, refreshInbox, refreshConnect, refreshKeys, refreshIcons, openPalette, closeOverlay, closeHandoff, loadHandoffs } from './lib/actions.js';
 import { Sidebar } from './components/sidebar.js';
 import { Home } from './components/home.js';
 import { AppView } from './components/app.js';
@@ -13,10 +13,11 @@ import { Keys, BackupSheet, RestoreSheet, RevealSheet, ShareSheet } from './comp
 import { Agents, SettingsView } from './components/agents.js';
 import { Palette } from './components/palette.js';
 import { InstallSheet, UpdateSheet } from './components/sheets.js';
-import { NoAgentSheet } from './components/handoff.js';
+import { NoAgentSheet, HandoffDock } from './components/handoff.js';
 import { Icon, HubMark } from './components/ui.js';
 
 applyTheme(getState().theme);
+setState({ handoffs: loadHandoffs() });
 
 function Toasts() {
   const toasts = useStore((s) => s.toasts);
@@ -86,7 +87,7 @@ function App() {
     <${Sidebar} />
     <main class="main" id="main"><${View} /></main>
   </div>
-  <${Overlay} /><${NoAgentSheet} /><${Toasts} /><${Offline} />`;
+  <${HandoffDock} /><${Overlay} /><${NoAgentSheet} /><${Toasts} /><${Offline} />`;
 }
 
 async function boot() {
@@ -100,7 +101,7 @@ async function boot() {
     state: (s) => {
       const before = getState().hub;
       setState({ hub: s });
-      if (s.inbox !== before?.inbox) refreshInbox();
+      if (s.inbox !== before?.inbox || JSON.stringify(s.inboxItems) !== JSON.stringify(before?.inboxItems)) refreshInbox();
       // Installed apps changed (install, uninstall, update): their keys may have too.
       const ids = (h) => (h?.apps || []).map((a) => a.id + '@' + a.version).join();
       if (before && ids(s) !== ids(before)) { refreshKeys(); refreshIcons(); }

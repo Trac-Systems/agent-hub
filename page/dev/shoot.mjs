@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Screenshots of every view, dark and light, with chrome-headless-shell via playwright-core.
-//   PW_CORE=/path/to/node_modules/playwright-core PW_CHROME=/path/to/chrome-headless-shell node page/dev/shoot.mjs [only]
+//   PW_CORE=/path/to/node_modules/playwright-core PW_CHROME=/path/to/chrome-headless-shell node page/dev/shoot.mjs [only[,only…]]
 // Starts its own mock servers on 4417/4418/4420 and writes <name>-<theme>.png to PW_SHOTS_DIR or page/dev/shots.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -23,13 +23,16 @@ const OUT = process.env.PW_SHOTS_DIR || path.join(here, 'shots');
 await mkdir(OUT, { recursive: true });
 
 const servers = [];
+let freshPort = 0;
 async function server(port, extra = []) {
   const p = spawn(process.execPath, [path.join(here, 'mock-server.mjs'), '--port', String(port), '--token', 'shot', '--fast', ...extra], { stdio: ['ignore', 'pipe', 'inherit'] });
   servers.push(p);
+  p.base = `http://127.0.0.1:${port}`;
   await Promise.race([
     once(p.stdout, 'data'),
     once(p, 'exit').then(([code]) => { throw new Error(`Mock server on port ${port} exited with code ${code}.`); }),
   ]);
+  return p;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -43,7 +46,42 @@ const setStation = body => api(A, '/api/dev/weather-station', body);
 const resetStation = () => setStation({ mode: 'calibrated', balance: 10 });
 const agents = (body) => api(H, '/api/dev/agents', { drop: true, ...body });
 const noAgent = () => agents({ connected: false });
-const sendInstall = async (pg) => { await pg.click('.sheet-f >> text=Send to agent'); await pg.waitForSelector('.sheet.handoff h2'); };
+const sendInstall = async (pg) => { await pg.click('.sheet-f >> text=Send to agent'); await pg.waitForSelector('.sheet .next'); };
+// The next step after a request (components/handoff.js). `fresh` shots get their own mock hub, so each install
+// starts from the Install button; `hub(path, body)` posts to it.
+const delivery = (hub, body) => hub('/api/dev/delivery', body);
+const askDex = async (pg) => {
+  await pg.keyboard.press('Meta+k'); await sleep(250);
+  await pg.keyboard.type('why did the last trade settle late'); await pg.keyboard.press('Enter');
+};
+const installSocial = '#/library?install=social';
+const handoffShots = [
+  { name: '31-install-queued', url: installSocial, fresh: true, before: (hub) => delivery(hub, { mode: 'manual' }), after: sendInstall },
+  { name: '31b-install-queued-narrow', url: installSocial, width: 390, height: 844, fresh: true, before: (hub) => delivery(hub, { mode: 'manual' }), after: sendInstall },
+  { name: '32-install-pushed', url: installSocial, fresh: true, before: (hub) => delivery(hub, { mode: 'push', hold: true }), after: sendInstall },
+  { name: '32b-install-pushed-not-read', url: installSocial, fresh: true, clock: true, before: (hub) => delivery(hub, { mode: 'push', hold: true }),
+    after: async (pg, hub, ctx) => { await sendInstall(pg); await ctx.clock.fastForward(21_000); await pg.waitForSelector('.sheet .next.nudge'); } },
+  { name: '33-install-seen', url: installSocial, fresh: true, before: (hub) => delivery(hub, { mode: 'push', hold: true }),
+    after: async (pg, hub) => { await sendInstall(pg); await delivery(hub, { take: true }); await pg.waitForSelector('.sheet .nx-on'); } },
+  { name: '34-install-no-agent', url: installSocial, fresh: true, before: (hub) => hub('/api/dev/agents', { connected: false }),
+    after: async (pg) => { await sendInstall(pg); await pg.click('.sheet .next summary'); } },
+  { name: '34b-install-no-agent-narrow', url: installSocial, width: 390, height: 844, fresh: true, before: (hub) => hub('/api/dev/agents', { connected: false }), after: sendInstall },
+  { name: '35-library-waiting', url: installSocial, fresh: true, before: (hub) => delivery(hub, { mode: 'manual' }),
+    after: async (pg) => { await sendInstall(pg); await pg.keyboard.press('Escape'); await pg.waitForSelector('.dock'); } },
+  { name: '35b-library-waiting-narrow', url: installSocial, width: 390, height: 844, fresh: true, before: (hub) => delivery(hub, { mode: 'manual' }),
+    after: async (pg) => { await sendInstall(pg); await pg.keyboard.press('Escape'); await pg.waitForSelector('.dock'); } },
+  { name: '36-ask-indicator', url: '#/app/intercom-dex', fresh: true, before: (hub) => delivery(hub, { mode: 'manual' }),
+    after: async (pg) => { await askDex(pg); await pg.waitForSelector('.dock.open'); } },
+  { name: '36b-ask-indicator-narrow', url: '#/app/intercom-dex', width: 390, height: 844, fresh: true, before: (hub) => delivery(hub, { mode: 'manual' }),
+    after: async (pg) => { await pg.evaluate(() => document.querySelector('.search')?.click()); await sleep(250); await pg.keyboard.type('why did the last trade settle late'); await pg.keyboard.press('Enter'); await pg.waitForSelector('.dock.open'); } },
+  { name: '37-ask-pushed-on-it', url: '#/app/intercom-dex', fresh: true, before: (hub) => delivery(hub, { mode: 'push', hold: true }),
+    after: async (pg, hub) => { await askDex(pg); await pg.waitForSelector('.dock .next.sent'); await delivery(hub, { take: true }); await pg.waitForSelector('.dock .next.on-it'); } },
+  { name: '38-ask-no-agent-then-connected', url: '#/app/intercom-dex', fresh: true,
+    before: async (hub) => { await delivery(hub, { mode: 'manual' }); await hub('/api/dev/agents', { connected: false }); },
+    after: async (pg, hub) => { await askDex(pg); await pg.waitForSelector('.sheet.handoff'); await hub('/api/dev/agents', { connected: true, count: 1 }); await pg.waitForSelector('.sheet.handoff .next.tell'); } },
+  { name: '39-agents-requests', url: '#/agents', fresh: true,
+    before: async (hub) => { await delivery(hub, { mode: 'manual' }); for (const [text, appId] of [['Install OpenMayhem with AgentHub.'], ['DEX: why did the last trade settle late?', 'intercom-dex']]) await hub('/api/inbox', { text, appId }); } },
+];
 const pending = async () => {
   await noAgent();
   for (const [text, appId] of [['Install OpenMayhem with AgentHub.'], ['DEX: why did the last trade settle late?', 'intercom-dex'], ['Summarize hourly readings', WEATHER_APP.id]]) {
@@ -133,10 +171,8 @@ const shots = [
   { name: '21-weather-station-narrow', url: stationRoute, width: 768 },
   { name: '22-install-handoff', url: '#/library?install=openmayhem', base: H, before: noAgent, after: sendInstall },
   { name: '23-install-handoff-narrow', url: '#/library?install=openmayhem', base: H, width: 390, height: 844, before: noAgent, after: sendInstall },
-  { name: '24-install-handoff-connected', url: '#/library?install=openmayhem', base: H, before: noAgent,
-    after: async (pg) => { await sendInstall(pg); await agents({ connected: true, count: 1 }); await pg.waitForSelector('.sheet.handoff h2:has-text("Agent connected")'); } },
-  { name: '25-request-sent-toast', url: '#/app/intercom-dex', base: H, before: () => agents({ connected: true, count: 1 }),
-    after: async (pg) => { await pg.keyboard.press('Meta+k'); await sleep(250); await pg.keyboard.type('why did the last trade settle late'); await pg.keyboard.press('Enter'); await pg.waitForSelector('.toast'); } },
+  { name: '25-request-sent-indicator', url: '#/app/intercom-dex', base: H, before: () => agents({ connected: true, count: 1 }),
+    after: async (pg) => { await askDex(pg); await pg.waitForSelector('.dock'); } },
   { name: '26-agents-inbox', url: '#/agents', base: H, before: pending },
   { name: '27-agents-inbox-narrow', url: '#/agents', base: H, width: 390, height: 844, before: pending },
   // Menu collapsed by the owner, and app dashboards embedded at full width (Gator's stand-in posts agenthub:height).
@@ -152,6 +188,7 @@ const shots = [
   { name: '30c-dex-dashboard-fill-1024', url: '#/app/intercom-dex/dashboard', width: 1024 },
   { name: '30d-dex-dashboard-fill-768', url: '#/app/intercom-dex/dashboard', width: 768 },
   ...keysShots,
+  ...handoffShots,
 ];
 
 const SENSOR_STATES = [
@@ -236,21 +273,26 @@ try {
   await server(4421);
   for (const theme of ['dark', 'light']) {
     for (const s of shots) {
-      if (only && !s.name.includes(only)) continue;
-      if (s.before) await s.before(theme);
+      if (only && !only.split(',').some((o) => s.name.includes(o))) continue;
+      const own = s.fresh ? await server(4430 + (++freshPort % 60)) : null;
+      const base = own ? own.base : s.base || A;
+      const hub = (p, body) => api(base, p, body);
+      if (s.before) await s.before(own ? hub : theme, hub);
       const ctx = await browser.newContext({ viewport: { width: s.width || 1440, height: s.height || 900 }, colorScheme: theme, deviceScaleFactor: 1 });
+      if (s.clock) await ctx.clock.install();
       if (s.collapsed) await ctx.addInitScript(() => localStorage.setItem('agent-hub.side', 'collapsed'));
       const pg = await ctx.newPage();
       pg.on('console', (m) => { if (m.type() === 'error') errors.push(`${s.name}/${theme}: ${m.text()}`); });
       pg.on('pageerror', (e) => errors.push(`${s.name}/${theme}: ${e.message}`));
-      await pg.goto(`${s.base || A}/#t=shot`);
+      await pg.goto(`${base}/#t=shot`);
       await pg.waitForSelector('.shell');
       await pg.evaluate((u) => { location.hash = u; }, s.url);
       await sleep(700);
-      if (s.after) await s.after(pg);
+      if (s.after) await s.after(pg, hub, ctx);
       await sleep(350);
       await pg.screenshot({ path: path.join(OUT, `${s.name}-${theme}.png`) });
       await ctx.close();
+      if (own) { own.kill(); servers.splice(servers.indexOf(own), 1); }
       if (s.reset) await s.reset();
     }
     if (SENSOR_SHOT.includes(only)) await sensorStates(theme);
