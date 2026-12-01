@@ -45,7 +45,7 @@ export async function startDaemon({
     } catch {}
   }
 
-  let server, gateway, supervisor, watcher, install, updateSchedule, closing, starting;
+  let server, gateway, supervisor, watcher, install, updateSchedule, stagingPrune, closing, starting;
   let page, events, approvals, keys, hubUpdater, handoff, ready, counter, pagePublished = false;
   const peers = new Set();
   const agents = new Map();
@@ -62,6 +62,7 @@ export async function startDaemon({
       for (const signal of stopSignals) process.removeListener(signal, shutdown);
       watcher?.close();
       updateSchedule?.stop();
+      clearInterval(stagingPrune);
       counter?.stop();
       hubUpdater?.close();
       approvals?.close();
@@ -326,6 +327,11 @@ export async function startDaemon({
     ready = true;
     log('AgentHub is running.');
     updateSchedule = install?.scheduleUpdates?.({ onError: error => log('Could not check for updates. ' + error.message) });
+    // Unfinished installs left from earlier sessions would show as "installing" forever.
+    const prune = () => install?.pruneStaging?.().catch(error => log('Could not clean up staged releases. ' + error.message));
+    prune();
+    stagingPrune = setInterval(prune, 60 * 60_000);
+    stagingPrune.unref?.();
     starting = Promise.allSettled(Object.entries(state.read().apps)
       .filter(([, entry]) => entry.settings?.autostart && entry.settings?.enabled !== false && !entry.stopped)
       .map(([id]) => supervisor.start(id).catch(error => log('Could not start ' + id + '. ' + error.message))));

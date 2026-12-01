@@ -32,6 +32,8 @@ import { inside, treeSnapshot } from './tree.mjs';
 
 const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url))).version;
 const STAGING_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+// A staged release nobody reviewed and confirmed within a day is dropped; planning again fetches it fresh.
+export const STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const APP_ID = /^[a-z0-9-]{2,40}$/;
 const get = (entries, id) => Object.hasOwn(entries, id) ? entries[id] : undefined;
 const refused = result => result === false || result?.ok === false || result?.success === false;
@@ -145,6 +147,49 @@ export class InstallService {
   #staging(stagingId) {
     if (typeof stagingId !== 'string' || !STAGING_ID.test(stagingId)) throw new Error('The staged release ID is invalid.');
     return join(this.paths.staging, stagingId);
+  }
+
+  // Staged releases that were never confirmed would otherwise show as "installing" forever. Drop those that are older
+  // than a day or were planned against a version that is no longer active (confirming them would fail anyway).
+  async #pruneStaged() {
+    const entries = await readdir(this.paths.staging, { withFileTypes: true }).catch(() => []);
+    const stages = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !STAGING_ID.test(entry.name)) continue;
+      const root = join(this.paths.staging, entry.name);
+      const file = join(root, 'pending.json');
+      const pending = readJson(file, null);
+      if (pending?.stagingId !== entry.name || typeof pending.manifest?.id !== 'string') continue;
+      const at = await lstat(file).then(info => info.mtimeMs, () => 0);
+      stages.push({ root, pending, at });
+    }
+    const { apps } = await this.state.read();
+    const removed = [];
+    for (const stage of stages) {
+      const { manifest, activeVersion, stagingId } = stage.pending;
+      const hub = manifest.kind === 'hub' || manifest.id === HUB_ID;
+      const current = hub ? this.hubVersion : (APP_ID.test(manifest.id) && get(apps, manifest.id)?.version) || null;
+      if (this.now() - stage.at > STAGING_MAX_AGE_MS || (activeVersion ?? null) !== current) {
+        try {
+          await this.#removeFiles(stage.root);
+          removed.push(stagingId);
+        } catch {
+          await this.#log('cleanup', manifest.id, 'A staged release could not be removed.');
+        }
+      }
+    }
+    return removed;
+  }
+
+  pruneStaging() { return this.#serial(() => this.#pruneStaged()); }
+
+  /** Cancels a staged install or update before it is confirmed. Nothing from it ran. */
+  discardStaging(stagingId) {
+    return this.#serial(async () => {
+      const stage = await this.#pending(stagingId);
+      await this.#removeFiles(stage.root);
+      return { stagingId, id: stage.manifest.id, discarded: true };
+    });
   }
 
   async #pending(stagingId) {

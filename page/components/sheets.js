@@ -127,6 +127,16 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
     setBusy(false);
   };
 
+  // A started install or update can be dropped until it runs: nothing from the release has run before step 5.
+  const cancel = async () => {
+    setBusy(true);
+    try { await api.del(`/api/installs/${s.stagingId}`); setSent(false); await refreshState(); }
+    catch (e) { toast(e.message, { error: true }); }
+    setBusy(false);
+  };
+  const cancellable = !!s?.stagingId && !s.hubRelease && at >= 2 && at <= 4 && s.scan?.status !== 'running';
+  const cancelBtn = cancellable && html`<button class="btn ghost" onClick=${cancel} disabled=${busy}>Cancel ${kind}</button>`;
+
   let action;
   if (at === 0) {
     action = html`<button class="btn pri" data-autofocus onClick=${send} disabled=${!prompt || sent}><${Icon} name="send" cls="ic-sm" />${sent ? 'Sent' : 'Send to agent'}</button>`;
@@ -176,7 +186,7 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
       <span>I read the ${plural(nWarn, 'warning')} (${[scanWarn && `${scanWarn} from the scan`, revWarn && `${revWarn} from the review`].filter(Boolean).join(', ')}) and want to ${kind} anyway.</span></label>`}
     <div class="row" style="width:100%">
       ${footLeft}
-      <span class="end">${why && html`<span class="why" id="ok-why">${why}</span>`}${action}</span>
+      <span class="end">${why && html`<span class="why" id="ok-why">${why}</span>`}${cancelBtn}${action}</span>
     </div>
   </div>`;
 }

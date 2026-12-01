@@ -258,6 +258,13 @@ the page shows progress and sends the user's OK.
 The user's click. `409` unless `ready`; `409` if there are warnings and `acceptWarnings` is not true. Progress
 (`start` → `done`) arrives as `install` events. Same endpoint for updates.
 
+### `DELETE /api/installs/:stagingId` → `{ ok }` **(added 0.2.18)**
+
+Cancels a staged install or update before it is confirmed and removes its files; nothing from the release has run.
+`404` if the plan is gone. Sends an `install` event with `step: "cancelled"`. The hub also removes plans that are older
+than a day or were made against a version that is no longer installed (at start and hourly). `/api/state.installs`
+lists only the newest plan per app.
+
 ### `GET /api/updates` → `[{ id, name, from, to, security, breaking, notes, compat }]`
 
 `notes` **(changed)** is a list: `[{ kind: "security" | "new" | "fix" | "breaking", text }]`. `breaking` is `false` or

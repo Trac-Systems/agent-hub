@@ -6,6 +6,10 @@ import { readFile, realpath, lstat } from 'node:fs/promises';
 import { relative, resolve, sep } from 'node:path';
 import { request, responseBytes } from '../sources/http.mjs';
 import { REPO } from '../sources/github.mjs';
+import { HUB_ID } from '../updates/index.mjs';
+
+// AgentHub's own entry in the library uses the mark this hub ships with: no download, same file as the favicon.
+const HUB_MARK = new URL('../../page/assets/agenthub-mark.svg', import.meta.url);
 
 export const ICON_LIMITS = { svg: 64 * 1024, png: 256 * 1024, minPx: 128, maxPx: 2048 };
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -72,9 +76,16 @@ export function createIcons({ fetch = globalThis.fetch, now = Date.now } = {}) {
   }
 
   // installed: state entries; listed: newest catalog release per app id that is not installed.
+  let hubMark;
+  async function ownMark() {
+    hubMark ??= readFile(HUB_MARK).then(bytes => iconDataUrl(bytes, HUB_MARK.pathname), () => undefined);
+    return hubMark;
+  }
+
   return async function icons(installed, listed = []) {
     const out = {};
     await Promise.all([
+      ownMark().then(data => { if (data) out[HUB_ID] = data; }),
       ...installed.map(async entry => {
         // An app installed before its list entry named an icon: the same release in the list says which file it is.
         const same = listed.find(manifest => manifest.id === entry.manifest.id && manifest.version === entry.manifest.version);
@@ -83,7 +94,7 @@ export function createIcons({ fetch = globalThis.fetch, now = Date.now } = {}) {
           ?? (newest && await fromGitHub(newest));
         if (data) out[entry.manifest.id] = data;
       }),
-      ...listed.filter(manifest => !installed.some(entry => entry.manifest.id === manifest.id)).map(async manifest => {
+      ...listed.filter(manifest => manifest.id !== HUB_ID && !installed.some(entry => entry.manifest.id === manifest.id)).map(async manifest => {
         const data = await fromGitHub(manifest);
         if (data && !out[manifest.id]) out[manifest.id] = data;
       }),

@@ -91,7 +91,9 @@ export function createPageApi({
     ]);
     const connected = sessions.map(({ name, kind, connectedAt }) => ({ name, kind, tools: toolCount + hubToolNames.length, connectedAt }));
     const apps = entries.map((entry, index) => summary(entry, processes[index], available.find(item => item.id === entry.manifest.id)));
-    const stages = installs.list().map(({ stagingId, id, name, kind, step, requiresAgentHub, hubUpdate }) => ({
+    // One entry per app: the newest plan. Older plans for the same app stay reviewable by ID until they are pruned.
+    const newest = new Map(installs.list().map(stage => [stage.id, stage]));
+    const stages = [...newest.values()].map(({ stagingId, id, name, kind, step, requiresAgentHub, hubUpdate }) => ({
       stagingId, id, name, kind, step, ...(requiresAgentHub && { requiresAgentHub, hubUpdate }),
     }));
     const update = available.find(item => item.kind === 'hub') ??
@@ -333,6 +335,12 @@ export function createPageApi({
       const stage = installs.get(staged[1]);
       if (!stage) throw httpError(404, 'That staged release could not be found.');
       return stage;
+    }
+    if (staged && remove && !staged[2]) {
+      try { await service().discardStaging(staged[1]); }
+      catch (error) { throw httpError(404, error.message); }
+      events.emit('install', { stagingId: staged[1], step: 'cancelled' });
+      return { ok: true };
     }
     if (staged && post && staged[2]) {
       const input = await body(req);

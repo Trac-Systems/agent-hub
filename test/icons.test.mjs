@@ -61,7 +61,7 @@ test('an installed app icon comes from its installed folder and never from outsi
   assert.match(local['demo-app'], /^data:image\/svg\+xml/);
   assert.deepEqual(fetched, []);
   const escaped = await icons([{ app, manifest: { ...manifest({ icon: 'assets/link.svg' }), source: undefined } }]);
-  assert.deepEqual(escaped, {});
+  assert.equal(escaped['demo-app'], undefined);
 });
 
 test('library icons are fetched once and failures are retried later, not on every page load', async () => {
@@ -69,8 +69,8 @@ test('library icons are fetched once and failures are retried later, not on ever
   let clock = 0;
   const fetch = async () => { calls++; return new Response('nope', { status: 404 }); };
   const icons = createIcons({ fetch, now: () => clock });
-  assert.deepEqual(await icons([], [manifest()]), {});
-  assert.deepEqual(await icons([], [manifest()]), {});
+  assert.equal((await icons([], [manifest()]))['demo-app'], undefined);
+  assert.equal((await icons([], [manifest()]))['demo-app'], undefined);
   assert.equal(calls, 1);
   clock += 11 * 60_000;
   await icons([], [manifest()]);
@@ -91,4 +91,11 @@ test('an app installed before its list entry named an icon uses the file from it
   const installed = { app, manifest: { id: 'demo-app', version: '1.2.0', source: { type: 'github', repo: 'Example/demo-app', tag: 'v1.2.0' } } };
   const out = await icons([installed], [{ ...manifest({ icon: 'ui/mark.svg' }), version: '1.2.0' }]);
   assert.match(out['demo-app'], /^data:image\/svg\+xml/);
+});
+
+test('the AgentHub library entry uses the mark the hub ships with, without a download', async () => {
+  const icons = createIcons({ fetch: async () => { throw new Error('no network'); } });
+  const out = await icons([], [{ id: 'agent-hub', kind: 'hub', name: 'AgentHub', version: '9.9.9' }]);
+  assert.match(out['agent-hub'], /^data:image\/svg\+xml;base64,/);
+  assert.match(Buffer.from(out['agent-hub'].split(',')[1], 'base64').toString(), /aria-label="AgentHub"/);
 });

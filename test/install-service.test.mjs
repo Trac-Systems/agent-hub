@@ -670,3 +670,34 @@ test('a Git reference inside a dependency is accepted when the lockfile pins tha
   delete unlocked.packages['node_modules/marker'].integrity;
   await assert.rejects(stageGitDependencies(directory, unlocked, [], options), /missing its exact commit/);
 });
+
+test('unfinished plans can be cancelled and are pruned after a day or once their base version changed', async t => {
+  let clock = Date.now();
+  const { directory, service, paths } = await setup(t, { now: () => clock });
+  const ref = await localApp(join(directory, 'fixture'));
+  const staged = async () => (await readdir(paths.staging)).sort();
+  const first = await service.plan(ref);
+  const second = await service.plan(ref);
+  assert.deepEqual(await staged(), [first.stagingId, second.stagingId].sort());
+
+  assert.deepEqual(await service.discardStaging(first.stagingId), { stagingId: first.stagingId, id: first.manifest.id, discarded: true });
+  await assert.rejects(service.confirm(first.stagingId, CONFIRM), /could not be found/);
+  assert.deepEqual(await staged(), [second.stagingId]);
+
+  assert.deepEqual(await service.pruneStaging(), []);
+  clock += 25 * 60 * 60 * 1000;
+  assert.deepEqual(await service.pruneStaging(), [second.stagingId]);
+  assert.deepEqual(await staged(), []);
+
+  clock = Date.now();
+  const installedPlan = await reviewed(service, ref);
+  await service.confirm(installedPlan.stagingId, CONFIRM);
+  await localApp(join(directory, 'fixture'), { version: '1.0.1' });
+  const update = await service.plan(ref);
+  const stale = await service.plan(ref);
+  await service.scan(update.stagingId);
+  await service.submitReview(update.stagingId, PASS);
+  await service.confirm(update.stagingId, CONFIRM);
+  // The other plan was made against the version that was just replaced, so it can never be confirmed.
+  assert.deepEqual(await service.pruneStaging(), [stale.stagingId]);
+});
