@@ -1,7 +1,9 @@
 import { html, useEffect, useState } from '../lib/html.js';
 import { useStore, applyTheme, toast } from '../lib/store.js';
 import { api } from '../lib/api.js';
-import { refreshState, refreshLibrary, refreshInbox, refreshConnect, pasteLine } from '../lib/actions.js';
+import { refreshLibrary, refreshInbox, refreshConnect, pasteLine, removeRequest } from '../lib/actions.js';
+import { useRequests } from './handoff.js';
+import { INBOX_LINE, visible, stateText, agentLabel, canPush } from '../lib/handoff.js';
 import { Icon, Copy, Seg, Trust, Tip, Toggle } from './ui.js';
 import { ago, plural } from '../lib/format.js';
 
@@ -9,8 +11,11 @@ export function Agents() {
   const hub = useStore((s) => s.hub);
   const connect = useStore((s) => s.connect);
   const [pick, setPick] = useState('Claude Code');
-  const inbox = useStore((s) => s.inbox);
+  const { rows, now } = useRequests();
   useEffect(() => { refreshConnect(); refreshInbox(); }, []);
+  const shown = rows.filter(({ entry, p }) => visible(entry, p, now));
+  const waiting = shown.filter(({ p }) => p.wait);
+  const tell = shown.some(({ p }) => p.tell);
   if (!hub) return null;
   const agents = hub.agents;
   const c = connect.find((x) => x.agent === pick);
@@ -21,18 +26,19 @@ export function Agents() {
 
     ${agents.length > 0 && html`<div class="card" aria-label="Connected">
       ${agents.map((a) => html`<div class="agent-row"><span class="av"><${Icon} name=${a.kind === 'terminal' ? 'agents' : 'box'} /></span>
-        <div class="m"><b>${a.name}</b><span>${a.kind === 'terminal' ? 'Terminal' : 'Desktop extension'} · connected ${ago(a.connectedAt)}</span></div>
+        <div class="m"><b>${agentLabel(a.name)}</b><span>${a.kind === 'terminal' ? 'Terminal' : 'Desktop extension'} · connected ${ago(a.connectedAt)} · ${canPush(a) ? 'gets page requests automatically' : 'reads page requests when you tell it to'}</span></div>
         <span class="chip ok"><span class="dot run" style="box-shadow:none;width:6px;height:6px"></span>${a.tools} tools</span></div>`)}
     </div>`}
 
-    ${inbox.length > 0 && html`<div class=${'card' + (agents.length ? '' : ' inbox-wait')} aria-label="Inbox">
-      <div class="card-h"><h2>${agents.length ? 'Waiting for your agent' : 'Waiting for an agent'}</h2><span class="count">${inbox.length}</span>
-        <${Tip} text="Requests from this page. Your agent reads them with hub_inbox at its next turn." /></div>
+    ${shown.length > 0 && html`<div class=${'card' + (agents.length ? '' : ' inbox-wait')} aria-label="Inbox">
+      <div class="card-h"><h2>${agents.length ? 'Waiting for your agent' : 'Waiting for an agent'}</h2><span class="count">${waiting.length}</span>
+        <${Tip} text="Requests from this page wait in the hub's inbox until your agent reads them with hub_inbox. It does when you tell it to, or by itself if it supports AgentHub notifications." /></div>
+      ${agents.length > 0 && tell && html`<div class="card-b inbox-tell"><p class="nx-lead">Your agent does the work. Tell it:</p><${Copy} text=${INBOX_LINE} prompt label="Copy" /></div>`}
       ${!agents.length && html`<p class="note inbox-how"><${Icon} name="info" cls="ic-sm" /><span>No agent is connected. Open your agent (Claude Code, Codex or Claude Desktop), start a new chat and paste the line under a request. Or connect one below.</span></p>`}
-      ${inbox.map((r) => html`<div class="agent-row"><span class="av"><${Icon} name="inbox" /></span>
-        <div class="m"><b class="rq" style="font-weight:500" title=${r.text}>${r.text}</b><span>${ago(r.at)}</span></div>
-        <button class="btn sm ghost" onClick=${async () => { await api.del('/api/inbox/' + r.id); refreshState(); refreshInbox(); }}>Remove</button>
-        ${!agents.length && html`<div class="paste"><${Copy} text=${pasteLine(r.text)} prompt label="Copy" /></div>`}</div>`)}
+      ${shown.map(({ entry, p }) => html`<div class="agent-row"><span class="av"><${Icon} name="inbox" /></span>
+        <div class="m"><b class="rq" style="font-weight:500" title=${entry.text}>${entry.text}</b><span class=${'rq-s ' + p.phase}><span class=${'dot ' + (p.phase === 'done' ? 'run' : p.tell ? 'wait' : 'busy')}></span>${stateText(p, entry.kind)} · ${ago(new Date(entry.at).toISOString())}</span></div>
+        ${p.wait ? html`<button class="btn sm ghost" onClick=${() => removeRequest(entry.id)}>Remove</button>` : html`<span></span>`}
+        ${p.phase === 'no-agent' && html`<div class="paste"><${Copy} text=${entry.line || pasteLine(entry.text)} prompt label="Copy" /></div>`}</div>`)}
     </div>`}
 
     <div class="card">

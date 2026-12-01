@@ -10,8 +10,11 @@ let state = {
   approvals: [],
   keys: null, // GET /api/keys: apps with their keys, archives, agent requests (never secrets)
   inbox: [], // GET /api/inbox: requests waiting for an agent
+  inboxAt: 0, // when the page last read the inbox
+  handoffs: [], // requests this page queued, with where they are (lib/handoff.js, actions.js)
+  dockOpen: false, // the global "tell your agent" indicator is expanded
   connect: [], // GET /api/connect: one connect command per agent
-  handoff: null, // { line }: the "no agent connected" sheet with the line to paste
+  handoff: null, // { line, id }: the "no agent connected" sheet with the line to paste
   activityTick: 0,
   detailTick: 0, // bumped after a panel action so the open app reloads at once
   route: { name: 'home', params: {}, query: {} },

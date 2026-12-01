@@ -4,6 +4,7 @@ import { api } from '../lib/api.js';
 import { hrefFor } from '../lib/router.js';
 import { openInstall, openUpdate, refreshLibrary } from '../lib/actions.js';
 import { Icon, Glyph, Trust, Seg, Chip } from './ui.js';
+import { RequestButton } from './handoff.js';
 
 export function Library() {
   const lib = useStore((s) => s.library);
@@ -41,7 +42,7 @@ export function Library() {
                 : l.installed
               ? html`<a class="btn sm ghost" href=${hrefFor.app(l.id)}><${Icon} name="check" cls="ic-sm" />Installed</a>`
               : inst ? html`<button class="btn sm" onClick=${() => openInstall(l.id)}><span class="dot busy"></span>Installing…</button>`
-              : html`<button class="btn sm" onClick=${() => openInstall(l.id)}><${Icon} name="down" cls="ic-sm" />${l.requiresAgentHub ? 'Details' : 'Install'}</button>`}</span></div>
+              : html`<${RequestButton} kind="install" target=${l.id} onClick=${() => openInstall(l.id)}><${Icon} name="down" cls="ic-sm" />${l.requiresAgentHub ? 'Details' : 'Install'}<//>`}</span></div>
         </article>`;
       })}
     </div>

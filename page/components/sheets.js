@@ -7,6 +7,8 @@ import { hrefFor, go } from '../lib/router.js';
 import { askAgent, getPrompt, closeOverlay, openUpdate, refreshUpdates, refreshState } from '../lib/actions.js';
 import { Icon, Glyph, Trust, Tip, Copy, Chip } from './ui.js';
 import { plural } from '../lib/format.js';
+import { NextStep, useRequest } from './handoff.js';
+import { stateText } from '../lib/handoff.js';
 
 const countSev = (list, sev) => (list || []).filter((f) => f.severity === sev).length;
 function scanLine(scan) {
@@ -119,7 +121,13 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
   const canOk = ready && (!nWarn || accept);
   const verb = kind === 'update' ? 'Update' : 'Install';
 
-  const send = async () => { if (await askAgent(prompt, undefined, `Use AgentHub to ${kind} ${item.id}`)) setSent(true); };
+  // The request this sheet queued (also after a reload): its next step replaces the prompt until the agent starts.
+  const { entry, p, now } = useRequest(null, (e) => e.kind === kind && e.target === item.id);
+  const closed = entry && p.phase === 'done' && !p.staging; // the agent closed it without starting: offer to send again
+  const queued = !!entry && !closed;
+  const send = async () => {
+    if (await askAgent(prompt, undefined, `Use AgentHub to ${kind} ${item.id}`, { inline: true, kind, target: item.id, name: item.name })) setSent(true);
+  };
   const confirm = async () => {
     setBusy(true);
     try { await api.post(`/api/installs/${s.stagingId}/confirm`, { acceptWarnings: nWarn > 0 && accept }); }
@@ -129,7 +137,7 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
 
   let action;
   if (at === 0) {
-    action = html`<button class="btn pri" data-autofocus onClick=${send} disabled=${!prompt || sent}><${Icon} name="send" cls="ic-sm" />${sent ? 'Sent' : 'Send to agent'}</button>`;
+    action = html`<button class="btn pri" data-autofocus onClick=${send} disabled=${!prompt || (queued || (sent && !closed))}><${Icon} name=${queued ? 'check' : 'send'} cls="ic-sm" />${queued ? 'Sent' : 'Send to agent'}</button>`;
   } else if (step === 'done') {
     action = html`<button class="btn pri" data-autofocus onClick=${onDone}>Open ${item.name}</button>`;
   } else if (failed) {
@@ -137,17 +145,20 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
   } else {
     action = html`<button class="btn pri" disabled=${!canOk || busy || at >= 5} onClick=${confirm} aria-describedby="ok-why">${at >= 5 ? (kind === 'update' ? 'Updating…' : 'Installing…') : `${verb} ${item.name}`}</button>`;
   }
-  const why = at === 0 ? (sent ? (noAgent ? 'Waiting for an agent to connect…' : 'Waiting for your agent…') : '')
+  const why = at === 0 ? (queued ? stateText(p, kind) : closed ? 'Your agent closed the request' : sent ? (noAgent ? 'Waiting for an agent to connect…' : 'Waiting for your agent…') : '')
     : at < 4 ? 'Waits for the scan and the review'
     : ready && nWarn && !accept ? 'Accept the warnings first' : '';
 
   return html`<div class="sheet-b">
     ${intro}
+    ${entry && p.staging && at > 0 && html`<div class=${'nx-on' + (step === 'done' ? ' done' : '')} role="status"><span class=${'dot ' + (step === 'done' ? 'run' : at === 4 ? 'wait' : 'busy')}></span>
+      ${step === 'done' ? `Done. Your agent and the hub finished the ${kind}.` : at === 4 ? `Your agent reviewed ${item.name}. The next step is yours.` : stateText(p, kind) + '.'}</div>`}
     <ol class="steps" aria-label=${verb + ' steps'} style="list-style:none;margin:0;padding:0">
       <${Step} n="1" state=${at >= 2 ? 'done' : at === 1 ? 'now' : 'act'} title="Fetch" end=${at >= 2 ? (kind === 'update' ? `${s.from} → ${s.version}` : s.version) : ''}>
-        ${at === 0 && html`<div class="sd">Your agent does the ${kind}. The hub checks every step.</div>
+        ${at === 0 && queued && html`<div class="sx"><${NextStep} entry=${entry} p=${p} now=${now} /></div>`}
+        ${at === 0 && !queued && html`<div class="sd">Your agent does the ${kind}. The hub checks every step.</div>
           <div class="sx"><${Copy} text=${prompt || '…'} prompt label="Copy" onCopied=${() => setSent(true)} />
-            <p class="note"><${Icon} name="info" cls="ic-sm" /><span>Paste it to your agent, or send it: it lands in the hub's inbox and your agent reads it at its next turn.</span></p></div>`}
+            <p class="note"><${Icon} name="info" cls="ic-sm" /><span>Paste it to your agent yourself, or send it to the hub's inbox. Your agent reads the inbox when you tell it to, or by itself if it supports AgentHub notifications.</span></p></div>`}
         ${at === 1 && html`<div class="sd">Downloading the pinned release and checking its signature…</div>`}
         ${at >= 2 && html`<div class="sd">${s.fetch?.summary}</div>`}
       <//>

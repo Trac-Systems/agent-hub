@@ -676,11 +676,7 @@ table.t th .tip-wrap { vertical-align: -4px; margin-left: 4px; }
   .handoff .sheet-h, .handoff .sheet-b, .handoff .sheet-f { padding-left: 16px; padding-right: 16px; }
 }
 
-/* sidebar: requests waiting with no agent to pick them up */
-.side-inbox { display: grid; gap: 8px; padding: 10px; margin-bottom: 4px; border: 1px solid var(--accent-line); background: var(--accent-soft); border-radius: 10px; }
-.si-h { display: flex; gap: 6px; align-items: center; font-size: 12.5px; font-weight: 600; }
-.si-h .ic { color: var(--accent); }
-.side-inbox p { color: var(--muted); font-size: 12px; line-height: 1.4; }
+/* paste lines: one button per request to paste into a new agent chat (indicator) */
 .paste-lines { display: grid; gap: 6px; }
 .paste-line {
   all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-radius: 7px;
@@ -691,9 +687,6 @@ table.t th .tip-wrap { vertical-align: -4px; margin-left: 4px; }
 .paste-line:hover { border-color: var(--accent-line); }
 .paste-line:hover .ic { color: var(--accent); }
 .paste-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.si-more { font-size: 12px; color: var(--accent); text-decoration: none; padding-left: 2px; }
-.si-more:hover { text-decoration: underline; }
-@media (max-width: 900px) { .side-inbox { display: none; } }
 
 /* toasts */
 .toasts { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: grid; gap: 8px; z-index: 60; justify-items: center; pointer-events: none; }
@@ -738,7 +731,7 @@ table.t th .tip-wrap { vertical-align: -4px; margin-left: 4px; }
 .shell.collapsed .brand { justify-content: center; padding: 4px 0; flex: none; align-self: stretch; }
 .shell.collapsed .side-toggle { align-self: center; }
 .shell.collapsed .side-toggle .ic { transform: none; }
-.shell.collapsed :is(.brand b, .brand small, .nav .name, .nav .end, .nav-label, .search span, .search .kbd, .agents-chip > div:not(.stack), .side-inbox) { display: none; }
+.shell.collapsed :is(.brand b, .brand small, .nav .name, .nav .end, .nav-label, .search span, .search .kbd, .agents-chip > div:not(.stack)) { display: none; }
 .shell.collapsed .search { justify-content: center; padding: 8px; }
 .shell.collapsed .nav { justify-content: center; padding: 8px; }
 .shell.collapsed .nav[aria-current="page"]::before { left: -8px; }
@@ -1040,4 +1033,73 @@ table.kprev tr.kp-same td.mono span:last-child { color: var(--muted); }
   .kcard .card-h { flex-wrap: wrap; }
   .keys .vh .acts { margin-left: 0; width: 100%; }
   .keys .vh .acts .btn { flex: 1; }
+}
+
+/* ---------- the next step after a request goes to the agent (components/handoff.js) ---------- */
+.next { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); animation: in .2s var(--ease); min-width: 0; }
+.next.tell, .next.nudge, .next.no-agent { border-color: var(--accent-line); background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface)); }
+.nx-h { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.nx-i { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--accent-soft); color: var(--accent); }
+.next.sent .nx-i, .next.on-it .nx-i { background: var(--info-soft); color: var(--info); }
+.next.done .nx-i { background: var(--ok-soft); color: var(--ok); }
+.nx-t { min-width: 0; }
+.nx-t b { display: block; font-size: 14.5px; font-weight: 650; line-height: 1.35; }
+.nx-t span { display: block; color: var(--muted); font-size: 13px; line-height: 1.45; margin-top: 2px; }
+.nx-lead { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
+.next .copy.prompt, .dock .copy.prompt, .inbox-tell .copy.prompt { background: var(--surface); border-color: var(--accent-line); padding: 7px 7px 7px 14px; min-height: 46px; }
+.next .copy.prompt code, .dock .copy.prompt code, .inbox-tell .copy.prompt code { font-family: var(--f-mono); font-size: 13.5px; font-weight: 600; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
+.nx-f { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; font-size: 12px; color: var(--faint); }
+.nx-agents { display: flex; flex-wrap: wrap; gap: 6px; }
+.nx-ag { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--muted); font-weight: 600; }
+.nx-ag .dot { width: 6px; height: 6px; box-shadow: none; }
+.nx-ag small { font-size: 10px; font-weight: 700; color: var(--ok); text-transform: uppercase; letter-spacing: .06em; }
+.nx-ag.none { background: transparent; }
+.nx-s { display: inline-flex; gap: 7px; align-items: center; margin-left: auto; }
+.nx-s .dot { width: 7px; height: 7px; }
+.nx-s .dot.wait, .rq-s .dot.wait, .dock .dot.wait, .btn.waiting .dot { animation: dim 2.4s ease-in-out infinite; }
+.nx-more { display: grid; gap: 10px; }
+.nx-more summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted); width: max-content; }
+.nx-more summary:hover { color: var(--ink); }
+.nx-more summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.sheet.handoff .next { padding: 16px; }
+.handoff .ho-done + .sheet-f, .handoff .sheet-b[role="status"]:not(.ho-done) { text-align: left; }
+.handoff .sheet-b[role="status"]:not(.ho-done) { justify-items: start; }
+.fnext { margin-top: 4px; }
+.nx-on { display: flex; gap: 8px; align-items: center; padding: 9px 12px; border-radius: 10px; background: var(--info-soft); color: var(--ink); font-size: 13px; animation: in .2s var(--ease); }
+.nx-on.done { background: var(--ok-soft); }
+.nx-on .dot { width: 7px; height: 7px; box-shadow: none; }
+.btn.waiting { border-color: var(--accent-line); color: var(--ink); }
+.btn.waiting .dot { width: 7px; height: 7px; box-shadow: none; }
+.inbox-tell { display: grid; gap: 0; padding: 12px 16px 6px; max-width: 600px; }
+.agent-row .m .rq-s { display: flex; align-items: center; gap: 6px; }
+.rq-s .dot { width: 6px; height: 6px; box-shadow: none; }
+
+/* the global indicator: bottom right until each request is with the agent */
+.dock { position: fixed; right: 18px; bottom: 18px; z-index: 39; width: min(452px, calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--accent-line); border-radius: 14px; box-shadow: var(--shadow-lg); animation: toast .22s var(--ease); overflow: hidden; }
+.dock-bar { display: flex; align-items: center; gap: 6px; padding: 6px; }
+.dock-sum { all: unset; box-sizing: border-box; cursor: pointer; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 9px; font-size: 13px; }
+.dock-sum:hover { background: var(--hover); }
+.dock-sum:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dock-sum .dot { width: 8px; height: 8px; }
+.dock-l { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.dock-l b { font-weight: 650; color: var(--ink); }
+.dock-l q { font-family: var(--f-mono); font-size: 12.5px; font-weight: 600; color: var(--ink); quotes: "\201C" "\201D"; }
+.dock-chev { color: var(--faint); transform: rotate(-90deg); transition: transform .15s var(--ease); }
+.dock.open .dock-chev { transform: rotate(90deg); }
+.dock-b { display: grid; gap: 12px; padding: 2px 12px 12px; max-height: min(62vh, 540px); overflow-y: auto; }
+.dock .next { padding: 12px; }
+.dock-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.dock-list li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 2px; border-top: 1px solid var(--line-soft); }
+.dock-list li:first-child { border-top: 0; }
+.dock-list .dot { width: 7px; height: 7px; box-shadow: none; }
+.dl-m { min-width: 0; }
+.dl-m b { display: block; font-weight: 500; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dl-m span { display: block; font-size: 12px; color: var(--faint); }
+.dock-f { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 2px; }
+.dock-f .link { font-size: 12.5px; }
+.dock-f .link + .link { color: var(--muted); font-weight: 500; }
+@media (max-width: 600px) {
+  .dock { left: 10px; right: 10px; bottom: 10px; width: auto; }
+  .dock-copy { padding-left: 10px; padding-right: 10px; }
+  .nx-s { margin-left: 0; }
 }
