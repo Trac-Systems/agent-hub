@@ -83,6 +83,22 @@ export function createKeychain({ paths = hubPaths(), platform = process.platform
   return { get, set, remove, available };
 }
 
+/** Required secrets an app declares that are not in the keychain yet, as [{ env, label }]. */
+export async function missingSecrets(manifest, keychain) {
+  const missing = [];
+  for (const { env, label, required } of manifest?.secrets ?? []) {
+    if (!required) continue;
+    const value = await keychain.get(manifest.id, env).catch(() => undefined);
+    if (value === undefined) missing.push({ env, label: label ?? env });
+  }
+  return missing;
+}
+
+export function missingSecretsMessage(manifest, missing) {
+  const commands = missing.map(({ env }) => `agent-hub secret set ${manifest.id} ${env}`).join(' and ');
+  return `Set ${missing.map(({ label }) => label).join(' and ')} for ${manifest.name} first: run ${commands} in your terminal, then confirm again.`;
+}
+
 export async function appSecrets(manifest, keychain, { required = true } = {}) {
   const entries = [];
   for (const { env, required: requiredByApp } of manifest.secrets ?? []) {

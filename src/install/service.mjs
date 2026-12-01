@@ -51,6 +51,14 @@ const CHECKLIST = [
   'Name every warning rule in checked, include file and line references, then ask the user to confirm.',
 ];
 
+// What the user or agent must do before the first start: the app's setup guide and its required secrets.
+function setupView(manifest) {
+  const guide = typeof manifest.install?.agentGuide === 'string' ? manifest.install.agentGuide : undefined;
+  const secrets = (manifest.secrets ?? []).filter(item => item.required)
+    .map(({ env, label }) => ({ env, label: label ?? env, command: `agent-hub secret set ${manifest.id} ${env}` }));
+  return guide || secrets.length ? { setup: { ...(guide && { guide }), ...(secrets.length && { secrets }) } } : {};
+}
+
 async function exists(path) {
   try { return await lstat(path); } catch (error) { if (error.code !== 'ENOENT') throw error; }
 }
@@ -311,6 +319,7 @@ export class InstallService {
           : { reviewChecklist: [CHECKLIST[0], ...runtimeReview[type], ...CHECKLIST.slice(1)] }),
         permissions: manifest.permissions ?? {}, publisherKeyChanged, gitDependencies,
         ...(runtimeNotes.length && { runtimeNotes }),
+        ...setupView(manifest),
       };
     } catch (error) {
       await this.#removeFiles(root);

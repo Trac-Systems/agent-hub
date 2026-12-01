@@ -468,3 +468,32 @@ test('open --print starts a real daemon when needed and leaves redirected output
   assert.ok(printed === (await location(paths)).origin + '/#t=' + (await location(paths)).token + '\n');
   assert.equal(JSON.parse((await cli(paths, 'status')).stdout).running, true);
 });
+
+test('a required secret that is not set blocks the confirmation before anything is installed', async t => {
+  const stored = new Map();
+  const keychain = { get: async (app, env) => stored.get(app + '/' + env) };
+  const page = await activateFixture(t, { keychain });
+  const { manifest, ref } = await stageFixture(page, 'Secret fixture', { secrets: [{ env: 'FIXTURE_PASSWORD', label: 'Wallet password', required: true }] });
+  const agent = await connectAgent(page.paths, 'Secret fixture agent');
+  page.cleanup.push(() => agent.close());
+  const planned = await call(agent, 'hub_install_plan', { ref });
+  const { stagingId, setup } = planned.structuredContent;
+  assert.deepEqual(setup.secrets, [{ env: 'FIXTURE_PASSWORD', label: 'Wallet password', command: `agent-hub secret set ${manifest.id} FIXTURE_PASSWORD` }]);
+  await call(agent, 'hub_security_scan', { stagingId });
+  const reviewed = await call(agent, 'hub_submit_review', { stagingId, review: { verdict: 'pass', summary: 'Fixture.', checked: ['cli.mjs'], findings: [] } });
+  assert.equal(reviewed.isError, undefined, reviewed.content[0].text);
+  const route = '/api/installs/' + stagingId;
+  assert.deepEqual((await ok(page, route)).missingSecrets, [{ env: 'FIXTURE_PASSWORD', label: 'Wallet password' }]);
+  const refused = await api(page, route + '/confirm', { method: 'POST', data: { acceptWarnings: true } });
+  assert.equal(refused.status, 409);
+  assert.match(JSON.stringify(refused.data), /agent-hub secret set page-install-fixture FIXTURE_PASSWORD/);
+  const byAgent = await call(agent, 'hub_confirm_install', { stagingId, userConfirmed: true, acceptWarnings: true });
+  assert.equal(byAgent.isError, true);
+  assert.match(byAgent.content[0].text, /Wallet password/);
+  assert.equal((await api(page, '/api/app/' + manifest.id)).status, 404);
+
+  stored.set(manifest.id + '/FIXTURE_PASSWORD', 'set in the terminal');
+  assert.deepEqual((await ok(page, route)).missingSecrets, []);
+  const done = await call(agent, 'hub_confirm_install', { stagingId, userConfirmed: true, acceptWarnings: true });
+  assert.equal(done.isError, undefined, done.content[0].text);
+});

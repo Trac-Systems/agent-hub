@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { version } from '../version.mjs';
 import { ensureHome, hubPaths } from '../paths.mjs';
 import { createActivity } from '../activity.mjs';
-import { createKeychain } from '../secrets/keychain.mjs';
+import { createKeychain, missingSecrets } from '../secrets/keychain.mjs';
 import { createRedactor } from '../secrets/redact.mjs';
 import { Gateway, prefixedName } from '../gateway/index.mjs';
 import { Supervisor } from '../supervisor/index.mjs';
@@ -224,7 +224,8 @@ export async function startDaemon({
       catch (error) { log('Could not refresh the app list. ' + error.message); }
       events.changed();
     };
-    const pageInstalls = createPageInstalls({ paths, state, emit, redact: hidePrivateLinks, log, mutate: operation =>
+    const pageInstalls = createPageInstalls({ paths, state, emit, redact: hidePrivateLinks, log,
+      missingSecrets: manifest => missingSecrets(manifest, keychain), mutate: operation =>
       runMutation(operation).finally(synchronize) });
     const tools = createHubTools({
       supervisor, gateway, activity, state, install: () => install,

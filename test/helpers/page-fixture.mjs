@@ -29,7 +29,7 @@ export async function openFixture(t, handle, port = 0) {
   return server.address().port;
 }
 
-export async function activateFixture(t, { pageOptions = {}, newPublisher = false, dashboardTicket = false, tabs, panels = [] } = {}) {
+export async function activateFixture(t, { pageOptions = {}, newPublisher = false, dashboardTicket = false, tabs, panels = [], keychain } = {}) {
   const { paths, home, cleanup } = await temporary(t);
   const echo = entry(home);
   echo.data = join(paths.data, echoId);
@@ -99,7 +99,7 @@ export async function activateFixture(t, { pageOptions = {}, newPublisher = fals
 
   const daemon = await startDaemon({
     paths,
-    keychain: { get: async () => undefined },
+    keychain: keychain ?? { get: async () => undefined },
     installFactory(options) {
       const sources = new SourceStore({ paths, fetch: localFetch, registry: 'https://fixture.invalid/index.json', registryKey: key });
       return new InstallService({ ...options, sources, offline: true });
@@ -124,7 +124,7 @@ function emptyLock(name, version) {
   return JSON.stringify({ name, version, lockfileVersion: 3, packages: { '': { name, version } } });
 }
 
-export async function stageFixture(page, name = 'Page fixture') {
+export async function stageFixture(page, name = 'Page fixture', { secrets } = {}) {
   const directory = join(page.home, 'release');
   await cp(app, directory, { recursive: true });
   const manifestPath = join(directory, 'agenthub.json');
@@ -133,6 +133,7 @@ export async function stageFixture(page, name = 'Page fixture') {
   manifest.name = name;
   manifest.toolPrefix = 'pagefixture';
   manifest.paths = { data: join(page.paths.data, manifest.id) };
+  if (secrets) manifest.secrets = secrets;
   await writeFile(manifestPath, JSON.stringify(manifest));
   await writeFile(join(directory, 'package-lock.json'), emptyLock(manifest.id, manifest.version));
   return { manifest, ref: 'local:' + directory };

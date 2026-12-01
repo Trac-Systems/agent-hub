@@ -7,6 +7,7 @@ import { npmPackages, readLockfile } from '../security/lockfile.mjs';
 import { readReview, requireGate } from '../security/review.mjs';
 import { HUB_ID, publisherChanged } from '../updates/index.mjs';
 import { requireHubApproval } from '../updates/hub.mjs';
+import { missingSecretsMessage } from '../secrets/keychain.mjs';
 import { httpError } from './server.mjs';
 
 const stageId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -31,7 +32,7 @@ function approvalHash(stage) {
   ])).digest('hex');
 }
 
-export function createPageInstalls({ paths, state, emit, mutate, redact, log }) {
+export function createPageInstalls({ paths, state, emit, mutate, redact, log, missingSecrets }) {
   const active = new Map();
   const finished = new Map();
   const processing = new Map();
@@ -96,6 +97,7 @@ export function createPageInstalls({ paths, state, emit, mutate, redact, log }) 
         money: permissions.money ?? false, moneyTools: permissions.moneyTools ?? [], files: permissions.files ?? [],
         installScripts: permissions.installScripts ?? [],
       },
+      requiredSecrets: (manifest.secrets ?? []).filter(item => item.required).map(({ env, label }) => ({ env, label: label ?? env })),
       scan: scanning ? { status: 'running', findings: [] }
         : scan ? { status: scan.status, packages: packages(stage), findings: (scan.findings ?? []).map(finding) } : undefined,
       review: review ? { verdict: review.verdict, agent: reviewer.get(stagingId) ?? 'Agent', summary: review.summary,
@@ -204,6 +206,13 @@ export function createPageInstalls({ paths, state, emit, mutate, redact, log }) 
     // Preserve the service's gate checks and refuse before publishing startup for an unapproved call.
     try { gate(stage, consent); }
     catch (error) { return Promise.reject(error); }
+    // A required secret that is not set would only fail at the first start, after installing everything.
+    if (missingSecrets && stage.manifest.kind !== 'hub' && !options.secretsChecked) {
+      return missingSecrets(stage.manifest).then(missing => {
+        if (missing.length) throw new Error(missingSecretsMessage(stage.manifest, missing));
+        return confirm(service, stagingId, { ...options, secretsChecked: true });
+      });
+    }
 
     const current = { view: view(stage, 'start') };
     const operation = mutate(() => service.confirm(stagingId, consent));

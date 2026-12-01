@@ -5,6 +5,7 @@ import { isMoneyTool, prefixedName } from '../gateway/index.mjs';
 import { reviewPrompt } from '../instructions.mjs';
 import { markUserStopped } from '../state.mjs';
 import { hideCredentials } from '../secrets/public-data.mjs';
+import { missingSecrets, missingSecretsMessage } from '../secrets/keychain.mjs';
 import { connectionInstructions } from '../connector/connect.mjs';
 import { BundledRegistryError } from '../sources/registry.mjs';
 import { HUB_ID } from '../updates/index.mjs';
@@ -42,6 +43,8 @@ export function createPageApi({
   }
   const dashboard = createDashboard({ supervisor, entryFor, fetch });
   const appIcons = createIcons({ fetch });
+  const missingFor = stage => stage.hubRelease || !stage.requiredSecrets?.length ? []
+    : missingSecrets({ id: stage.id, secrets: stage.requiredSecrets.map(item => ({ ...item, required: true })) }, keychain);
   const keysRoute = createKeysApi(keys, keyRequests, runMutation, () => events.emit('keys', {}));
 
   function service() {
@@ -338,7 +341,7 @@ export function createPageApi({
     if (staged && get && !staged[2]) {
       const stage = installs.get(staged[1]);
       if (!stage) throw httpError(404, 'That staged release could not be found.');
-      return stage;
+      return { ...stage, missingSecrets: await missingFor(stage) };
     }
     if (staged && remove && !staged[2]) {
       try { await service().discardStaging(staged[1]); }
@@ -349,6 +352,9 @@ export function createPageApi({
     if (staged && post && staged[2]) {
       const input = await body(req);
       needBool(input.acceptWarnings, 'accept the warnings');
+      const stage = installs.get(staged[1]);
+      const missing = stage ? await missingFor(stage) : [];
+      if (missing.length) throw httpError(409, missingSecretsMessage({ id: stage.id, name: stage.name }, missing));
       return { ok: true, message: installs.confirmFromPage(service(), staged[1], input) };
     }
     if (get && path === '/api/updates') return updates();

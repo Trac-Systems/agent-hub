@@ -23,10 +23,18 @@ function useStaging(id, kind) {
   const live = useStore((s) => s.installLive);
   const ref = (hub?.installs || []).filter((i) => i.id === id && i.kind === kind).pop();
   const [detail, setDetail] = useState(null);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!ref) { setDetail(null); return; }
     api.get(`/api/installs/${ref.stagingId}`).then(setDetail).catch(() => setDetail(null));
-  }, [ref?.stagingId, ref?.step]);
+  }, [ref?.stagingId, ref?.step, tick]);
+  // A secret is set in the terminal, so nothing tells the page: look again every few seconds while one is missing.
+  const waitingForSecret = detail?.missingSecrets?.length > 0;
+  useEffect(() => {
+    if (!waitingForSecret) return;
+    const timer = setInterval(() => setTick((n) => n + 1), 3000);
+    return () => clearInterval(timer);
+  }, [waitingForSecret]);
   const fromEvent = ref && live?.[ref.stagingId];
   return fromEvent && (!detail || fromEvent.step !== detail.step) ? fromEvent : detail;
 }
@@ -109,7 +117,9 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
   useEffect(() => { getPrompt(kind, item.id).then(setPrompt); }, [item.id]);
   const s = staging;
   const step = s?.step || 'none';
-  const at = ['none', 'fetch', 'scan', 'review', 'confirm', 'start', 'done'].indexOf(step);
+  // 'failed' has no place in the sequence: a failed check stops at the review, a failed install or start at step 5.
+  const checksFailed = s?.scan?.status === 'fail' || s?.review?.verdict === 'fail';
+  const at = step === 'failed' ? (checksFailed ? 3 : 5) : ['none', 'fetch', 'scan', 'review', 'confirm', 'start', 'done'].indexOf(step);
   const scanState = !s?.scan ? (step === 'scan' ? 'now' : 'todo') : s.scan.status === 'running' ? 'now' : s.scan.status === 'fail' ? 'fail' : s.scan.status === 'warn' ? 'warn' : 'done';
   const revState = s?.review ? (s.review.verdict === 'fail' ? 'fail' : s.review.verdict === 'warn' ? 'warn' : 'done') : step === 'review' ? 'now' : 'todo';
   // One count everywhere: warnings from the scan plus warnings from the review (info notes are not warnings).
@@ -117,8 +127,11 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
   const revWarn = countSev(s?.review?.findings, 'warn');
   const nWarn = scanWarn + revWarn;
   const failed = s?.scan?.status === 'fail' || s?.review?.verdict === 'fail';
+  // The checks passed but installing or the first start did not: the hub put everything back.
+  const startFailed = !failed && step === 'failed';
+  const missing = s?.missingSecrets || [];
   const ready = !!(s?.scan && s.scan.status !== 'running' && s.review && !failed && step === 'confirm');
-  const canOk = ready && (!nWarn || accept);
+  const canOk = ready && (!nWarn || accept) && !missing.length;
   const verb = kind === 'update' ? 'Update' : 'Install';
 
   // The request this sheet queued (also after a reload): its next step replaces the prompt until the agent starts.
@@ -150,13 +163,15 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
     action = html`<button class="btn pri" data-autofocus onClick=${send} disabled=${!prompt || (queued || (sent && !closed))}><${Icon} name=${queued ? 'check' : 'send'} cls="ic-sm" />${queued ? 'Sent' : 'Send to agent'}</button>`;
   } else if (step === 'done') {
     action = html`<button class="btn pri" data-autofocus onClick=${onDone}>Open ${item.name}</button>`;
-  } else if (failed) {
+  } else if (failed || startFailed) {
     action = html`<button class="btn" onClick=${closeOverlay}>Close</button>`;
   } else {
     action = html`<button class="btn pri" disabled=${!canOk || busy || at >= 5} onClick=${confirm} aria-describedby="ok-why">${at >= 5 ? (kind === 'update' ? 'Updating…' : 'Installing…') : `${verb} ${item.name}`}</button>`;
   }
-  const why = at === 0 ? (queued ? stateText(p, kind) : closed ? 'Your agent closed the request' : sent ? (noAgent ? 'Waiting for an agent to connect…' : 'Waiting for your agent…') : '')
+  const why = failed || startFailed ? '' : at === 0 ? (queued ? stateText(p, kind) : closed ? 'Your agent closed the request' : sent ? (noAgent ? 'Waiting for an agent to connect…' : 'Waiting for your agent…') : '')
     : at < 4 ? 'Waits for the scan and the review'
+    : startFailed ? ''
+    : ready && missing.length ? `Set the ${missing.map((m) => m.label.toLowerCase()).join(' and ')} first`
     : ready && nWarn && !accept ? 'Accept the warnings first' : '';
 
   return html`<div class="sheet-b">
@@ -183,11 +198,14 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
       <//>
       <${Step} n="4" state=${at >= 5 ? 'done' : failed ? 'fail' : at === 4 ? 'act' : 'todo'} title="Your OK">
         ${failed ? html`<div class="sd" style="color:var(--bad)">Blocked. The ${s.scan.status === 'fail' ? 'scan' : 'review'} failed, so nothing from ${item.name} ran.</div>`
-          : at === 4 && html`<div class="sx"><${Permissions} p=${s.permissions} /></div>`}
+          : at === 4 && html`<div class="sx"><${Permissions} p=${s.permissions} /></div>
+            ${missing.length > 0 && html`<div class="sx"><p class="note"><${Icon} name="key" cls="ic-sm" /><span>${item.name} needs ${missing.map((m) => m.label).join(' and ')} before it can start. Run this in your terminal; it goes to your keychain, never to the page or the agent.</span></p>
+              ${missing.map((m) => html`<${Copy} text=${`agent-hub secret set ${item.id} ${m.env}`} />`)}</div>`}`}
         ${at > 0 && at < 4 && html`<div class="sd">Your click, once the scan and the review are in.</div>`}
       <//>
-      <${Step} n="5" state=${step === 'done' ? 'done' : step === 'start' ? 'now' : 'todo'} title=${kind === 'update' ? 'Switch over' : 'Start'}>
+      <${Step} n="5" state=${step === 'done' ? 'done' : step === 'start' ? 'now' : startFailed ? 'fail' : 'todo'} title=${kind === 'update' ? 'Switch over' : 'Start'}>
         ${step === 'start' && html`<div class="sd">Running install checks and the first start…</div>`}
+        ${startFailed && html`<div class="sd" style="color:var(--bad)">${s.message || `${item.name} could not start.`} Nothing was left installed; start the ${kind} again once this is fixed.</div>`}
         ${step === 'done' && html`<div class="sd" style="color:var(--ok)">${kind === 'update' ? `${item.name} is on ${s.version}. Checks passed.` : `${item.name} is running. Checks passed.`}</div>`}
       <//>
     </ol>
