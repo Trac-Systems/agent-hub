@@ -120,6 +120,15 @@ function startInstall(item, kind = 'install') {
   return s;
 }
 
+// An agent that staged and scanned but stopped before its review (the sheet waits at step 3).
+function stageScanned(item, kind = 'install') {
+  const s = { ...stagingFor(item), stagingId: 'stg_' + randomUUID().slice(0, 8), kind, step: 'review', review: null, ready: false };
+  s.scan = { status: s.scanResult.status, packages: s.scanResult.packages, findings: s.scanResult.findings };
+  db.installs[s.stagingId] = s;
+  emit('install', stagingView(s)); pushState();
+  return s;
+}
+
 function stageInstant(item, kind = 'install') {
   const s = { ...stagingFor(item), stagingId: 'stg_' + randomUUID().slice(0, 8), kind, step: 'confirm' };
   s.scan = { status: s.scanResult.status, packages: s.scanResult.packages, findings: s.scanResult.findings };
@@ -397,6 +406,13 @@ async function api(req, res, url) {
   }
   // { mode: 'auto'|'manual'|'push'|'legacy', hold? } sets how the simulated agent gets requests (see `delivery` above);
   // { take: true } makes it read everything waiting now; { handled: true } marks what it read as handled.
+  // { id } stages that library app scanned but not reviewed (an agent that stopped after the scan).
+  if (p === '/api/dev/stage-scanned' && method === 'POST') {
+    const body = await readBody(req);
+    const item = db.library.find((l) => l.id === body.id);
+    if (!item) return json(res, 404, { ok: false });
+    return json(res, 200, { ok: true, stagingId: stageScanned(item).stagingId });
+  }
   if (p === '/api/dev/delivery' && method === 'POST') {
     const body = await readBody(req);
     if (body.mode) {

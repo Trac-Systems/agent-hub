@@ -141,6 +141,15 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
   const send = async () => {
     if (await askAgent(prompt, undefined, `Use AgentHub to ${kind} ${item.id}`, { inline: true, kind, target: item.id, name: item.name })) setSent(true);
   };
+  // Staged and scanned, but no review yet (the agent stopped after the scan, or the plan came from elsewhere):
+  // the sheet would otherwise wait at step 3 with nothing to press. Ask the agent to finish this staging.
+  const needsReview = at === 3 && !s?.review && !!s?.scan && s.scan.status !== 'running' && !failed;
+  const [asked, setAsked] = useState('');
+  const reviewText = s?.stagingId ? `Finish the AgentHub review of the staged ${kind} of ${item.id} (stagingId ${s.stagingId}): call hub_security_scan with that stagingId, read the flagged files, then hub_submit_review with file and line evidence. Do not stage it again.` : '';
+  const askReview = async () => {
+    if (await askAgent(reviewText, item.id, `Use AgentHub to review ${item.id}`, { inline: true, kind, target: item.id, name: item.name })) setAsked(s.stagingId);
+  };
+  const reviewAsked = asked === s?.stagingId;
   const confirm = async () => {
     setBusy(true);
     try { await api.post(`/api/installs/${s.stagingId}/confirm`, { acceptWarnings: nWarn > 0 && accept }); }
@@ -163,12 +172,15 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
     action = html`<button class="btn pri" data-autofocus onClick=${send} disabled=${!prompt || (queued || (sent && !closed))}><${Icon} name=${queued ? 'check' : 'send'} cls="ic-sm" />${queued ? 'Sent' : 'Send to agent'}</button>`;
   } else if (step === 'done') {
     action = html`<button class="btn pri" data-autofocus onClick=${onDone}>Open ${item.name}</button>`;
+  } else if (needsReview && !reviewAsked) {
+    action = html`<button class="btn pri" data-autofocus onClick=${askReview} disabled=${!reviewText}><${Icon} name="send" cls="ic-sm" />Ask agent to review</button>`;
   } else if (failed || startFailed) {
     action = html`<button class="btn" onClick=${closeOverlay}>Close</button>`;
   } else {
     action = html`<button class="btn pri" disabled=${!canOk || busy || at >= 5} onClick=${confirm} aria-describedby="ok-why">${at >= 5 ? (kind === 'update' ? 'Updating…' : 'Installing…') : `${verb} ${item.name}`}</button>`;
   }
   const why = failed || startFailed ? '' : at === 0 ? (queued ? stateText(p, kind) : closed ? 'Your agent closed the request' : sent ? (noAgent ? 'Waiting for an agent to connect…' : 'Waiting for your agent…') : '')
+    : needsReview ? (reviewAsked ? (noAgent ? 'Waiting for an agent to connect…' : 'Waiting for your agent\u2019s review…') : 'Your agent has not reviewed it yet')
     : at < 4 ? 'Waits for the scan and the review'
     : startFailed ? ''
     : ready && missing.length ? `Set the ${missing.map((m) => m.label.toLowerCase()).join(' and ')} first`
@@ -194,6 +206,8 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
       <//>
       <${Step} n="3" state=${revState} title="Agent review" end=${s?.review?.agent || ''}>
         ${revState === 'now' && html`<div class="sd">Your agent reads the code and reports back with file and line.</div>`}
+        ${needsReview && !reviewAsked && reviewText && html`<div class="sx"><${Copy} text=${reviewText} prompt label="Copy" onCopied=${() => setAsked(s.stagingId)} />
+          <p class="note"><${Icon} name="info" cls="ic-sm" /><span>The scan is in, but no review yet. Send this to your agent, or paste it into its chat.</span></p></div>`}
         ${s?.review && html`<div class="sd">${revWarn > 0 && html`<b class="wcount">${plural(revWarn, 'warning')}.</b> `}${s.review.summary}</div><${Findings} items=${s.review.findings} />`}
       <//>
       <${Step} n="4" state=${at >= 5 ? 'done' : failed ? 'fail' : at === 4 ? 'act' : 'todo'} title="Your OK">

@@ -114,3 +114,20 @@ test('no agent connected: the paste line in the sheet, then the inbox line once 
   await tab.locator('.sheet .next.tell').getByText('Check the AgentHub inbox', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
 });
+
+test('staged and scanned without a review: the sheet asks the agent to finish that staging', { skip, timeout: 40_000 }, async (t) => {
+  const h = await hub(t, 4475);
+  await h.post('/api/dev/delivery', { mode: 'manual' });
+  const { stagingId } = await h.post('/api/dev/stage-scanned', { id: 'social' });
+  const { tab, errors } = await browse(t, h, '#/library?install=social');
+  const ask = tab.locator('.sheet-f').getByRole('button', { name: 'Ask agent to review' });
+  await ask.waitFor();
+  await tab.locator('.sheet').getByText('The scan is in, but no review yet.').waitFor();
+  await ask.click();
+  await tab.locator('.sheet-f').getByText(/Waiting for (your agent|an agent)/).waitFor();
+  const inbox = await h.inbox();
+  assert.equal(inbox.length, 1);
+  assert.match(inbox[0].text, new RegExp(`stagingId ${stagingId}`));
+  assert.match(inbox[0].text, /hub_submit_review/);
+  assert.deepEqual(errors, []);
+});
