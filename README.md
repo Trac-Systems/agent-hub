@@ -1,4 +1,9 @@
-# AgentHub
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="page/assets/agenthub-logo-dark.svg">
+    <img src="page/assets/agenthub-logo-light.svg" alt="AgentHub" width="320">
+  </picture>
+</h1>
 
 Run and operate agent apps from one place, with the agent you already use.
 

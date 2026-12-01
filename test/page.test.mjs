@@ -23,7 +23,7 @@ test('local HTTP auth, static files, next port, private token rotation and open'
   assert.match(await shell.text(), /<title>AgentHub<\/title>/);
   assert.match(shell.headers.get('content-security-policy'), /script-src 'self'.*frame-ancestors 'none'/);
   assert.equal(shell.headers.get('referrer-policy'), 'no-referrer');
-  for (const path of ['/app.js', '/styles.css', '/assets/trac-t-logo.svg', '/vendor/preact.mjs']) {
+  for (const path of ['/app.js', '/styles.css', '/assets/agenthub-mark.svg', '/assets/agenthub-logo-dark.svg', '/assets/agenthub-logo-light.svg', '/assets/trac-t-logo.svg', '/vendor/preact.mjs']) {
     const asset = await fetch(page.origin + path);
     assert.equal(asset.status, 200, path);
     await asset.body.cancel();

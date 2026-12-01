@@ -2,7 +2,7 @@ import { html } from '../lib/html.js';
 import { useStore, setSideCollapsed } from '../lib/store.js';
 import { hrefFor } from '../lib/router.js';
 import { openPalette } from '../lib/actions.js';
-import { Icon, TracMark, Dot, Kbd, Glyph, modKey } from './ui.js';
+import { Icon, HubMark, Dot, Kbd, Glyph, modKey } from './ui.js';
 import { PasteLines } from './handoff.js';
 import { plural, fmtNum } from '../lib/format.js';
 
@@ -22,7 +22,7 @@ export function Sidebar() {
 
   return html`<nav class="side" id="side-menu" aria-label="Main">
     <div class="brand-row">
-      <a class="brand" href="#/" aria-label="AgentHub home" title="AgentHub home"><${TracMark} /><b>AgentHub</b><small>${hub?.hub?.version ? 'v' + hub.hub.version : ''}</small></a>
+      <a class="brand" href="#/" aria-label="AgentHub home" title="AgentHub home"><${HubMark} /><b>AgentHub</b><small>${hub?.hub?.version ? 'v' + hub.hub.version : ''}</small></a>
       <button class="side-toggle" onClick=${() => setSideCollapsed(!collapsed)} aria-expanded=${String(!collapsed)} aria-controls="side-menu"
         aria-label=${collapsed ? 'Expand menu' : 'Collapse menu to icons'} title=${collapsed ? 'Expand menu' : 'Collapse menu'}><${Icon} name="chev" cls="ic-sm" /></button>
     </div>

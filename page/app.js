@@ -14,7 +14,7 @@ import { Agents, SettingsView } from './components/agents.js';
 import { Palette } from './components/palette.js';
 import { InstallSheet, UpdateSheet } from './components/sheets.js';
 import { NoAgentSheet } from './components/handoff.js';
-import { Icon, TracMark } from './components/ui.js';
+import { Icon, HubMark } from './components/ui.js';
 
 applyTheme(getState().theme);
 
@@ -79,7 +79,7 @@ function App() {
     return () => removeEventListener('keydown', onKey);
   }, []);
   if (locked) {
-    return html`<main class="lock"><div><${TracMark} cls="mark" /><h1 style="font-size:20px">Open AgentHub from your terminal</h1>
+    return html`<main class="lock"><div><${HubMark} cls="mark" /><h1 style="font-size:20px">Open AgentHub from your terminal</h1>
       <p class="muted">This page needs the session key the hub hands out. Run <code class="mono">agent-hub open</code> and it opens the right link.</p></div></main>`;
   }
   return html`<div class=${'shell' + (collapsed ? ' collapsed' : '')}>

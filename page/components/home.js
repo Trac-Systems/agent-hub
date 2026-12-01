@@ -3,7 +3,7 @@ import { useStore } from '../lib/store.js';
 import { api } from '../lib/api.js';
 import { hrefFor, go } from '../lib/router.js';
 import { answerApproval, openUpdate } from '../lib/actions.js';
-import { Icon, Glyph, Dot, TracMark, Trust } from './ui.js';
+import { Icon, Glyph, Dot, HubMark, Trust } from './ui.js';
 import { Sparkline } from './charts.js';
 import { fmtNum, plural } from '../lib/format.js';
 import { Timeline } from './activity.js';
@@ -118,7 +118,7 @@ function FirstRun({ hub }) {
   const agent = hub.agents.length > 0;
   return html`<section class="view" aria-labelledby="h-first">
     <div class="hero-empty">
-      <${TracMark} cls="mark" />
+      <${HubMark} cls="mark" />
       <h1 id="h-first">Welcome to AgentHub</h1>
       <p>Two steps and your agent runs Trac apps for you.</p>
     </div>

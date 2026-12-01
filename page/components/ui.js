@@ -50,11 +50,14 @@ export function Icon({ name, cls = '', title }) {
 
 // The Trac T. Gradient fill so the mark is the brand's one bold moment.
 let gradN = 0;
-export function TracMark({ cls = '' }) {
-  const id = useRef('tg' + ++gradN).current;
-  return html`<svg class=${cls} viewBox="0 0 227.72 201.14" aria-hidden="true">
-    <defs><linearGradient id=${id} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C54459" /><stop offset="1" stop-color="#F79E6D" /></linearGradient></defs>
-    <path fill=${`url(#${id})`} d="M159.61,116.71l-33.46,7.15-5.54,1.32,2.19-3.65h0s-6.75-33.83-6.75-33.83l45.3-44.37,22.27-5.52-13.64,12.71,45.33-8.89,12.41-13.41V0H12.41L0,12.41l18.57,61.38,88.11-20.51-44.1,39.93-29.27,107.93h69.64l12.41-12.4,44.25-72.02ZM183.38,36.85l-22.27,5.52-.26.07-.11.03,6.91-6.7.19-.19.26-.07,24.65-6.33,4.86-1.25-4.01,3.02-6.67,5.02-3.54.88ZM226.72,27.85l-11.92,12.88-41.58,8.15,11.08-10.33,2.77-2.58,39.65-8.53v.41ZM106.45,52.31l-87.19,20.3L1.13,12.69,12.82,1h213.9s-212.96,0-212.96,0l17.92,59.2,88.6-20.63,3.69-.86-2.79,2.57-11.59,10.3-3.13.73ZM110.36,126.64l11.31-5.65.08.37-1.99,3.32-1.22,2.04-7.5,1.79-8.47,2.02,7.79-3.89ZM114.57,188.11l-12.03,12.03H34.62l28.85-106.39,11.45-10.37-27.89,104.35h67.77l-.23.38Z" />
+/** The AgentHub mark (page/assets/agenthub-mark.svg): an app package seen from its corner, with the hub where its
+ *  faces meet. The gradient follows the theme (--mark-1/--mark-2 in styles.css). */
+export function HubMark({ cls = '' }) {
+  const id = useRef('hm' + ++gradN).current;
+  return html`<svg class=${cls} viewBox="0 0 64 64" aria-hidden="true">
+    <defs><linearGradient id=${id} gradientUnits="userSpaceOnUse" x1="9" y1="5" x2="55" y2="59"><stop offset="0" class="hm-a" /><stop offset="1" class="hm-b" /></linearGradient></defs>
+    <g fill="none" stroke=${`url(#${id})`} stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round"><path d="M32 5 55 18v28L32 59 9 46V18Z" /><path d="M32 32V56M32 32 12 20.5M32 32l20-11.5" /></g>
+    <circle cx="32" cy="32" r="8.5" fill=${`url(#${id})`} />
   </svg>`;
 }
 
