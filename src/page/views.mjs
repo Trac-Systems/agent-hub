@@ -188,6 +188,26 @@ export function appSummary(entry, process, mcp, update, attention, starting) {
   if (running && data) {
     result.keyNumber = { label: data.label ?? number.title, value: data.value, unit: data.unit };
     if (Array.isArray(data.trend)) result.trend = data.trend.slice(-24);
+    else if (Number.isFinite(data.value)) result.trend = recordTrend(id, data.value);
   }
   return result;
+}
+
+// Apps that report only the current number (most do) still get a Home sparkline: the hub keeps the last
+// TREND_POINTS values itself, one every TREND_STEP_MS, in memory. A restart of the hub starts a new line.
+export const TREND_STEP_MS = 120_000;
+const TREND_POINTS = 24;
+const trends = new Map();
+
+export function recordTrend(id, value, now = Date.now()) {
+  let trend = trends.get(id);
+  if (!trend) trends.set(id, trend = { at: -Infinity, values: [] });
+  if (now - trend.at >= TREND_STEP_MS) {
+    trend.values.push(value);
+    if (trend.values.length > TREND_POINTS) trend.values.shift();
+    trend.at = now;
+  } else if (trend.values.length) {
+    trend.values[trend.values.length - 1] = value; // The newest point follows the live number.
+  }
+  return [...trend.values];
 }

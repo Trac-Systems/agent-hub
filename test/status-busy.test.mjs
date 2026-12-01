@@ -23,3 +23,15 @@ test('a busy app whose status check times out shows as running and not answering
   assert.equal(summary.running, true);
   assert.equal(summary.phase, 'Not answering');
 });
+
+test('cards without an app trend get a hub-recorded sparkline', async () => {
+  const { recordTrend, TREND_STEP_MS } = await import('../src/page/views.mjs');
+  const id = 'trend-fixture-' + Math.random();
+  assert.deepEqual(recordTrend(id, 5, 0), [5]);
+  assert.deepEqual(recordTrend(id, 6, 1000), [6]);
+  assert.deepEqual(recordTrend(id, 7, TREND_STEP_MS), [6, 7]);
+  let values;
+  for (let i = 2; i < 40; i++) values = recordTrend(id, i, i * TREND_STEP_MS);
+  assert.equal(values.length, 24);
+  assert.equal(values.at(-1), 39);
+});
