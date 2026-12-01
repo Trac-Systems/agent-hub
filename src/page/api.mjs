@@ -71,9 +71,9 @@ export function createPageApi({
   }
 
   async function processFor(entry) {
-    try { return await supervisor.status(entry); }
+    // Busy, not stopped: the page must not offer Start for an app whose process still runs.
+    try { return await (supervisor.observedStatus ? supervisor.observedStatus(entry) : supervisor.status(entry)); }
     catch {
-      // Busy, not stopped: the page must not offer Start for an app whose process still runs.
       try { if (supervisor.alive?.(entry)) return { running: true, unresponsive: true }; } catch {}
       return {};
     }

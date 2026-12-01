@@ -119,7 +119,7 @@ export function createHubTools({
     };
     const processes = Object.entries(entries).map(async ([id, entry]) => {
       let process;
-      try { process = await supervisor.status(entry); }
+      try { process = await (supervisor.observedStatus?.(entry) ?? supervisor.status(entry)); }
       catch (error) { process = { running: null, statusError: error.message }; }
       return {
         id, version: entry.version ?? entry.manifest.version, trust: entry.trust,

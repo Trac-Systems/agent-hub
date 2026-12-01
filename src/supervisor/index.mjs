@@ -154,6 +154,21 @@ export class Supervisor {
     return Boolean(keeper?.pid && !keeper.exit && pidAlive(keeper.pid));
   }
 
+  // Status for display. A failed status command (non-zero exit, no JSON) while the managed process is alive means the
+  // app is not answering, not that it stopped. Start/stop logic keeps using status() itself.
+  async observedStatus(id, timeoutMs) {
+    let status;
+    try { status = await this.status(id, timeoutMs); }
+    catch (error) {
+      if (this.alive(id)) return { running: true, unresponsive: true };
+      throw error;
+    }
+    if (!status.running && status.details === undefined && !status.starting && this.alive(id)) {
+      return { ...status, running: true, attached: false, unresponsive: true };
+    }
+    return status;
+  }
+
   isStarting(id) {
     return Boolean(this.#entries.get(id)?.starting);
   }
