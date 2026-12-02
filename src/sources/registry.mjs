@@ -69,8 +69,13 @@ export async function bundledRegistry(directory) {
   }
 }
 
+// A newer release can use manifest fields this hub does not know yet. In the online list, such a release is
+// skipped (and reported) instead of discarding the whole list: otherwise one new field hides every app and also the
+// AgentHub update that would understand it (12-02: hubs 0.2.0-0.2.11 fell back to their bundled list for two days).
+// Signature, checksum and format failures still reject the whole list.
 async function readRegistry(index, sourceId, fetch, indexUrl) {
-  const releases = await Promise.all(index.apps.map(async entry => {
+  const skipped = [];
+  const releases = (await Promise.all(index.apps.map(async entry => {
     let manifest = entry.manifest;
     if (typeof manifest === 'string') {
       if (!indexUrl) throw new Error('The bundled Trac registry must include its manifests.');
@@ -78,7 +83,13 @@ async function readRegistry(index, sourceId, fetch, indexUrl) {
       verifyDigest(bytes, entry.manifestSha256);
       manifest = JSON.parse(bytes.toString('utf8'));
     }
-    requireManifest(manifest);
+    try { requireManifest(manifest); }
+    catch (error) {
+      if (!indexUrl) throw error;
+      skipped.push({ id: typeof manifest?.id === 'string' ? manifest.id.slice(0, 40) : '?',
+        version: typeof manifest?.version === 'string' ? manifest.version.slice(0, 40) : '?', error: error.message });
+      return null;
+    }
     if (manifest.source.type === 'local') throw new Error('The Trac registry contains a local release.');
     return {
       manifest, sourceId, trust: 'verified', signature: entry.signature,
@@ -87,9 +98,9 @@ async function readRegistry(index, sourceId, fetch, indexUrl) {
       knownFindings: readKnownFindings(entry.knownFindings),
       ...(entry.signatureUrl && { signatureUrl: httpsUrl(indexUrl ? new URL(entry.signatureUrl, indexUrl) : entry.signatureUrl).href }),
     };
-  }));
+  }))).filter(Boolean);
   const generatedAt = typeof index.generatedAt === 'string' ? Date.parse(index.generatedAt) : 0;
-  return { releases, generatedAt: Number.isFinite(generatedAt) ? generatedAt : 0 };
+  return { releases, skipped, generatedAt: Number.isFinite(generatedAt) ? generatedAt : 0 };
 }
 
 function newestVersions(releases) {

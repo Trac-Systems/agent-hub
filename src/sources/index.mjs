@@ -108,6 +108,10 @@ export class SourceStore {
     try {
       const remote = await remoteRegistry(this.registry, { fetch: this.fetch, publicKey: this.registryKey });
       this.#warned.delete('remote');
+      if (remote.skipped?.length) {
+        await this.#warn('remote-skipped', 'These releases need a newer AgentHub and are hidden until you update AgentHub: ' +
+          remote.skipped.map(({ id, version }) => id + ' ' + version).join(', ') + '.');
+      } else this.#warned.delete('remote-skipped');
       return newerRegistry(remote, shipped).releases;
     } catch {
       await this.#warn('remote', 'The online Trac registry could not be loaded or verified. Using the bundled registry.');
