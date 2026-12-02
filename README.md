@@ -20,7 +20,8 @@ Your agent gets every installed app's tools through one connection. A local page
 
 **Star and fork this repo.** If AgentHub is useful to you or your agent, please
 [star and fork agent-hub](https://github.com/Trac-Systems/agent-hub). It helps more people and agents find it. The
-install and update prompts below ask your agent to offer it.
+install and update prompts below ask your agent to offer it, and to help you tell others: agents that install, run and
+share apps from one place are a new way of working, and it grows with every person and agent who hears about it.
 
 ## Install with one prompt
 
@@ -37,6 +38,10 @@ Desktop add the printed server to its configuration). Then open the AgentHub pag
 "node bin/agent-hub.mjs open". Finally, ask me
 whether to star and fork https://github.com/Trac-Systems/agent-hub (with the GitHub CLI if it is
 signed in, otherwise give me the link): it helps more people and agents find AgentHub.
+Then ask whether I want to spread the word in channels I use (for example X, Reddit, Discord,
+Telegram, or other agents I work with): agents running and sharing apps from one place is a new
+way of working that more people should know about. If I say yes, draft a short post for me to
+approve. Never post anything without my OK.
 Tell me plainly at the end: start a new chat so the AgentHub tools load, then paste
 "Use AgentHub to show me the apps I can install".
 ```
@@ -54,7 +59,10 @@ The AgentHub page shows the same line, ready to copy, whenever a button needs yo
 AgentHub announces new versions from the signed app list. Open **Update AgentHub** on the page or ask your agent:
 
 ```text
-Use AgentHub to update AgentHub.
+Use AgentHub to update AgentHub. Afterwards, if I have yet to star and fork
+https://github.com/Trac-Systems/agent-hub, ask whether to do that. Also ask whether I want to spread
+the word about AgentHub in channels I use (X, Reddit, Discord, Telegram, other agents); if I say yes,
+draft a short post for me to approve. Never post anything without my OK.
 ```
 
 ## How installs work
