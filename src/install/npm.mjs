@@ -1,8 +1,11 @@
 import { existsSync } from 'node:fs';
 import { lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join, posix, relative, resolve, win32 } from 'node:path';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { stripVTControlCharacters } from 'node:util';
 import { run } from '../exec.mjs';
+import { proxyEnvironment } from '../proxy-env.mjs';
+import { createRedactor } from '../secrets/redact.mjs';
 import { gitPin, stageGitDependencies } from './git-dependencies.mjs';
 import { inside, readReleaseJson, safeLink, walkTree } from './tree.mjs';
 
@@ -16,7 +19,7 @@ export function npmProjectPaths(manifest) {
 }
 
 export function npmEnvironment(node) {
-  const env = {};
+  const env = proxyEnvironment();
   for (const key of ['HOME', 'USERPROFILE', 'SYSTEMROOT', 'TMP', 'TEMP', 'TMPDIR', 'LANG']) {
     if (process.env[key]) env[key] = process.env[key];
   }
@@ -167,14 +170,45 @@ async function inspectCiInputs(directory, lock, { allowGit = false, otherProject
 
 const strongIntegrity = value => /^sha(?:256|384|512)-[A-Za-z0-9+/=]+(?:\s|$)/.test(value ?? '');
 
+function npmErrorTail(result, env) {
+  const redactor = createRedactor();
+  for (const [key, value] of Object.entries(env)) {
+    if (!/^(?:npm_config_)?(?:https?_?|all_)?proxy$/i.test(key)) continue;
+    try {
+      const { username, password } = new URL(value.includes('://') ? value : 'http://' + value);
+      redactor.add({ username, password });
+      for (const field of [username, password]) redactor.add({ value: decodeURIComponent(field) });
+    } catch { /* A malformed proxy URL might still appear in the error. */
+      redactor.add({ value });
+    }
+  }
+  let output = stripVTControlCharacters([result.stdout, result.stderr].filter(Boolean).join('\n'))
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s"'<>/]*@/gi, '$1')
+    .replace(/([?&][\w.%~-]+=)[^&#\s"'<>]*/g, '$1[redacted]')
+    .replace(/(\b(?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+/gi, '$1[redacted]')
+    .replace(/(\b(?:bearer|basic)\s+)[a-z0-9._~+\/=-]+/gi, '$1[redacted]')
+    .replace(/((?:\b|_)(?:token|api[-_ ]?key|password|passwd|secret)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[redacted]')
+    .replace(/\b(?:npm_[a-z0-9]+|gh[pousr]_[a-z0-9]+|github_pat_[a-z0-9_]+)\b/gi, '[redacted]');
+  for (const home of new Set([homedir(), env.HOME, env.USERPROFILE].filter(Boolean))) {
+    if (home.length > 3) output = output.replaceAll(home, '~').replaceAll(home.replaceAll('\\', '/'), '~');
+  }
+  output = output.replace(/(?:\/private)?\/(?:Users|home)\/[^\s/"'<>]+|(?:[a-z]:)?[\\/]Users[\\/][^\s\\/"'<>]+/gi, '~');
+  return redactor.text(output).split(/\r?\n/).map(line => line.replace(/[\x00-\x1f\x7f]/g, ' ').trim())
+    .filter(line => line && !/complete log of this run/i.test(line)).slice(-5).join('\n').slice(-700);
+}
+
 async function npm(argv, directory, execute, node, npmCache, message) {
   const cache = npmCache ?? await mkdtemp(join(tmpdir(), 'agent-hub-npm-'));
   const config = ['--userconfig=' + join(cache, 'user.npmrc'), '--globalconfig=' + join(cache, 'global.npmrc')];
   try {
+    const env = npmEnvironment(node);
     const result = await execute([...npmCommand(node), ...config, '--cache=' + cache, '--prefix=' + directory, '--no-update-notifier', ...argv], {
-      cwd: directory, env: npmEnvironment(node), timeoutMs: 180_000,
+      cwd: directory, env, timeoutMs: 180_000,
     });
-    if (result.code !== 0 || result.timedOut) throw new Error(message);
+    if (result.code !== 0 || result.timedOut) {
+      const tail = argv[0] === 'ci' ? npmErrorTail(result, env) : '';
+      throw new Error(tail ? message + '\n' + tail : message);
+    }
     return result;
   } finally {
     if (!npmCache) await rm(cache, { recursive: true, force: true });

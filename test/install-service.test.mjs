@@ -202,6 +202,59 @@ test('staging refuses Git preparation and npm config before invoking npm', async
   await assert.rejects(installDependencies(directory, manifest, options), /npm configuration/);
 });
 
+test('npm planning forwards only allowed proxy configuration and redacts npm errors', async t => {
+  const forwarded = {
+    HTTP_PROXY: 'http://fixture-user:fixture%40password@proxy.invalid:8080',
+    HTTPS_PROXY: 'http://proxy.invalid:8080', ALL_PROXY: 'socks5://proxy.invalid:1080', NO_PROXY: 'localhost',
+    http_proxy: 'http://proxy.invalid:8081', https_proxy: 'http://proxy.invalid:8082',
+    all_proxy: 'socks5://proxy.invalid:1081', no_proxy: '127.0.0.1',
+    NODE_EXTRA_CA_CERTS: '/home/fixture/certs.pem', SSL_CERT_FILE: '/home/fixture/ca.pem',
+    npm_config_proxy: 'http://proxy.invalid:8083', npm_config_https_proxy: 'http://proxy.invalid:8084',
+    npm_config_noproxy: 'localhost', npm_config_cafile: '/home/fixture/npm.pem',
+    NPM_CONFIG_PROXY: 'http://proxy.invalid:8085', NPM_CONFIG_HTTPS_PROXY: 'http://proxy.invalid:8086',
+    NPM_CONFIG_NOPROXY: 'localhost', NPM_CONFIG_CAFILE: '/home/fixture/npm.pem',
+  };
+  const excluded = { NPM_TOKEN: 'fixture-npm-token', NODE_AUTH_TOKEN: 'fixture-auth-token',
+    NPM_CONFIG_USERCONFIG: '/home/fixture/.npmrc', npm_config_userconfig: '/home/fixture/other.npmrc',
+    npm_config_registry: 'https://other.invalid/', NODE_OPTIONS: '--no-warnings' };
+  const { directory, paths, service } = await setup(t, {
+    execute: async (argv, { env }) => {
+      assert.equal(argv.includes('ci'), true);
+      assert.equal(Object.entries(forwarded).filter(([key, value]) => env[key] !== value).length, 0,
+        'The npm child did not receive all of the proxy and CA settings.');
+      for (const key of Object.keys(excluded)) assert.equal(Object.hasOwn(env, key), false, key);
+      return { code: 1, stderr: [
+        '\u001b[31mnpm error code ERR_SSL_WRONG_VERSION_NUMBER\u001b[0m',
+        'npm error request via ' + forwarded.HTTP_PROXY + ' failed: fixture@password',
+        'npm error socks5://username-only@proxy.invalid:1080 https://registry.invalid/dep.tgz?access_token=query-fixture',
+        'npm error token=assignment-fixture Authorization: Basic header-fixture',
+        'npm error /home/fixture/npm/file C:\\Users\\fixture-windows\\npm\\file',
+        'npm error A complete log of this run can be found in: /tmp/log-fixture',
+      ].join('\n') };
+    },
+  });
+  const ref = await localApp(join(directory, 'fixture'), { runtime: { install: 'npm-ci' } });
+  const variables = { ...forwarded, ...excluded };
+  const previous = Object.fromEntries(Object.keys(variables).map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  Object.assign(process.env, variables);
+  await assert.rejects(service.plan(ref), error => {
+    assert.ok(error.message.startsWith('The hub could not install dependencies from the lockfile.'));
+    assert.ok(error.message.includes('ERR_SSL_WRONG_VERSION_NUMBER'));
+    assert.ok(error.message.includes('http://proxy.invalid:8080'));
+    assert.ok(error.message.includes('~/npm/file'));
+    assert.ok(!/fixture-user|fixture%40password|fixture@password|username-only|query-fixture|assignment-fixture|header-fixture|\/home\/fixture|fixture-windows|log-fixture|\u001b/.test(error.message),
+      'The plan error exposed private data.');
+    return true;
+  });
+  assert.deepEqual(await readdir(paths.staging), []);
+});
+
 test('npm preflight checks active workspaces and leaves standalone nested packages alone', async t => {
   const { directory } = await tempHub(t);
   await mkdir(join(directory, 'standalone'));
