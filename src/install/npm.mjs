@@ -178,14 +178,15 @@ function npmErrorTail(result, env) {
     .replace(/([?&][\w.%~-]+=)[^&#\s"'<>]*/g, '$1[redacted]')
     .replace(/(\b(?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+/gi, '$1[redacted]')
     .replace(/(\b(?:bearer|basic)\s+)[a-z0-9._~+\/=-]+/gi, '$1[redacted]')
-    .replace(/((?:\b|_)(?:token|api[-_ ]?key|password|passwd|secret)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[redacted]')
+    .replace(/((?:\b|_)(?:auth(?:[-_ ]?token)?|token|api[-_ ]?key|password|passwd|passphrase|secret)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[redacted]')
     .replace(/\b(?:npm_[a-z0-9]+|gh[pousr]_[a-z0-9]+|github_pat_[a-z0-9_]+)\b/gi, '[redacted]');
   for (const home of new Set([homedir(), env.HOME, env.USERPROFILE].filter(Boolean))) {
     if (home.length > 3) output = output.replaceAll(home, '~').replaceAll(home.replaceAll('\\', '/'), '~');
   }
-  output = output.replace(/(?:\/private)?\/(?:Users|home)\/[^\s/"'<>]+|(?:[a-z]:)?[\\/]Users[\\/][^\s\\/"'<>]+/gi, '~');
+  output = output.replace(/(?:[a-z]:)?[\\/]+Users[\\/]+[^\s\\/"'<>]+|\/(?:home|Users)\/[^\s/"'<>]+/gi, '~');
   return redactor.text(output).split(/\r?\n/).map(line => line.replace(/[\x00-\x1f\x7f]/g, ' ').trim())
-    .filter(line => line && !/complete log of this run/i.test(line)).slice(-5).join('\n').slice(-700);
+    .filter(line => line && !/complete log of this run/i.test(line)).slice(-5)
+    .map(line => line.length > 200 ? line.slice(0, 199) + '…' : line).join('\n');
 }
 
 async function npm(argv, directory, execute, node, npmCache, message) {

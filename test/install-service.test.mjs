@@ -249,7 +249,7 @@ test('npm planning forwards only allowed proxy configuration and redacts npm err
   const forwarded = {
     HTTP_PROXY: 'http://fixture-user:fixture%40password@proxy.invalid:8080',
     HTTPS_PROXY: 'http://proxy.invalid:8080', ALL_PROXY: 'socks5://proxy.invalid:1080', NO_PROXY: 'localhost',
-    http_proxy: 'http://proxy.invalid:8081', https_proxy: 'http://proxy.invalid:8082',
+    http_proxy: 'http://fixture-user:fixture%40password@proxy.invalid:8080', https_proxy: 'http://proxy.invalid:8082',
     all_proxy: 'socks5://proxy.invalid:1081', no_proxy: '127.0.0.1',
     NODE_EXTRA_CA_CERTS: '/home/fixture/certs.pem', SSL_CERT_FILE: '/home/fixture/ca.pem',
     npm_config_proxy: 'http://proxy.invalid:8083', npm_config_https_proxy: 'http://proxy.invalid:8084',
@@ -257,6 +257,9 @@ test('npm planning forwards only allowed proxy configuration and redacts npm err
     NPM_CONFIG_PROXY: 'http://proxy.invalid:8085', NPM_CONFIG_HTTPS_PROXY: 'http://proxy.invalid:8086',
     NPM_CONFIG_NOPROXY: 'localhost', NPM_CONFIG_CAFILE: '/home/fixture/npm.pem',
   };
+  if (process.platform === 'win32') {
+    for (const key of Object.keys(forwarded)) if (key !== key.toUpperCase()) forwarded[key] = forwarded[key.toUpperCase()];
+  }
   const excluded = { NPM_TOKEN: 'fixture-npm-token', NODE_AUTH_TOKEN: 'fixture-auth-token',
     NPM_CONFIG_USERCONFIG: '/home/fixture/.npmrc', npm_config_userconfig: '/home/fixture/other.npmrc',
     npm_config_registry: 'https://other.invalid/', NODE_OPTIONS: '--no-warnings' };
@@ -270,7 +273,7 @@ test('npm planning forwards only allowed proxy configuration and redacts npm err
         '\u001b[31mnpm error code ERR_SSL_WRONG_VERSION_NUMBER\u001b[0m',
         'npm error request via ' + forwarded.HTTP_PROXY + ' failed: fixture@password',
         'npm error socks5://username-only@proxy.invalid:1080 https://registry.invalid/dep.tgz?access_token=query-fixture',
-        'npm error token=assignment-fixture Authorization: Basic header-fixture',
+        'npm error token=assignment-fixture _authToken=auth-fixture Authorization: Basic header-fixture',
         'npm error /home/fixture/npm/file C:\\Users\\fixture-windows\\npm\\file',
         'npm error A complete log of this run can be found in: /tmp/log-fixture',
       ].join('\n') };
@@ -291,7 +294,7 @@ test('npm planning forwards only allowed proxy configuration and redacts npm err
     assert.ok(error.message.includes('ERR_SSL_WRONG_VERSION_NUMBER'));
     assert.ok(error.message.includes('http://proxy.invalid:8080'));
     assert.ok(error.message.includes('~/npm/file'));
-    assert.ok(!/fixture-user|fixture%40password|fixture@password|username-only|query-fixture|assignment-fixture|header-fixture|\/home\/fixture|fixture-windows|log-fixture|\u001b/.test(error.message),
+    assert.ok(!/fixture-user|fixture%40password|fixture@password|username-only|query-fixture|assignment-fixture|auth-fixture|header-fixture|\/home\/fixture|fixture-windows|log-fixture|\u001b/.test(error.message),
       'The plan error exposed private data.');
     return true;
   });
