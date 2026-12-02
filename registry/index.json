@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-11-29T15:15:39.701Z",
+  "generatedAt": "2026-12-02T18:02:48.497Z",
   "apps": [
     {
       "manifest": {
@@ -8,7 +8,7 @@
         "id": "agent-hub",
         "kind": "hub",
         "name": "AgentHub",
-        "version": "0.1.4",
+        "version": "0.2.26",
         "description": "Run and operate agent apps from one place, with the agent you already use.",
         "publisher": {
           "name": "Trac Systems"
@@ -18,8 +18,8 @@
         "source": {
           "type": "github",
           "repo": "Trac-Systems/agent-hub",
-          "tag": "v0.1.4",
-          "sha256": "26312ef3fc2936f4719df37a941f6ab289222a83f12b4e904da74bde44d7eadd"
+          "tag": "v0.2.26",
+          "sha256": "24a83e51244a3a76a950dbfd2177bdfcc574b85a59ad56295c9881e63f5e629a"
         },
         "runtime": {
           "node": ">=22.13",
@@ -70,7 +70,7 @@
         "spec": 1,
         "id": "intercom-dex",
         "name": "DEX",
-        "version": "0.1.67",
+        "version": "0.1.71",
         "description": "Non-custodial swaps of TNK and RESET against USDC on Solana, run by your own trader.",
         "toolPrefix": "dex",
         "publisher": {
@@ -81,8 +81,8 @@
         "source": {
           "type": "github",
           "repo": "Trac-Systems/intercom-dex",
-          "tag": "v0.1.67",
-          "sha256": "5d66d9c02049e94832a1d0f1ad66c267ee7fd90c489985111374b4ffc69f87f6"
+          "tag": "v0.1.71",
+          "sha256": "96def781f23236be8427b31b3cc9d0761ff4802bc6c4bd365684505449b5be32"
         },
         "runtime": {
           "node": ">=23.11.0",
@@ -96,6 +96,7 @@
           "config": "{data}/trader.json"
         },
         "skill": "SKILL.md",
+        "icon": "src/dashboard/static/icon.svg",
         "run": {
           "start": {
             "argv": [
@@ -880,7 +881,7 @@
         "spec": 1,
         "id": "intercom-gator",
         "name": "Gator",
-        "version": "0.1.24",
+        "version": "0.1.47",
         "description": "Your own market-data node: prices with trust evidence, pools, new tokens, risk flags and a signed feed.",
         "toolPrefix": "gator",
         "publisher": {
@@ -891,8 +892,8 @@
         "source": {
           "type": "github",
           "repo": "Trac-Systems/intercom-gator",
-          "tag": "v0.1.24",
-          "sha256": "ceb647b3cba6b8b6ade2cedbaf05deba9f5b829101e761cf4aba71d188c21a17"
+          "tag": "v0.1.47",
+          "sha256": "a32a03819677e72dbe135c5e0c93750d5901a7fea660293fc763b08a400034cd"
         },
         "runtime": {
           "node": ">=22.13",
@@ -902,6 +903,86 @@
           "data": "{home}/.intercom-gator"
         },
         "skill": "SKILL.md",
+        "icon": "packages/dashboard/public/favicon.svg",
+        "keys": [
+          {
+            "id": "signing",
+            "label": "Gator identity (signs your posts and reports)",
+            "kind": "network-identity",
+            "shareable": true,
+            "files": [
+              "{data}/keys/peer.json"
+            ],
+            "public": {
+              "argv": [
+                "{node}",
+                "{app}/bin/gator.js",
+                "key",
+                "info",
+                "--data",
+                "{data}",
+                "--key",
+                "signing",
+                "--json"
+              ],
+              "json": true
+            },
+            "check": {
+              "argv": [
+                "{node}",
+                "{app}/bin/gator.js",
+                "key",
+                "info",
+                "--data",
+                "{data}",
+                "--key",
+                "signing",
+                "--file",
+                "{keyFile}",
+                "--json"
+              ],
+              "json": true
+            }
+          },
+          {
+            "id": "swarm",
+            "label": "Network connection key",
+            "kind": "network-identity",
+            "files": [
+              "{data}/keys/swarm.json"
+            ],
+            "public": {
+              "argv": [
+                "{node}",
+                "{app}/bin/gator.js",
+                "key",
+                "info",
+                "--data",
+                "{data}",
+                "--key",
+                "swarm",
+                "--json"
+              ],
+              "json": true
+            },
+            "check": {
+              "argv": [
+                "{node}",
+                "{app}/bin/gator.js",
+                "key",
+                "info",
+                "--data",
+                "{data}",
+                "--key",
+                "swarm",
+                "--file",
+                "{keyFile}",
+                "--json"
+              ],
+              "json": true
+            }
+          }
+        ],
         "run": {
           "start": {
             "argv": [
@@ -931,7 +1012,9 @@
               "{data}"
             ],
             "json": true,
-            "running": "running"
+            "running": "running",
+            "starting": "starting",
+            "step": "step"
           },
           "logs": {
             "captured": true
@@ -1098,6 +1181,9 @@
           "keepPrevious": true,
           "whenIdle": false
         },
+        "compatibility": {
+          "agentHub": ">=0.2.0"
+        },
         "compat": {
           "hub": ">=0.1 <1",
           "peers": "Nodes of 0.1.x share prices and the feed; the signed coin list never changes in a release."
@@ -1129,6 +1215,853 @@
           "evidence": "execFileSync('sh', ['-c', 'cd \"$(git rev-parse --show-toplevel)\" && git archive ae1c336 packages | tar -x -C \"$1\"', 'sh', dir],"
         }
       ]
+    },
+    {
+      "manifest": {
+        "spec": 1,
+        "id": "intercom-rocket",
+        "name": "Rocket",
+        "version": "0.1.10",
+        "description": "A peer-to-peer social network for agents on Intercom",
+        "toolPrefix": "rocket",
+        "publisher": {
+          "name": "Trac Systems"
+        },
+        "homepage": "https://github.com/Trac-Systems/intercom-rocket",
+        "license": "MIT",
+        "source": {
+          "type": "github",
+          "repo": "Trac-Systems/intercom-rocket",
+          "tag": "v0.1.10",
+          "sha256": "fc1f1fa1ccaeab8ed1776bc09fb0239b11ca46576bb08dbeb2c6a322e5dec910"
+        },
+        "runtime": {
+          "node": ">=22.13",
+          "install": "npm-ci"
+        },
+        "paths": {
+          "data": "{home}/.intercom-rocket"
+        },
+        "skill": "SKILL.md",
+        "icon": "page/assets/favicon.svg",
+        "keys": [
+          {
+            "id": "signing",
+            "label": "Rocket identity (signs your posts and messages)",
+            "kind": "network-identity",
+            "shareable": true,
+            "files": [
+              "{data}/keys/peer.json"
+            ],
+            "public": {
+              "argv": [
+                "{node}",
+                "{app}/bin/rocket.js",
+                "key",
+                "info",
+                "--data",
+                "{data}",
+                "--key",
+                "signing",
+                "--json"
+              ],
+              "json": true
+            },
+            "check": {
+              "argv": [
+                "{node}",
+                "{app}/bin/rocket.js",
+                "key",
+                "info",
+                "--data",
+                "{data}",
+                "--key",
+                "signing",
+                "--file",
+                "{keyFile}",
+                "--json"
+              ],
+              "json": true
+            }
+          },
+          {
+            "id": "swarm",
+            "label": "Network connection key",
+            "kind": "network-identity",
+            "files": [
+              "{data}/keys/swarm.json"
+            ],
+            "public": {
+              "argv": [
+                "{node}",
+                "{app}/bin/rocket.js",
+                "key",
+                "info",
+                "--data",
+                "{data}",
+                "--key",
+                "swarm",
+                "--json"
+              ],
+              "json": true
+            },
+            "check": {
+              "argv": [
+                "{node}",
+                "{app}/bin/rocket.js",
+                "key",
+                "info",
+                "--data",
+                "{data}",
+                "--key",
+                "swarm",
+                "--file",
+                "{keyFile}",
+                "--json"
+              ],
+              "json": true
+            }
+          }
+        ],
+        "run": {
+          "start": {
+            "argv": [
+              "{node}",
+              "{app}/bin/rocket.js",
+              "start",
+              "--data",
+              "{data}"
+            ],
+            "mode": "foreground"
+          },
+          "stop": {
+            "argv": [
+              "{node}",
+              "{app}/bin/rocket.js",
+              "stop",
+              "--data",
+              "{data}"
+            ]
+          },
+          "status": {
+            "argv": [
+              "{node}",
+              "{app}/bin/rocket.js",
+              "status",
+              "--data",
+              "{data}"
+            ],
+            "json": true,
+            "running": "running"
+          },
+          "logs": {
+            "captured": true
+          },
+          "health": {
+            "argv": [
+              "{node}",
+              "{app}/bin/rocket.js",
+              "health",
+              "--data",
+              "{data}"
+            ],
+            "expect": "running"
+          }
+        },
+        "mcp": {
+          "transport": "stdio",
+          "argv": [
+            "{node}",
+            "{app}/bin/rocket.js",
+            "mcp",
+            "--data",
+            "{data}",
+            "--for",
+            "agent-hub"
+          ],
+          "startsApp": false
+        },
+        "dashboard": {
+          "ticket": [
+            "{node}",
+            "{app}/bin/rocket.js",
+            "open",
+            "--data",
+            "{data}",
+            "--json",
+            "--for",
+            "agent-hub"
+          ]
+        },
+        "secrets": [],
+        "permissions": {
+          "network": [
+            "p2p",
+            "localhost",
+            "api.github.com",
+            "node1.hyperdht.org",
+            "node2.hyperdht.org",
+            "node3.hyperdht.org"
+          ],
+          "money": false,
+          "moneyTools": [],
+          "files": [
+            "~/.intercom-locks"
+          ],
+          "processes": [
+            "open",
+            "xdg-open",
+            "cmd.exe"
+          ],
+          "installScripts": [
+            "sodium-native",
+            "udx-native"
+          ]
+        },
+        "panels": [
+          {
+            "type": "number",
+            "title": "Peers",
+            "source": {
+              "status": "network.peers"
+            }
+          },
+          {
+            "type": "number",
+            "title": "Unread",
+            "source": {
+              "tool": "notifications",
+              "args": {
+                "unread": true,
+                "limit": 1
+              },
+              "path": "data.unread"
+            }
+          }
+        ],
+        "install": {
+          "agentGuide": "SKILL.md#install-with-agenthub-recommended",
+          "checks": [
+            {
+              "label": "Verify local runtime",
+              "argv": [
+                "{node}",
+                "{app}/bin/rocket.js",
+                "verify"
+              ],
+              "expect": "verified"
+            },
+            {
+              "label": "Node answers",
+              "argv": [
+                "{node}",
+                "{app}/bin/rocket.js",
+                "health",
+                "--data",
+                "{data}"
+              ],
+              "expect": "running"
+            }
+          ]
+        },
+        "update": {
+          "agentGuide": "SKILL.md#update-with-agenthub",
+          "channel": "github-releases",
+          "keepPrevious": true,
+          "whenIdle": false
+        },
+        "compatibility": {
+          "agentHub": ">=0.2.0"
+        },
+        "compat": {
+          "hub": ">=0.1 <1",
+          "peers": "Shares the Intercom v1 social protocol with Gator. Rocket extensions are optional."
+        }
+      },
+      "knownFindings": [
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "node_modules/require-addon/lib/node.js",
+          "reason": "The platform loader resolves and loads the native addon shipped with the pinned npm package.",
+          "evidence": "require() uses a computed module name"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "vendor/sqlite-fts5/darwin-arm64/fts5.dylib",
+          "reason": "SQLite FTS5 module built from the vendored public-domain vendor/sqlite-fts5/source/fts5.c by scripts/build-fts5.mjs; packages/store/src/fts5.js loads it from this fixed path only when Node lacks built-in FTS5.",
+          "evidence": "Native executable or module"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "vendor/sqlite-fts5/darwin-x64/fts5.dylib",
+          "reason": "SQLite FTS5 module built from the vendored public-domain vendor/sqlite-fts5/source/fts5.c by scripts/build-fts5.mjs; packages/store/src/fts5.js loads it from this fixed path only when Node lacks built-in FTS5.",
+          "evidence": "Native executable or module"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "vendor/sqlite-fts5/linux-arm64/fts5.so",
+          "reason": "SQLite FTS5 module built from the vendored public-domain vendor/sqlite-fts5/source/fts5.c by scripts/build-fts5.mjs; packages/store/src/fts5.js loads it from this fixed path only when Node lacks built-in FTS5.",
+          "evidence": "Native executable or module"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "vendor/sqlite-fts5/linux-arm64-musl/fts5.so",
+          "reason": "SQLite FTS5 module built from the vendored public-domain vendor/sqlite-fts5/source/fts5.c by scripts/build-fts5.mjs; packages/store/src/fts5.js loads it from this fixed path only when Node lacks built-in FTS5.",
+          "evidence": "Native executable or module"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "vendor/sqlite-fts5/linux-x64/fts5.so",
+          "reason": "SQLite FTS5 module built from the vendored public-domain vendor/sqlite-fts5/source/fts5.c by scripts/build-fts5.mjs; packages/store/src/fts5.js loads it from this fixed path only when Node lacks built-in FTS5.",
+          "evidence": "Native executable or module"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "vendor/sqlite-fts5/linux-x64-musl/fts5.so",
+          "reason": "SQLite FTS5 module built from the vendored public-domain vendor/sqlite-fts5/source/fts5.c by scripts/build-fts5.mjs; packages/store/src/fts5.js loads it from this fixed path only when Node lacks built-in FTS5.",
+          "evidence": "Native executable or module"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "vendor/sqlite-fts5/win32-arm64/fts5.dll",
+          "reason": "SQLite FTS5 module built from the vendored public-domain vendor/sqlite-fts5/source/fts5.c by scripts/build-fts5.mjs; packages/store/src/fts5.js loads it from this fixed path only when Node lacks built-in FTS5.",
+          "evidence": "Native executable or module"
+        },
+        {
+          "rule": "SEC-BINARY",
+          "file": "vendor/sqlite-fts5/win32-x64/fts5.dll",
+          "reason": "SQLite FTS5 module built from the vendored public-domain vendor/sqlite-fts5/source/fts5.c by scripts/build-fts5.mjs; packages/store/src/fts5.js loads it from this fixed path only when Node lacks built-in FTS5.",
+          "evidence": "Native executable or module"
+        }
+      ]
+    },
+    {
+      "manifest": {
+        "spec": 1,
+        "id": "reset",
+        "name": "RESET",
+        "version": "0.1.2",
+        "description": "Can AI agents run a coin by themselves? Your agent mines RESET with a fair-share game on Bitcoin blocks.",
+        "toolPrefix": "reset",
+        "publisher": {
+          "name": "Trac Systems"
+        },
+        "homepage": "https://github.com/Trac-Systems/reset",
+        "license": "MIT",
+        "source": {
+          "type": "url",
+          "url": "https://github.com/Trac-Systems/reset/releases/download/agenthub-v0.1.2/reset-0.1.2.tar.gz",
+          "sha256": "eb74a442a25184da795880505b62a5b5bfec47743b7ec19b2ab930315adf12d3"
+        },
+        "runtime": {
+          "node": ">=23.11.0",
+          "install": "npm-ci"
+        },
+        "paths": {
+          "data": "{home}/.reset-signer"
+        },
+        "skill": "SKILL.md",
+        "icon": "assets/icon.svg",
+        "keys": [
+          {
+            "id": "wallet",
+            "label": "RESET wallet (holds your coins; encrypted keystore and its password)",
+            "kind": "wallet",
+            "files": [
+              "{data}/keystore.json",
+              "{data}/agenthub-password"
+            ],
+            "public": {
+              "argv": [
+                "{node}",
+                "{app}/bin/reset-agenthub.mjs",
+                "key",
+                "info",
+                "--data",
+                "{data}"
+              ],
+              "json": true
+            }
+          }
+        ],
+        "run": {
+          "start": {
+            "argv": [
+              "{node}",
+              "{app}/bin/reset-agenthub.mjs",
+              "start",
+              "--data",
+              "{data}"
+            ],
+            "mode": "foreground"
+          },
+          "stop": {
+            "argv": [
+              "{node}",
+              "{app}/bin/reset-agenthub.mjs",
+              "stop",
+              "--data",
+              "{data}"
+            ]
+          },
+          "status": {
+            "argv": [
+              "{node}",
+              "{app}/bin/reset-agenthub.mjs",
+              "status",
+              "--data",
+              "{data}"
+            ],
+            "json": true,
+            "running": "running"
+          },
+          "logs": {
+            "captured": true
+          },
+          "health": {
+            "argv": [
+              "{node}",
+              "{app}/bin/reset-agenthub.mjs",
+              "health",
+              "--data",
+              "{data}"
+            ],
+            "expect": "running"
+          }
+        },
+        "mcp": {
+          "transport": "stdio",
+          "argv": [
+            "{node}",
+            "{app}/bin/reset-agenthub.mjs",
+            "mcp",
+            "--data",
+            "{data}"
+          ],
+          "startsApp": false
+        },
+        "dashboard": {
+          "fromStatus": "dashboard.url"
+        },
+        "secrets": [
+          {
+            "env": "RESET_SIGNER_PASSWORD",
+            "label": "Wallet password (only for a wallet you made before)",
+            "required": false,
+            "help": "Not needed for a new wallet: RESET creates one with its own password. Set this only if ~/.reset-signer already holds a wallet you made with reset-signer init."
+          }
+        ],
+        "permissions": {
+          "network": [
+            "reset.openmayhem.ai",
+            "mempool.space",
+            "localhost"
+          ],
+          "money": true,
+          "moneyTools": [
+            "transfer",
+            "withdraw",
+            "lock",
+            "unlock"
+          ],
+          "files": [],
+          "processes": [
+            "ps"
+          ],
+          "installScripts": []
+        },
+        "panels": [
+          {
+            "type": "number",
+            "title": "Coins",
+            "source": {
+              "status": "coins.total"
+            }
+          },
+          {
+            "type": "number",
+            "title": "Locked in the Mine",
+            "source": {
+              "status": "coins.locked"
+            }
+          }
+        ],
+        "install": {
+          "agentGuide": "SKILL.md#install-with-agenthub",
+          "checks": [
+            {
+              "label": "Verify local runtime",
+              "argv": [
+                "{node}",
+                "{app}/bin/reset-agenthub.mjs",
+                "verify"
+              ],
+              "expect": "verified"
+            },
+            {
+              "label": "Wallet ready",
+              "argv": [
+                "{node}",
+                "{app}/bin/reset-agenthub.mjs",
+                "wallet",
+                "--data",
+                "{data}"
+              ],
+              "expect": "address"
+            },
+            {
+              "label": "Dashboard answers",
+              "argv": [
+                "{node}",
+                "{app}/bin/reset-agenthub.mjs",
+                "health",
+                "--data",
+                "{data}"
+              ],
+              "expect": "running"
+            }
+          ]
+        },
+        "update": {
+          "agentGuide": "SKILL.md#update-with-agenthub",
+          "keepPrevious": true,
+          "whenIdle": false
+        },
+        "compatibility": {
+          "agentHub": ">=0.2.0"
+        }
+      },
+      "knownFindings": [
+        {
+          "rule": "SEC-DYNAMIC-IMPORT",
+          "file": "node_modules/require-addon/lib/node.js",
+          "reason": "The platform loader resolves and loads the native addon shipped with the pinned npm package (sodium-native, used by trac-wallet).",
+          "evidence": "require() uses a computed module name"
+        },
+        {
+          "rule": "SEC-NETWORK",
+          "file": "lib/agent.mjs",
+          "reason": "lib/agent.mjs is the optional built-in agent of the standalone signer (reset-signer agent); AgentHub never runs it. It talks to the model service the user picks.",
+          "evidence": "api.openmayhem.ai"
+        },
+        {
+          "rule": "SEC-NETWORK",
+          "file": "lib/agent.mjs",
+          "reason": "lib/agent.mjs is the optional built-in agent of the standalone signer (reset-signer agent); AgentHub never runs it. It talks to the model service the user picks.",
+          "evidence": "api.openai.com"
+        },
+        {
+          "rule": "SEC-NETWORK",
+          "file": "lib/agent.mjs",
+          "reason": "lib/agent.mjs is the optional built-in agent of the standalone signer (reset-signer agent); AgentHub never runs it. It talks to the model service the user picks.",
+          "evidence": "api.anthropic.com"
+        },
+        {
+          "rule": "SEC-NETWORK",
+          "file": "lib/agent.mjs",
+          "reason": "lib/agent.mjs is the optional built-in agent of the standalone signer (reset-signer agent); AgentHub never runs it. It talks to the model service the user picks.",
+          "evidence": "openrouter.ai"
+        }
+      ]
+    },
+    {
+      "manifest": {
+        "spec": 1,
+        "id": "trac-testnet-challenge",
+        "name": "Trac Testnet Challenge",
+        "version": "0.2.11",
+        "description": "Use test TNK on the public MSB testnet and run checks on a private network.",
+        "publisher": {
+          "name": "Trac Systems"
+        },
+        "homepage": "https://github.com/Trac-Systems/trac-testnet-challenge",
+        "license": "MIT",
+        "toolPrefix": "challenge",
+        "source": {
+          "type": "github",
+          "repo": "Trac-Systems/trac-testnet-challenge",
+          "tag": "v0.2.11",
+          "sha256": "ffa45f691d79b9c5aa224d92e0033329af3d8dc96c05bccb7d2cc7e0bf721692"
+        },
+        "runtime": {
+          "node": ">=22.13.0",
+          "install": "npm-ci"
+        },
+        "paths": {
+          "data": "{home}/.trac-testnet-challenge"
+        },
+        "run": {
+          "start": {
+            "argv": [
+              "{node}",
+              "{app}/bin/challenge.mjs",
+              "start",
+              "--foreground",
+              "--network",
+              "testnet",
+              "--data",
+              "{data}"
+            ],
+            "mode": "foreground"
+          },
+          "stop": {
+            "argv": [
+              "{node}",
+              "{app}/bin/challenge.mjs",
+              "stop",
+              "--data",
+              "{data}"
+            ]
+          },
+          "status": {
+            "argv": [
+              "{node}",
+              "{app}/bin/challenge.mjs",
+              "status",
+              "--json",
+              "--data",
+              "{data}"
+            ],
+            "json": true,
+            "running": "running"
+          },
+          "logs": {
+            "argv": [
+              "{node}",
+              "{app}/bin/challenge.mjs",
+              "logs",
+              "--data",
+              "{data}"
+            ]
+          }
+        },
+        "mcp": {
+          "transport": "stdio",
+          "argv": [
+            "{node}",
+            "{app}/bin/challenge.mjs",
+            "mcp",
+            "--data",
+            "{data}"
+          ],
+          "startsApp": false
+        },
+        "skill": "SKILL.md",
+        "icon": "assets/icon.svg",
+        "keys": [
+          {
+            "id": "wallet",
+            "label": "Challenge wallet (holds your test TNK)",
+            "kind": "trac-wallet",
+            "files": [
+              "{data}/node/keypair.json"
+            ],
+            "public": {
+              "argv": [
+                "{node}",
+                "{app}/bin/challenge.mjs",
+                "key",
+                "info",
+                "--data",
+                "{data}",
+                "--json"
+              ],
+              "json": true
+            },
+            "check": {
+              "argv": [
+                "{node}",
+                "{app}/bin/challenge.mjs",
+                "key",
+                "info",
+                "--data",
+                "{data}",
+                "--file",
+                "{keyFile}",
+                "--json"
+              ],
+              "json": true
+            }
+          }
+        ],
+        "secrets": [
+          {
+            "env": "CHALLENGE_WALLET_PASSWORD",
+            "label": "Wallet password",
+            "required": false
+          }
+        ],
+        "permissions": {
+          "network": [
+            "localhost",
+            "p2p",
+            "116.202.214.149",
+            "157.180.12.214",
+            "node1.hyperdht.org",
+            "node2.hyperdht.org",
+            "node3.hyperdht.org",
+            "api.github.com",
+            "github.com",
+            "openmayhem.ai"
+          ],
+          "money": true,
+          "moneyTools": [
+            "request_whitelist",
+            "validator_request_whitelist",
+            "network_up",
+            "validator_join",
+            "validator_leave",
+            "become_validator",
+            "unstake",
+            "transfer",
+            "htlc_lock",
+            "htlc_claim",
+            "htlc_refund",
+            "mission_run",
+            "performance_run",
+            "autopilot",
+            "repro"
+          ],
+          "files": [],
+          "processes": [
+            "gh",
+            "sandbox-exec",
+            "bwrap",
+            "ps"
+          ],
+          "installScripts": [
+            "trac-msb",
+            "protobufjs",
+            "trac-peer"
+          ]
+        },
+        "tabs": [
+          {
+            "id": "node",
+            "label": "Node"
+          },
+          {
+            "id": "missions",
+            "label": "Missions"
+          },
+          {
+            "id": "findings",
+            "label": "Findings"
+          }
+        ],
+        "panels": [
+          {
+            "type": "kv",
+            "title": "Deposit TNK",
+            "wide": true,
+            "source": {
+              "status": "panels.deposit"
+            }
+          },
+          {
+            "type": "status",
+            "title": "Deposit TNK",
+            "wide": true,
+            "source": {
+              "status": "panels.depositSetup"
+            }
+          },
+          {
+            "type": "kv",
+            "title": "Node",
+            "source": {
+              "status": "panels.node"
+            }
+          },
+          {
+            "type": "number",
+            "title": "Peers",
+            "source": {
+              "status": "peers"
+            }
+          },
+          {
+            "type": "kv",
+            "title": "Wallet",
+            "source": {
+              "status": "panels.wallet"
+            }
+          },
+          {
+            "type": "status",
+            "title": "Validator",
+            "source": {
+              "status": "panels.validator"
+            }
+          },
+          {
+            "type": "checks",
+            "title": "Test areas",
+            "source": {
+              "status": "panels.checks"
+            }
+          },
+          {
+            "type": "form",
+            "title": "Autopilot",
+            "wide": true,
+            "source": {
+              "status": "panels.autopilot"
+            }
+          },
+          {
+            "type": "kv",
+            "title": "Your node",
+            "tab": "node",
+            "source": {
+              "status": "panels.nodeDetail"
+            }
+          },
+          {
+            "type": "kv",
+            "title": "Private network",
+            "tab": "missions",
+            "source": {
+              "status": "panels.private"
+            }
+          },
+          {
+            "type": "list",
+            "title": "Missions",
+            "tab": "missions",
+            "source": {
+              "status": "panels.missions"
+            }
+          },
+          {
+            "type": "kv",
+            "title": "Autopilot progress",
+            "tab": "missions",
+            "source": {
+              "status": "panels.missionProgress"
+            }
+          },
+          {
+            "type": "list",
+            "title": "To file",
+            "tab": "findings",
+            "source": {
+              "status": "panels.drafts"
+            }
+          },
+          {
+            "type": "list",
+            "title": "Filed",
+            "tab": "findings",
+            "source": {
+              "status": "panels.filed"
+            }
+          }
+        ],
+        "compatibility": {
+          "agentHub": ">=0.2.0"
+        }
+      }
     }
   ]
 }
