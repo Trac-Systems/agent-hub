@@ -886,3 +886,27 @@ test('unfinished plans can be cancelled and are pruned after a day or once their
   // The other plan was made against the version that was just replaced, so it can never be confirmed.
   assert.deepEqual(await service.pruneStaging(), [stale.stagingId]);
 });
+
+test('a release folder left by an older failed install without a state entry is moved aside, unless its process runs', async t => {
+  const { directory, paths, state, service } = await setup(t);
+  const ref = await localApp(join(directory, 'fixture'));
+  const first = await service.plan(ref);
+  const { id, version } = first.manifest;
+  await service.cancel?.(first.stagingId).catch(() => {});
+  const appDir = join(paths.apps, id, version);
+  await mkdir(join(paths.apps, id, '.releases'), { recursive: true });
+  await mkdir(appDir, { recursive: true });
+  await writeFile(join(appDir, 'left-behind.txt'), 'x');
+  await writeFile(join(paths.apps, id, '.releases', version + '.json'), '{}');
+  await writeFile(join(paths.keepers, id + '.pid'), String(process.pid));
+  await assert.rejects(service.plan(ref), /already on disk/);
+  await writeFile(join(paths.keepers, id + '.pid'), '999999');
+  const plan = await service.plan(ref);
+  assert.equal(plan.manifest.version, version);
+  assert.deepEqual(state.read().apps, {});
+  await assert.rejects(stat(appDir), { code: 'ENOENT' });
+  const [moved] = await readdir(join(paths.home, 'orphans'));
+  assert.match(moved, new RegExp('^' + id + '-' + version.replace(/\./g, '\\.') + '-'));
+  assert.equal(await readFile(join(paths.home, 'orphans', moved, 'app', 'left-behind.txt'), 'utf8'), 'x');
+  assert.equal(await readFile(join(paths.home, 'orphans', moved, 'release.json'), 'utf8'), '{}');
+});

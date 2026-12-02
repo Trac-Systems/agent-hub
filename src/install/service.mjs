@@ -274,7 +274,8 @@ export class InstallService {
     if (active && !retry && compareVersions(manifest.version, active.version) <= 0) {
       throw new Error('This release is already installed or older than the active version. Use rollback to switch back.');
     }
-    if (!hub && !retry && await exists(join(this.paths.apps, manifest.id, manifest.version))) {
+    if (!hub && !retry && await exists(join(this.paths.apps, manifest.id, manifest.version)) &&
+        (active || !(await this.#setAsideUnfinished(manifest.id, manifest.version)))) {
       throw new Error('This release is already on disk. Use rollback to switch to the previous version.');
     }
     const stagingId = randomUUID();
@@ -411,6 +412,22 @@ export class InstallService {
       const previous = active?.failedInstall ? await this.#recoverFailedInstall(active) : active;
       return this.#activate(stage, previous, options);
     });
+  }
+
+  // A failed confirm in AgentHub 0.2.25 and earlier could leave a release folder with no state entry, which blocked every
+  // later plan for that version. Such a folder belongs to no installed app: move it (never delete) to orphans/ when no
+  // kept process of the app is alive, and plan again.
+  async #setAsideUnfinished(id, version) {
+    try {
+      const pid = Number(readFileSync(join(this.paths.keepers, id + '.pid'), 'utf8').trim());
+      if (Number.isSafeInteger(pid) && pid > 0) { try { process.kill(pid, 0); return false; } catch (error) { if (error.code === 'EPERM') return false; } }
+    } catch {}
+    const target = join(this.paths.home, 'orphans', id + '-' + version + '-' + new Date(this.now()).toISOString().replace(/[:.]/g, '-'));
+    await mkdir(target, { recursive: true, mode: 0o700 });
+    await rename(join(this.paths.apps, id, version), join(target, 'app'));
+    await rename(this.#releaseFile(id, version), join(target, 'release.json')).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    await this.#log('cleanup', id, 'Moved an unfinished earlier install of ' + version + ' to ' + target + '.');
+    return true;
   }
 
   #releaseFile(id, version) {
