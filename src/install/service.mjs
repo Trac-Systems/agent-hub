@@ -29,7 +29,7 @@ import { stageRelease } from './archive.mjs';
 import { releaseVars, runInstallChecks } from './checks.mjs';
 import { archiveEntries, canonicalPath, createArchive } from './data-archive.mjs';
 import { installDependencies, packageInventory, runApprovedScripts } from './npm.mjs';
-import { inside, treeSnapshot } from './tree.mjs';
+import { inside, moveReleaseTree, treeSnapshot } from './tree.mjs';
 
 const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url))).version;
 const STAGING_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -308,7 +308,8 @@ export class InstallService {
       const record = {
         stagingId, directory: relative(root, staged.dir), manifest, trust: release.trust, sourceId: release.sourceId,
         verified: staged.verified, publisherVerified: staged.publisherVerified, installed,
-        plannedTreeHash: treeHash, activeVersion: hub ? this.hubVersion : active?.version ?? null, gitDependencies, ...runtime,
+        plannedTreeHash: treeHash, treeHashVersion: 2, activeVersion: hub ? this.hubVersion : active?.version ?? null,
+        gitDependencies, ...runtime,
         ...(runtimeNotes.length && { runtimeNotes }),
         knownFindings: release.trust === 'verified' ? release.knownFindings ?? [] : [],
       };
@@ -331,7 +332,7 @@ export class InstallService {
   }
 
   async #unchanged(stage) {
-    const snapshot = await treeSnapshot(stage.dir);
+    const snapshot = await treeSnapshot(stage.dir, { legacyLinks: stage.treeHashVersion === undefined });
     if (snapshot.treeHash !== stage.plannedTreeHash) throw new Error('The staged files changed. Create a new plan and review it again.');
     return snapshot.treeHash;
   }
@@ -501,6 +502,7 @@ export class InstallService {
     };
     if (await exists(app)) throw new Error('An application folder already exists for this version.');
     let stopped = false, moved = false, selected = false, attemptedStart = false;
+    const move = () => moveReleaseTree(stage.dir, app, () => { moved = true; });
     try {
       const npmCache = join(stage.root, 'npm-cache');
       if (type === 'node') {
@@ -511,8 +513,7 @@ export class InstallService {
       await mkdir(join(this.paths.apps, id), { recursive: true, mode: 0o700 });
       // Venv launchers embed absolute paths. Create them in the final version folder.
       if (type === 'python') {
-        await rename(stage.dir, app);
-        moved = true;
+        await move();
         await installPython(app, stage.pythonSetup, this.execute);
       }
       if (active) {
@@ -526,10 +527,7 @@ export class InstallService {
         }
       }
       if (active) writeJsonAtomic(this.#releaseFile(id, active.version), active);
-      if (!moved) {
-        await rename(stage.dir, app);
-        moved = true;
-      }
+      if (!moved) await move();
       selected = true;
       release = await this.#writeEntry(id, current => {
         const next = settingsFrom(release, current);

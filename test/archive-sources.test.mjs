@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { copyFile, mkdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { join, sep, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { extractTarGz } from '../src/install/tar.mjs';
 import { createActivity } from '../src/activity.mjs';
 import { stageRelease } from '../src/install/archive.mjs';
+import { relativeLinkPath, safeLink, treeSnapshot } from '../src/install/tree.mjs';
 import { download } from '../src/sources/http.mjs';
 import { SourceStore } from '../src/sources/index.mjs';
 import { BUNDLED_REGISTRY, registryReleases } from '../src/sources/registry.mjs';
@@ -51,6 +52,41 @@ test('tar rejects path escapes, bad links, special files and huge entries', asyn
     await assert.rejects(stat(destination), { code: 'ENOENT' });
   }
   assert.equal(await readFile(guarded, 'utf8'), 'untouched');
+});
+
+test('Windows workspace target paths are case-insensitive, portable and bounded to the release', () => {
+  const root = String.raw`C:\Hub\Release`;
+  const link = win32.join(root, 'node_modules', 'workspace');
+  for (const [target, expected] of [
+    [String.raw`c:\hub\release\packages\workspace`, 'packages/workspace'],
+    [String.raw`\\?\C:\Hub\Release\packages\workspace`, 'packages/workspace'],
+    [String.raw`..\packages\workspace`, 'packages/workspace'],
+    [String.raw`C:\Hub\ReleaseElse\packages\workspace`, undefined],
+    [String.raw`C:\Hub\Release\..\shared\workspace`, undefined],
+    [String.raw`D:\Hub\Release\packages\workspace`, undefined],
+  ]) assert.equal(relativeLinkPath(root, link, target, win32), expected, target);
+  const network = String.raw`\\host\share\release`;
+  assert.equal(relativeLinkPath(network, win32.join(network, 'link'),
+    String.raw`\\?\UNC\host\share\release\packages\workspace`, win32), 'packages/workspace');
+});
+
+test('absolute in-tree links hash independently of the release location and escaping links still fail', async t => {
+  const { directory } = await tempHub(t);
+  const roots = ['one', 'two', 'relative'].map(name => join(directory, name));
+  for (const root of roots) {
+    await mkdir(join(root, 'packages'), { recursive: true });
+    await writeFile(join(root, 'packages', 'workspace.js'), 'export const fixture = true;');
+    await symlink(root === roots[2] ? join('packages', 'workspace.js') : join(root, 'packages', 'workspace.js'), join(root, 'link.js'));
+  }
+  const snapshots = await Promise.all(roots.map(root => treeSnapshot(root)));
+  assert.deepEqual(snapshots, [snapshots[0], snapshots[0], snapshots[0]]);
+
+  const root = roots[0];
+  const outside = join(roots[1], 'packages', 'workspace.js');
+  await symlink(outside, join(root, 'escape.js'));
+  await symlink(join(root, 'escape.js'), join(root, 'chain.js'));
+  await assert.rejects(safeLink(root, join(root, 'escape.js')), /points outside the release/);
+  await assert.rejects(safeLink(root, join(root, 'chain.js')), /points outside the release/);
 });
 
 test('downloads enforce header and streamed size limits and HTTPS redirects', async () => {

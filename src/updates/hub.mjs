@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { lstat, rename } from 'node:fs/promises';
+import { lstat, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { run } from '../exec.mjs';
 import { npmEnvironment } from '../install/npm.mjs';
-import { treeSnapshot } from '../install/tree.mjs';
+import { moveReleaseTree, treeSnapshot } from '../install/tree.mjs';
 import { writeJsonAtomic } from '../state.mjs';
 import { version } from '../version.mjs';
 import { HUB_ID, trustedHubRelease } from './index.mjs';
@@ -74,8 +74,15 @@ export class HubUpdater {
     const present = await lstat(directory).catch(error => {
       if (error.code !== 'ENOENT') throw error;
     });
-    if (!present) await rename(stage.dir, directory);
-    else if (!present.isDirectory() || (await treeSnapshot(directory)).treeHash !== stage.plannedTreeHash) {
+    if (!present) {
+      let moved = false;
+      try { await moveReleaseTree(stage.dir, directory, () => { moved = true; }); }
+      catch (error) {
+        if (moved) await rm(directory, { recursive: true, force: true });
+        throw error;
+      }
+    } else if (!present.isDirectory() ||
+      (await treeSnapshot(directory, { legacyLinks: stage.treeHashVersion === undefined })).treeHash !== stage.plannedTreeHash) {
       throw new Error('A different AgentHub release already uses this version folder.');
     }
     const test = await run([process.execPath, daemonEntry(directory), '--self-test', target], {

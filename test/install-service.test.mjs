@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { InstallService } from '../src/install/service.mjs';
 import { installDependencies } from '../src/install/npm.mjs';
+import { treeSnapshot } from '../src/install/tree.mjs';
 import { run } from '../src/exec.mjs';
 import { appSecrets, createKeychain } from '../src/secrets/keychain.mjs';
 import { createRedactor } from '../src/secrets/redact.mjs';
@@ -145,6 +146,45 @@ for (const allowed of [true, false]) {
     await assert.rejects(stat(join(directory, 'fixture', dep, 'marker.txt')), { code: 'ENOENT' });
   });
 }
+
+test('an absolute npm workspace link survives plan, review and moving the release into place', async t => {
+  const { directory, service } = await setup(t, {
+    execute: async (argv, { cwd }) => {
+      if (argv.includes('ci')) {
+        await mkdir(join(cwd, 'node_modules'));
+        await symlink(join(cwd, 'packages', 'fixture-marker'), join(cwd, 'node_modules', 'fixture-marker'),
+          process.platform === 'win32' ? 'junction' : 'dir');
+      }
+      return { code: 0 };
+    },
+  });
+  const { ref, dep } = await lifecycleFixture(join(directory, 'fixture'), ['fixture-marker']);
+  const plan = await reviewed(service, ref);
+  assert.ok(plan.installScripts.some(script => script.name === 'fixture-marker'));
+  const staged = await treeSnapshot(plan.stagingPath);
+  const installed = await service.confirm(plan.stagingId, CONFIRM);
+  assert.equal(await realpath(join(installed.app, 'node_modules', 'fixture-marker')), await realpath(join(installed.app, dep)));
+  assert.deepEqual(await treeSnapshot(installed.app), staged);
+  await assert.rejects(stat(plan.stagingPath), { code: 'ENOENT' });
+});
+
+test('a staged release with the previous relative link hash can still be reviewed and confirmed', async t => {
+  const { directory, paths, service } = await setup(t);
+  const app = join(directory, 'fixture');
+  const ref = await localApp(app);
+  await mkdir(join(app, 'sub'));
+  await symlink(join('..', 'index.mjs'), join(app, 'sub', 'index.mjs'));
+  const plan = await service.plan(ref);
+  const pendingPath = join(paths.staging, plan.stagingId, 'pending.json');
+  const { treeHashVersion, ...oldPending } = JSON.parse(await readFile(pendingPath, 'utf8'));
+  const { treeHash } = await treeSnapshot(plan.stagingPath, { legacyLinks: true });
+  assert.equal(treeHashVersion, 2);
+  assert.notEqual(oldPending.plannedTreeHash, treeHash);
+  await json(pendingPath, { ...oldPending, plannedTreeHash: treeHash });
+  await service.scan(plan.stagingId);
+  await service.submitReview(plan.stagingId, PASS);
+  assert.equal((await service.confirm(plan.stagingId, CONFIRM)).version, plan.manifest.version);
+});
 
 test('a verified release with reviewed warnings can install, and finding pages survive a restart', async t => {
   const code = [

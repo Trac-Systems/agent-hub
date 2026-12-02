@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, readFileSync, realpathSync, statSync } from 'node:fs';
-import { lstat, readdir, readlink, realpath, mkdir, copyFile, chmod, symlink } from 'node:fs/promises';
-import { join, resolve, relative, isAbsolute, sep } from 'node:path';
+import { lstat, readdir, readlink, realpath, mkdir, copyFile, chmod, symlink, stat, rename, unlink } from 'node:fs/promises';
+import pathTools, { dirname, join, relative, isAbsolute, sep } from 'node:path';
 
 export const TREE_LIMITS = { maxFiles: 50_000, maxTotalBytes: 1024 * 1024 * 1024 };
 
-export function inside(root, path) {
-  const rel = relative(root, path);
-  return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
+function insideRelative(rel, paths) {
+  return rel !== '..' && !rel.startsWith('..' + paths.sep) && !paths.isAbsolute(rel);
 }
+
+export const inside = (root, path) => insideRelative(relative(root, path), pathTools);
 
 export function readReleaseJson(root, path, fallback) {
   let file;
@@ -45,16 +46,34 @@ export async function* walkTree(root, { skip = () => false, limits = TREE_LIMITS
   yield* visit('');
 }
 
-export async function safeLink(root, path) {
-  const target = await readlink(path);
-  if (!inside(root, resolve(path, '..', target)) || isAbsolute(target) ||
-      !inside(await realpath(root), await realpath(path))) {
-    throw new Error('A release link points outside the release.');
-  }
-  return target;
+function unnamespace(path, paths) {
+  // Junctions may be returned with the Windows extended-length path prefix.
+  return paths.sep === '\\' ? path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\(?=[a-z]:\\)/i, '') : path;
 }
 
-export async function treeSnapshot(root) {
+export function relativeLinkPath(root, path, target, paths = pathTools) {
+  const resolved = paths.resolve(paths.dirname(unnamespace(path, paths)), unnamespace(target, paths));
+  const rel = paths.relative(unnamespace(root, paths), resolved);
+  return insideRelative(rel, paths) ? rel.split(paths.sep).join('/') || '.' : undefined;
+}
+
+async function inspectLink(root, path, target) {
+  target ??= await readlink(path);
+  const absolute = isAbsolute(target);
+  const realRoot = await realpath(root);
+  if (!relativeLinkPath(root, path, target) && !(absolute && relativeLinkPath(realRoot, path, target))) {
+    throw new Error('A release link points outside the release.');
+  }
+  const normalized = relativeLinkPath(realRoot, path, await realpath(path));
+  if (!normalized) throw new Error('A release link points outside the release.');
+  return { target, absolute, normalized };
+}
+
+export async function safeLink(root, path) {
+  return (await inspectLink(root, path)).target;
+}
+
+export async function treeSnapshot(root, { legacyLinks = false } = {}) {
   if (!(await lstat(root)).isDirectory()) throw new Error('The staged release folder is missing.');
   const hash = createHash('sha256');
   const files = [];
@@ -62,7 +81,8 @@ export async function treeSnapshot(root) {
     if (stat.isDirectory()) {
       hash.update(JSON.stringify([file, 'directory', stat.mode & 0o777]) + '\n');
     } else if (stat.isSymbolicLink()) {
-      hash.update(JSON.stringify([file, 'link', await safeLink(root, path)]) + '\n');
+      const { target, absolute, normalized } = await inspectLink(root, path);
+      hash.update(JSON.stringify([file, 'link', legacyLinks && !absolute ? target : normalized]) + '\n');
       files.push(file);
     } else {
       const fileHash = createHash('sha256');
@@ -74,6 +94,30 @@ export async function treeSnapshot(root) {
   return { treeHash: hash.digest('hex'), files };
 }
 
+async function writeRebasedLink(root, path, { normalized, directory }) {
+  const target = join(root, normalized);
+  if (process.platform === 'win32') await symlink(target, path, directory ? 'junction' : 'file');
+  else await symlink(relative(dirname(path), target) || '.', path);
+}
+
+export async function moveReleaseTree(source, destination, onMoved) {
+  const links = [];
+  for await (const { file, path, stat: info } of walkTree(source)) {
+    if (!info.isSymbolicLink()) continue;
+    const target = await readlink(path);
+    if (!isAbsolute(target)) continue;
+    const { normalized } = await inspectLink(source, path, target);
+    links.push({ file, normalized, directory: (await stat(path)).isDirectory() });
+  }
+  await rename(source, destination);
+  onMoved();
+  for (const link of links) {
+    const path = join(destination, link.file);
+    await unlink(path);
+    await writeRebasedLink(destination, path, link);
+  }
+}
+
 export async function copyLocalTree(source, destination) {
   if (inside(source, destination)) throw new Error('The staging folder cannot be inside the local release.');
   await mkdir(destination, { mode: 0o700 });
@@ -83,12 +127,17 @@ export async function copyLocalTree(source, destination) {
   })) {
     const target = join(destination, file);
     if (stat.isDirectory()) await mkdir(target, { mode: 0o700 });
-    else if (stat.isSymbolicLink()) links.push({ path: target, target: await safeLink(source, path) });
+    else if (stat.isSymbolicLink()) links.push({ path: target, ...await inspectLink(source, path) });
     else {
       await copyFile(path, target);
       await chmod(target, stat.mode & 0o111 ? 0o700 : 0o600);
     }
   }
-  for (const link of links) await symlink(link.target, link.path);
+  for (const link of links) {
+    if (link.absolute) await writeRebasedLink(destination, link.path, {
+      ...link, directory: (await lstat(join(source, link.normalized))).isDirectory(),
+    });
+    else await symlink(link.target, link.path);
+  }
   for (const link of links) await safeLink(destination, link.path);
 }
