@@ -219,8 +219,8 @@ test('challenge requests share the counter source limit and enforce body and fie
   assert.equal((await f.submit('whitelist')).status, 429);
   assert.equal(f.calls.length, 0);
   const other = fixture(t);
-  assert.equal((await other.request('challenge/finding', { body: ' '.repeat(16_385) })).status, 413);
-  assert.equal((await other.submit('finding', alice, { ...report, evidence: '€'.repeat(2731) })).status, 400);
+  assert.equal((await other.request('challenge/finding', { body: ' '.repeat(256 * 1024 + 1) })).status, 413);
+  assert.equal((await other.submit('finding', alice, { ...report, evidence: '€'.repeat(16_385) })).status, 400);
   assert.equal((await other.submit('finding', alice, { ...report, contact: 'x'.repeat(101) })).status, 400);
   assert.equal((await other.submit('finding', alice, { ...report, title: 'x'.repeat(201) })).status, 400);
   assert.equal((await other.submit('finding', alice, { ...report, fingerprint: 'A'.repeat(64) })).status, 400);
@@ -287,4 +287,15 @@ test('GitHub App credentials sign a JWT, cache the installation token and refres
   assert.equal(await credentials(), 'installation-2');
   assert.equal(githubCredentials({ appId: '7', installationId: '42', appKeyFile: join(dir, 'missing.pem'), fetch }), undefined);
   assert.equal(githubCredentials({ fetch }), undefined);
+});
+
+test('relay accepts findings as long as the Challenge app allows (8,000 steps, 12,000 evidence) and refuses longer', async t => {
+  const f = fixture(t);
+  const long = { ...report, fingerprint: 'c'.repeat(64), security: true,
+    repro: { mission: 'epochs', steps: 'Step ü '.repeat(1143).slice(0, 8000) }, evidence: 'Latency – 1.6 s ≥ p95 '.repeat(546).slice(0, 12_000) };
+  const accepted = await f.submit('finding', alice, long);
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).url, advisory);
+  const tooLong = await f.submit('finding', bob, { ...long, fingerprint: 'd'.repeat(64), evidence: 'E'.repeat(16_385) });
+  assert.equal(tooLong.status, 400);
 });

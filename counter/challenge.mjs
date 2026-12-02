@@ -10,6 +10,13 @@ const generators = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
 const ed25519Spki = Buffer.from('302a300506032b6570032100', 'hex');
 const authFields = ['address', 'publicKey', 'signedAt', 'signature', 'version'];
 const findingFields = [...authFields, 'fingerprint', 'title', 'repro', 'evidence', 'security', 'contact'];
+// The Challenge app accepts reproduction steps up to 8,000 and evidence up to 12,000 characters (src/findings.mjs).
+// The relay must accept at least that, or every detailed finding fails with "the relay could not file it".
+// A GitHub issue or advisory description holds 65,536 characters, which covers both fields plus the template.
+const MAX_STEPS = 16_384;
+const MAX_EVIDENCE = 16_384;
+// JSON escaping can grow non-ASCII text up to 6 bytes per character; leave room for both text fields and the envelope.
+const MAX_FINDING_BODY = 256 * 1024;
 const notConfigured = { error: 'Submissions are not configured yet.' };
 
 function testnetAddress(publicKey) {
@@ -72,8 +79,8 @@ function validRequest(kind, body, time) {
   if (kind === 'finding') {
     const { fingerprint, title, repro, evidence, security, contact } = finding;
     if (!matching(fingerprint, /^[a-f0-9]{64}$/) || !text(title, 200) || /[\r\n]/.test(title) ||
-        !hasOnly(repro, ['mission', 'steps']) || !text(repro.mission, 200) || !text(repro.steps, 16_384) ||
-        !text(evidence, 8192) || Buffer.byteLength(evidence) > 8192 || typeof security !== 'boolean' ||
+        !hasOnly(repro, ['mission', 'steps']) || !text(repro.mission, 200) || !text(repro.steps, MAX_STEPS) ||
+        !text(evidence, MAX_EVIDENCE) || typeof security !== 'boolean' ||
         (contact !== undefined && (typeof contact !== 'string' || contact.length > 100))) return false;
   }
   const bytes = Buffer.from(publicKey, 'hex');
@@ -342,7 +349,7 @@ export function createChallengeStore(db, now) {
         req.resume();
         return send(415, { error: 'JSON only.' });
       }
-      const { body, status, error } = await readJson(req, kind === 'whitelist' ? 1024 : 16 * 1024);
+      const { body, status, error } = await readJson(req, kind === 'whitelist' ? 1024 : MAX_FINDING_BODY);
       if (status) return send(status, { error });
       const time = now();
       if (!validRequest(kind, body, time)) return send(400, { error: 'Invalid or expired submission.' });
