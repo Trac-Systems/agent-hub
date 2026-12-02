@@ -2,15 +2,10 @@
 // AgentHub install counter (the service behind https://openmayhem.ai/agenthub/v1).
 // For each install, stores the random ID the hub made, the first and last day it was seen, and the hub version.
 // No IP addresses are stored or logged. Abuse limits use a salted hash of the client address, kept in memory for a day.
-// POST /challenge/whitelist and /challenge/finding accept wallet-signed requests under the same base path.
-// GitHub access: GITHUB_APP_ID + GITHUB_APP_INSTALLATION_ID + GITHUB_APP_KEY_FILE (a GitHub App, preferred), or
-// GITHUB_TOKEN_FILE (a file holding a token). Either needs issues and repository security advisories write access.
-// GET /challenge/winners requires a bearer token from CHALLENGE_ADMIN_TOKEN_FILE.
 //   PORT=47390 DB=/var/lib/agenthub-counter/counter.db node counter/server.mjs
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
-import { createChallengeStore } from './challenge.mjs';
 
 const DAY = 86_400_000;
 const ID = /^[0-9a-f]{32}$/;
@@ -43,8 +38,6 @@ export function createCounter({ file, now = Date.now, newPerSourcePerDay = 5, re
   }
 
   return {
-    allowRequest: address => withinHourlyLimit(source(address)),
-    createChallengeHandler: createChallengeStore(db, now),
     ping(address, { id, version }) {
       if (!ID.test(id ?? '') || (version !== undefined && !VERSION.test(version))) return 'invalid';
       const limits = source(address);
@@ -71,8 +64,7 @@ export function createCounter({ file, now = Date.now, newPerSourcePerDay = 5, re
   };
 }
 
-export function createCounterServer(counter, { base = '/agenthub/v1', ...challengeOptions } = {}) {
-  const challenge = counter.createChallengeHandler(challengeOptions);
+export function createCounterServer(counter, { base = '/agenthub/v1' } = {}) {
   return createServer((req, res) => {
     const send = (status, body, cache = false) => {
       const plain = typeof body === 'string';
@@ -85,17 +77,6 @@ export function createCounterServer(counter, { base = '/agenthub/v1', ...challen
     if (req.method === 'GET' && path === base + '/count') return send(200, counter.count(), true);
     // Caddy sets X-Forwarded-For; only the first hop identifies the client. Used for limits, never stored.
     const address = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() || req.socket.remoteAddress;
-    const challengeBase = base + '/challenge/';
-    if (path.startsWith(challengeBase)) {
-      const kind = path.slice(challengeBase.length);
-      if ((req.method === 'POST' && (kind === 'whitelist' || kind === 'finding')) ||
-          (req.method === 'GET' && kind === 'winners')) {
-        void challenge(req, send, kind, () => counter.allowRequest(address)).catch(() => {
-          if (!res.headersSent) send(500, { error: 'Could not process the submission.' });
-        });
-        return;
-      }
-    }
     if (req.method !== 'POST' || path !== base + '/ping') return send(404, { error: 'Not found.' });
     if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) return send(415, { error: 'JSON only.' });
     let size = 0;

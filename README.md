@@ -121,21 +121,6 @@ keys, no agent data. The service stores the ID, the first and last day it was se
 addresses. Its source is `counter/server.mjs`. Turn it off in Settings ("Count this install") or start the hub with
 `AGENT_HUB_COUNTER=off`.
 
-The same service and SQLite database handle Trac Testnet Challenge submissions under `/agenthub/v1`.
-
-- `POST /challenge/whitelist` accepts a wallet-signed request and returns `{ url }` for the address's whitelist issue.
-- `POST /challenge/finding` accepts a wallet-signed report and returns `{ url, first }`. Public reports use GitHub issues.
-  Security reports use private draft advisories. The ledger records the first and later wallets for each fingerprint.
-- `GET /challenge/winners` returns the finding ledger as `{ findings: [{ key, first, later }] }`. The first reporter
-  has `address`, `contact`, `at` and `url`. Later reporters have `address`, `contact` and `at`.
-
-GitHub access comes from a GitHub App: set `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_KEY_FILE`
-(the path of the App's private key). The service refreshes the one-hour installation token itself. Without the App
-settings it uses `GITHUB_TOKEN_FILE`, the path of a file containing a token. Either way it needs write access to issues
-in both repositories and to repository security advisories in `Trac-Systems/main_settlement_bus`.
-Set `CHALLENGE_ADMIN_TOKEN_FILE` to the path of a file containing a separate bearer token for the winners route.
-The service reads these files at startup. The install counter works without them.
-
 ## License
 
 MIT
