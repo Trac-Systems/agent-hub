@@ -369,8 +369,8 @@ Display the value only in the confirmation flow. Keep it out of event payloads, 
 - `POST /api/inbox { appId?, text }` → `{ ok, id }`: queued for the agent (`hub_inbox`). With no agent connected the page
   shows the request as one short line to paste into a new agent chat (`Use AgentHub to install <id>`, `Use AgentHub: <text>`).
 - `GET /api/inbox` returns unclaimed requests with `id`, `at` (queued at), `appId` (or `null`), `text`, and the delivery fields below.
-  Add `?includeHistory=1` to include up to 100 recent seen and handled records. These records omit request text.
-- `DELETE /api/inbox/:id` → `{ ok: true }` removes a pending request and records it as handled. It also marks a seen request handled.
+  Add `?includeHistory=1` to include up to 100 recent seen, handled and removed records. These records omit request text (the hub keeps it in its local inbox file).
+- `DELETE /api/inbox/:id` → `{ ok: true }` removes a pending request and records it as `removed` (`removedAt`). It marks a request an agent already claimed (seen) handled.
 - `/api/state.inbox` counts unclaimed requests. `/api/state.inboxItems` lists delivery metadata for unclaimed and recent seen or handled requests.
   State events carry the same fields. Match records by the ID returned by `POST /api/inbox`.
 - `/api/state.agents[].canReceiveInboxPush` is true when the session opted into the Claude Code channel protocol.
@@ -384,7 +384,8 @@ Display the value only in the confirmation flow. Keep it out of event payloads, 
 | `queued` | Waiting for the agent to read the inbox | |
 | `pushed` | The notification was written to a connected client | `pushedTo` (client name), `pushedAt` (ISO timestamp) |
 | `seen` | An agent claimed the request with `hub_inbox` | `seenAt` (ISO timestamp) |
-| `handled` | The agent acknowledged the request with `hub_inbox { handledIds }`, or the user removed it | `handledAt` (ISO timestamp) |
+| `handled` | The agent acknowledged the request with `hub_inbox { handledIds }`, or the user removed it after the agent claimed it | `handledAt` (ISO timestamp) |
+| `removed` | The user removed the request before any agent claimed it | `removedAt` (ISO timestamp) |
 
 Later states keep earlier delivery fields when available. `pushed` records a transport write. Wait for `seenAt` to know
 that an agent read the request. Install and update status is tracked separately in `/api/state.installs`.

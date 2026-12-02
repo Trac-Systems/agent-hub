@@ -5,9 +5,12 @@ import { readInboxState } from '../daemon/services.mjs';
 const HISTORY_LIMIT = 100;
 const timestamp = () => new Date().toISOString();
 const deliveryView = ({ remindedAt, ...item }) => ({ delivery: 'queued', ...item });
-const receipt = ({ id, at, appId, delivery, pushedTo, pushedAt, seenAt, handledAt }) => ({
-  id, at, appId, delivery, pushedTo, pushedAt, seenAt, handledAt,
+// The inbox file keeps the (already redacted) request text in history, so a removed or lost request can be recovered
+// locally. Page and event views stay text-free (`view`).
+const receipt = ({ id, at, appId, text, delivery, pushedTo, pushedAt, seenAt, handledAt, removedAt }) => ({
+  id, at, appId, text, delivery, pushedTo, pushedAt, seenAt, handledAt, removedAt,
 });
+const view = ({ text, ...item }) => item;
 
 export function createInbox(paths, changed) {
   const load = () => readInboxState(paths);
@@ -16,6 +19,8 @@ export function createInbox(paths, changed) {
     if (publish) changed();
   }
 
+  // removePending: the page removed a request before any agent claimed it. That is recorded as `removed`, never as
+  // `handled`, so the page and the agent can tell a dismissed request from one an agent dealt with.
   function complete(ids, removePending) {
     const state = load();
     const selected = new Set(ids);
@@ -30,7 +35,7 @@ export function createInbox(paths, changed) {
       state.items = state.items.filter(item => {
         if (!selected.has(item.id)) return true;
         updated = true;
-        state.history.push(receipt({ ...item, delivery: 'handled', handledAt }));
+        state.history.push(receipt({ ...item, delivery: 'removed', removedAt: handledAt }));
         return false;
       });
       state.history = state.history.slice(-HISTORY_LIMIT);
@@ -42,11 +47,11 @@ export function createInbox(paths, changed) {
     read(includeHistory = false) {
       const { items, history } = load();
       const pending = items.map(deliveryView);
-      return includeHistory ? [...pending, ...history] : pending;
+      return includeHistory ? [...pending, ...history.map(view)] : pending;
     },
     snapshot() {
       const { items, history } = load();
-      return { pending: items.length, items: [...items.map(item => receipt(deliveryView(item))), ...history] };
+      return { pending: items.length, items: [...items.map(item => view(receipt(deliveryView(item)))), ...history.map(view)] };
     },
     enqueue({ text, appId }) {
       const state = load();

@@ -22,13 +22,14 @@ test('delivery reads the hub fields and treats anything missing as queued', () =
   assert.equal(deliveryOf({ id: 'r1', text: 'x' }).state, 'queued', 'an older hub sends no delivery');
   assert.equal(deliveryOf({ delivery: 'nonsense' }).state, 'queued');
   const pushed = deliveryOf({ delivery: 'pushed', pushedTo: 'claude-code', pushedAt: iso(2) });
-  assert.deepEqual(pushed, { state: 'pushed', to: 'claude-code', pushedAt: T0 + 2, seenAt: undefined, handledAt: undefined });
+  assert.deepEqual(pushed, { state: 'pushed', to: 'claude-code', pushedAt: T0 + 2, seenAt: undefined, handledAt: undefined, removedAt: undefined });
   assert.equal(deliveryOf({ delivery: 'seen', pushedAt: iso(2), seenAt: iso(900) }).state, 'seen');
   assert.equal(deliveryOf({ delivery: 'handled', seenAt: iso(900), handledAt: iso(5000) }).state, 'handled');
   // A timestamp ahead of a stale state word wins; an object shape works too.
   assert.equal(deliveryOf({ delivery: 'pushed', seenAt: iso(900) }).state, 'seen');
   assert.equal(deliveryOf({ delivery: { state: 'pushed', client: 'codex', pushedAt: iso(1) } }).to, 'codex');
   assert.equal(deliveryOf({ delivery: 'handled' }).state, 'handled');
+  assert.equal(deliveryOf({ delivery: 'removed', removedAt: iso(5000) }).state, 'removed');
 });
 
 test('queued with an agent connected: tell it, right away', () => {
@@ -67,6 +68,9 @@ test('seen or gone from an older hub: the agent is on it; handled: done', () => 
   assert.equal(phaseOf(entry, { record: undefined, listed: false, agents: [code], now: T0 + 3000 }).phase, 'tell');
   const done = phaseOf(entry, { record: { id: 'r1', delivery: 'handled', handledAt: iso(4000) }, agents: [code], now: T0 + 5000 });
   assert.equal(done.phase, 'done');
+  const removed = phaseOf(entry, { record: { id: 'r1', delivery: 'removed', removedAt: iso(4000) }, agents: [code], now: T0 + 5000 });
+  assert.equal(removed.phase, 'done');
+  assert.equal(stateText(removed), 'Removed before your agent read it');
 });
 
 test('no agent connected: the paste line, whatever the delivery says', () => {

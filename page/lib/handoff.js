@@ -16,7 +16,7 @@ export const DONE_MS = 6_000;
 /** Requests older than this are forgotten by the page (the hub keeps its own record). */
 export const KEEP_MS = 2 * 60 * 60_000;
 
-const STATES = new Set(['queued', 'pushed', 'seen', 'handled']);
+const STATES = new Set(['queued', 'pushed', 'seen', 'handled', 'removed']);
 const time = (v) => { const t = v ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : undefined; };
 
 /** One request's delivery, from whatever the hub sent. Absent or unknown fields read as `queued`. */
@@ -31,9 +31,11 @@ export function deliveryOf(record) {
     pushedAt: time(record.pushedAt || o.pushedAt),
     seenAt: time(record.seenAt || o.seenAt),
     handledAt: time(record.handledAt || o.handledAt),
+    removedAt: time(record.removedAt || o.removedAt),
   };
-  // A later timestamp wins over a stale state word.
-  if (out.handledAt) out.state = 'handled';
+  // A later timestamp wins over a stale state word. A removed request was never claimed by an agent.
+  if (out.removedAt) out.state = 'removed';
+  else if (out.handledAt) out.state = 'handled';
   else if (out.seenAt && out.state !== 'handled') out.state = 'seen';
   else if (out.pushedAt && out.state === 'queued') out.state = 'pushed';
   return out;
@@ -81,6 +83,7 @@ export function phaseOf(entry, { record, listed = true, agents = [], staging, no
     return { ...base, phase: 'on-it' };
   }
   const d = deliveryOf(record);
+  if (d.state === 'removed') return { ...base, phase: 'done', removed: true, delivery: d };
   if (d.state === 'handled') return { ...base, phase: 'done', delivery: d };
   if (d.state === 'seen') return { ...base, phase: 'on-it', delivery: d, agent: d.to && agentLabel(d.to) };
   if (!agents.length) return { ...base, phase: 'no-agent', tell: true, wait: true, delivery: d };
@@ -120,7 +123,7 @@ export function stateText(p, kind = 'ask') {
     case 'sent': return `Sent to ${p.agent} automatically`;
     case 'nudge': return `Sent to ${p.agent}, not picked up yet`;
     case 'on-it': return p.staging ? stepText(p.staging, kind) : `${p.agent || 'Your agent'} is on it`;
-    case 'done': return p.failed ? 'Stopped. Nothing was installed.' : 'Done';
+    case 'done': return p.removed ? 'Removed before your agent read it' : p.failed ? 'Stopped. Nothing was installed.' : 'Done';
     default: return '';
   }
 }

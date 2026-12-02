@@ -179,9 +179,11 @@ test('tool results get one separate reminder per waiting request and the page se
   assert.equal(acknowledged.delivery, 'handled');
   assert.ok(Date.parse(acknowledged.handledAt) >= Date.parse(acknowledged.seenAt));
   const dismissed = history.find(item => item.id === keepWaiting.id);
-  assert.equal(dismissed.delivery, 'handled');
-  assert.ok(Date.parse(dismissed.handledAt) >= Date.parse(dismissed.at));
+  assert.equal(dismissed.delivery, 'removed');
+  assert.ok(Date.parse(dismissed.removedAt) >= Date.parse(dismissed.at));
   assert.equal(dismissed.seenAt, undefined);
+  assert.equal(dismissed.handledAt, undefined);
+  assert.ok(history.every(item => !Object.hasOwn(item, 'text')));
 });
 
 test('legacy queue files load and a late push receipt preserves seen and handled states', async t => {
