@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { expandArgv, expandEnv, resolveVars } from '../manifest/expand.mjs';
+import { appProxyEnvironment, proxyCredentials } from '../proxy-env.mjs';
 import { containerCommand, containerVars } from '../runtime/container.mjs';
 import { runtimePlaceholders } from '../runtime/placeholders.mjs';
 import { appSecrets } from '../secrets/keychain.mjs';
@@ -16,11 +17,13 @@ export async function prepareCommand(entry, command, {
   redactor.add(secrets);
   const container = entry.manifest.runtime?.type === 'container';
   const commandVars = container ? containerVars(entry, vars) : vars;
-  const env = { ...baseEnv, ...expandEnv(command.env, commandVars) };
+  const env = { ...baseEnv, ...appProxyEnvironment(), ...expandEnv(command.env, commandVars) };
   for (const { env: name } of entry.manifest.secrets ?? []) delete env[name];
+  const childEnv = { ...env, ...secrets };
+  redactor.add(proxyCredentials(childEnv));
   const argv = expandArgv(command.argv ?? [], commandVars);
   if (container && !containerStart) {
     return { ...containerCommand(entry, { argv, env }, interactive), cwd: vars.app };
   }
-  return { argv, cwd: vars.app, env: { ...env, ...secrets } };
+  return { argv, cwd: vars.app, env: childEnv };
 }

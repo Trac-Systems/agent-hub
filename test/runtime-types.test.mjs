@@ -3,7 +3,9 @@ import { chmod, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promis
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { crc32, deflateRawSync } from 'node:zlib';
+import { appProxyEnvironment } from '../src/proxy-env.mjs';
 import { binaryAsset, binaryExecutable } from '../src/runtime/binary.mjs';
+import { containerKeyCommand } from '../src/runtime/container.mjs';
 import { venvPython } from '../src/runtime/python.mjs';
 import { prepareCommand } from '../src/supervisor/runtime.mjs';
 import { createRedactor } from '../src/secrets/redact.mjs';
@@ -290,7 +292,7 @@ test('Python refuses missing or unsafe locks, missing uv and unsupported interpr
 });
 
 const image = 'registry.example/fixture/app@sha256:' + hash;
-function containerRelease(files = {}) {
+function containerRelease(files = {}, checks) {
   return externalRelease({
     runtime: { type: 'container', image, dataTarget: '/var/lib/fixture', ports: [{ host: 7429, container: 8080 }] },
     run: {
@@ -298,6 +300,7 @@ function containerRelease(files = {}) {
       health: { http: 'http://127.0.0.1:7429/health' },
     },
     mcp: { transport: 'stdio', argv: ['fixture-mcp', '{data}'], env: { MODE: 'mcp' } },
+    ...(checks && { install: { checks } }),
     paths: { config: '{data}/app.json' },
     permissions: { processes: ['fixture-mcp'] },
   }, files, undefined, manifest => {
@@ -335,7 +338,9 @@ function engineFixture({ usePodman = false, imageVolumes = null, misbind = false
       assert.equal(arg('--publish'), '127.0.0.1:7429:8080/tcp');
       const [, source, target] = arg('--mount').match(/^type=bind,src=(.+),dst=(.+)$/);
       const env = await readFile(arg('--env-file'), 'utf8');
-      assert.equal(env, 'CONFIG=/var/lib/fixture/app.json\n');
+      const definitions = { ...appProxyEnvironment(), CONFIG: '/var/lib/fixture/app.json' };
+      assert.ok(env === Object.entries(definitions).map(([key, value]) => key + '=' + value + '\n').join(''),
+        'The container start did not receive the expected environment file.');
       assert.equal('CONFIG' in options.env, false);
       state = {
         id: 'b'.repeat(64), identity: arg('--label').split('=')[1], running: false,
@@ -343,6 +348,13 @@ function engineFixture({ usePodman = false, imageVolumes = null, misbind = false
         privileged: false, network: 'bridge', ports: { '8080/tcp': [{ HostIp: misbind ? '0.0.0.0' : '127.0.0.1', HostPort: '7429' }] },
       };
       return result(0, state.id + '\n');
+    }
+    if (sub === 'exec') {
+      for (const [key, value] of Object.entries(appProxyEnvironment())) {
+        assert.ok(args.some((arg, index) => arg === '--env' && args[index + 1] === key));
+        assert.ok(options.env[key] === value, 'The container command did not receive a proxy setting.');
+      }
+      return result();
     }
     if (sub === 'start' || sub === 'stop') {
       assert.equal(args[0], state.id);
@@ -360,12 +372,21 @@ function engineFixture({ usePodman = false, imageVolumes = null, misbind = false
 }
 
 test('container install uses a running Podman fallback, isolates the engine options and re-attaches', async t => {
+  const proxy = 'http://fixture-container-user:fixture-container-password@proxy.invalid:8080';
+  const previous = { HTTP_PROXY: process.env.HTTP_PROXY, NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY };
+  Object.assign(process.env, { HTTP_PROXY: proxy, NODE_USE_ENV_PROXY: '1' });
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
   const external = containerRelease({
     'core/Cargo.lock': cargoLock, 'go.sum': goSum, 'requirements.txt': requirements, 'app/uv.lock': uvLock,
     'dashboard/package-lock.json': JSON.stringify({ ...emptyLock, packages: { ...emptyLock.packages, 'node_modules/fixture': { version: '1.0.0' } } }),
-  });
+  }, [{ label: 'Container proxy', argv: ['fixture-check'] }]);
   const fake = engineFixture({ usePodman: true, imageVolumes: { '/var/lib/fixture': {} } });
-  const { service, supervisor, makeSupervisor } = await runtimeFixture(t, external, {
+  const { service, supervisor, makeSupervisor, paths } = await runtimeFixture(t, external, {
     ...fake, healthFetch: async url => {
       assert.equal(url, 'http://127.0.0.1:7429/health');
       return new Response();
@@ -378,9 +399,15 @@ test('container install uses a running Podman fallback, isolates the engine opti
   assert.deepEqual(external.calls.queries.map(item => item.package.ecosystem).sort(), ['Go', 'PyPI', 'PyPI', 'crates.io', 'npm']);
   const command = await prepareCommand(release, release.manifest.mcp,
     { keychain: {}, redactor: createRedactor(), interactive: true });
-  assert.deepEqual(command.argv.slice(0, 6), [podman, 'container', 'exec', '--interactive', '--env', 'MODE=mcp']);
+  assert.deepEqual(command.argv.slice(0, 4), [podman, 'container', 'exec', '--interactive']);
   assert.deepEqual(command.argv.slice(-2), ['fixture-mcp', '/var/lib/fixture']);
+  assert.ok(command.argv.includes('MODE=mcp'));
+  assert.ok(!command.argv.some(arg => arg.includes(proxy)), 'The container MCP arguments exposed proxy credentials.');
+  await fake.execute(command.argv, command);
   assert.equal('MODE' in command.env, false);
+  const key = await containerKeyCommand(release, paths, release.data, ['fixture-keys'], {}, fake.execute);
+  assert.ok(key.argv.includes('HTTP_PROXY') && !key.argv.some(arg => arg.includes(proxy)));
+  assert.ok(key.env.HTTP_PROXY === proxy && key.env.NODE_USE_ENV_PROXY === '1');
   await checkLifecycle(supervisor, makeSupervisor, release.manifest.id);
   assert.equal(fake.calls.filter(call => call === 'container start').length, 2);
   await service.uninstall(release.manifest.id);

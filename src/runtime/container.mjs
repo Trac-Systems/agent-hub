@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { npmEnvironment } from '../install/npm.mjs';
 import { inside } from '../install/tree.mjs';
+import { appProxyEnvironment } from '../proxy-env.mjs';
 
 const MANAGED = 'io.agenthub.instance';
 const INSPECT = '{"id":{{json .Id}},"identity":{{json (index .Config.Labels "' + MANAGED +
@@ -67,19 +68,23 @@ export function containerVars(entry, vars) {
 }
 
 export function containerCommand(entry, { argv, env }, interactive) {
-  return engineCommand(entry, ['container', 'exec', ...(interactive ? ['--interactive'] : []),
-    ...Object.entries(env).flatMap(([key, value]) => ['--env', key + '=' + value]), '--', containerName(entry), ...argv]);
+  const proxy = appProxyEnvironment(env);
+  const prepared = engineCommand(entry, ['container', 'exec', ...(interactive ? ['--interactive'] : []),
+    ...Object.entries(env).flatMap(([key, value]) => ['--env', Object.hasOwn(proxy, key) ? key : key + '=' + value]),
+    '--', containerName(entry), ...argv]);
+  return { ...prepared, env: { ...prepared.env, ...proxy } };
 }
 
 export async function containerKeyCommand(entry, paths, data, argv, secrets, execute) {
   const source = await mountSource({ ...entry, data }, paths);
   await imageVolumes(entry, execute);
+  const env = { ...appProxyEnvironment(), ...secrets };
   const prepared = engineCommand(entry, ['container', 'run', '--rm', '--pull=never', '--network', 'none',
     '--security-opt', 'no-new-privileges', '--read-only',
     '--mount', 'type=bind,src=' + source + ',dst=' + dataTarget(entry) + ',readonly',
-    ...Object.keys(secrets).flatMap(name => ['--env', name]),
+    ...Object.keys(env).flatMap(name => ['--env', name]),
     '--entrypoint=' + argv[0], imageReference(entry), ...argv.slice(1)]);
-  return { ...prepared, env: { ...prepared.env, ...secrets } };
+  return { ...prepared, env: { ...prepared.env, ...env } };
 }
 
 async function imageVolumes(entry, execute) {

@@ -2,6 +2,7 @@ import { relative, sep } from 'node:path';
 import { parseJsonOutput } from '../exec.mjs';
 import { npmEnvironment } from '../install/npm.mjs';
 import { expandArgv } from '../manifest/expand.mjs';
+import { proxyCredentials } from '../proxy-env.mjs';
 import { containerKeyCommand, containerVars } from '../runtime/container.mjs';
 import { appSecrets } from '../secrets/keychain.mjs';
 import { hidePrivateLinks } from '../secrets/public-data.mjs';
@@ -32,7 +33,8 @@ export async function keyCommand(execute, entry, key, name, { data, keyFile, pat
     const secrets = keychain ? await appSecrets(entry.manifest, keychain, { required: false }) : {};
     redactor?.add(secrets);
     const prepared = container ? await containerKeyCommand(entry, paths, data, argv, secrets, execute)
-      : { argv, env: { ...npmEnvironment(vars.node), ...secrets } };
+      : { argv, env: { ...npmEnvironment(vars.node, { app: true }), ...secrets } };
+    redactor?.add(proxyCredentials(prepared.env));
     const result = await execute(prepared.argv, { cwd: entry.app, env: prepared.env, timeoutMs: 4000, maxBytes: 8192 });
     if (result.code !== 0 || result.timedOut || result.truncated) throw new KeysError();
     const output = parseJsonOutput(result.stdout);

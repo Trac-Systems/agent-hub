@@ -7,9 +7,14 @@ import { join } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { createActivity } from '../src/activity.mjs';
 import { run } from '../src/exec.mjs';
 import { cli as invokeCli } from '../src/cli.mjs';
+import { Gateway } from '../src/gateway/index.mjs';
+import { runInstallChecks } from '../src/install/checks.mjs';
+import { runApprovedScripts } from '../src/install/npm.mjs';
+import { keyCommand } from '../src/keys/commands.mjs';
 import { satisfiesNodeRange } from '../src/manifest/node-range.mjs';
 import { validateManifest } from '../src/manifest/validate.mjs';
 import { appSummary } from '../src/page/views.mjs';
@@ -226,6 +231,81 @@ test('the original DEX status holds a hub update until it reports idle', async t
   assert.equal(await supervisor.idleForHubUpdate(dex), true);
   details = { running: false };
   assert.equal(await supervisor.idleForHubUpdate(dex), true);
+});
+
+test('supervisor, keeper, MCP, checks and key hooks forward the scrubbed app proxy environment', async t => {
+  const { home, paths, cleanup } = await temporary(t);
+  const redactor = createRedactor();
+  const keychain = { get: async () => undefined };
+  const forwarded = {
+    HTTP_PROXY: 'http://fixture-runtime-user:fixture-runtime-password@proxy.invalid:8080',
+    https_proxy: 'http://proxy.invalid:8080', ALL_PROXY: 'socks5://proxy.invalid:1080', no_proxy: 'localhost',
+    npm_config_noproxy: 'localhost', SSL_CERT_FILE: join(home, 'ca.pem'), NODE_USE_ENV_PROXY: '1',
+  };
+  const blocked = 'HI1_UNRELATED_ENV';
+  const previous = Object.fromEntries([...Object.keys(forwarded), blocked].map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const childCheck = `
+    const expected = ${JSON.stringify(forwarded)};
+    if (Object.entries(expected).some(([key, value]) => process.env[key] !== value) ||
+        process.env.${blocked}) throw new Error('Incorrect app environment.');
+  `;
+  Object.assign(process.env, forwarded, { [blocked]: 'fixture-unrelated' });
+  for (const background of [false, true]) {
+    const installed = entry(home, {}, { id: background ? 'proxy-bg' : 'proxy-fg', background });
+    const cli = join(home, installed.manifest.id + '.mjs');
+    await writeFile(cli, childCheck + `
+      if (process.argv[2] === 'foreground') console.log('Proxy fixture log ' + process.env.HTTP_PROXY);
+      await import(${JSON.stringify(pathToFileURL(join(installed.app, 'cli.mjs')).href)});
+    `);
+    for (const command of Object.values(installed.manifest.run)) {
+      if (command.argv?.[1] === '{app}/cli.mjs') command.argv[1] = cli;
+    }
+    const supervisor = new Supervisor({ paths, getEntry: () => installed, keychain, redactor, pollInterval: 30 });
+    cleanup.push(() => runFixtureApp('stop', installed.data), () => supervisor.close());
+    assert.equal((await supervisor.start(installed)).running, true);
+    if (!background) {
+      const log = await eventually(async () => {
+        const output = await supervisor.logs(installed);
+        return output.includes('Proxy fixture log') && output;
+      }, 'The keeper did not capture app output.');
+      assert.equal(log.includes('fixture-runtime-password'), false);
+      assert.ok(log.includes('[redacted]'));
+    }
+    assert.ok((await supervisor.health(installed)).ok);
+    await supervisor.stop(installed);
+  }
+
+  const installed = entry(home);
+  const mcp = join(home, 'proxy-mcp.mjs');
+  await writeFile(mcp, childCheck + `await import(${JSON.stringify(pathToFileURL(join(installed.app, 'server.mjs')).href)});`);
+  installed.manifest.mcp.argv = ['{node}', mcp];
+  const gateway = new Gateway({ keychain, redactor, version: '0.2.26' });
+  cleanup.push(() => gateway.close());
+  await gateway.reconcile({ [installed.manifest.id]: installed });
+  assert.ok((await gateway.list('tools')).some(tool => tool.name === 'echo_ping'));
+
+  const check = join(home, 'proxy-check.mjs');
+  await writeFile(check, childCheck + 'console.log(JSON.stringify({ ok: true, address: "fixture" }));');
+  const argv = ['{node}', check];
+  installed.manifest.install = { checks: [{ label: 'Proxy fixture', argv, expect: 'ok' }] };
+  await runInstallChecks(installed, runtimeVars(installed));
+  const key = await keyCommand(run, installed, { public: { argv } }, 'public', { paths, keychain, redactor, data: installed.data });
+  assert.deepEqual(key, { address: 'fixture' });
+  let rebuilt = false;
+  await runApprovedScripts(installed.app, installed.manifest, { installed: true, execute: async (argv, { env }) => {
+    assert.ok(argv.includes('rebuild'));
+    assert.equal(Object.entries(forwarded).filter(([key, value]) => env[key] !== value).length, 0);
+    assert.equal(blocked in env, false);
+    rebuilt = true;
+    return { code: 0 };
+  } });
+  assert.equal(rebuilt, true);
 });
 
 test('the supervisor restarts a crashed foreground process and checks command and HTTP health', { timeout: 12_000 }, async t => {

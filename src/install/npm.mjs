@@ -4,7 +4,7 @@ import { delimiter, dirname, isAbsolute, join, posix, relative, resolve, win32 }
 import { homedir, tmpdir } from 'node:os';
 import { stripVTControlCharacters } from 'node:util';
 import { run } from '../exec.mjs';
-import { proxyEnvironment } from '../proxy-env.mjs';
+import { appProxyEnvironment, proxyCredentials, proxyEnvironment } from '../proxy-env.mjs';
 import { createRedactor } from '../secrets/redact.mjs';
 import { gitPin, stageGitDependencies } from './git-dependencies.mjs';
 import { inside, readReleaseJson, safeLink, walkTree } from './tree.mjs';
@@ -18,8 +18,8 @@ export function npmProjectPaths(manifest) {
   return ['', ...(manifest.runtime?.npmProjects ?? [])];
 }
 
-export function npmEnvironment(node) {
-  const env = proxyEnvironment();
+export function npmEnvironment(node, { app = false } = {}) {
+  const env = app ? appProxyEnvironment() : proxyEnvironment();
   for (const key of ['HOME', 'USERPROFILE', 'SYSTEMROOT', 'TMP', 'TEMP', 'TMPDIR', 'LANG']) {
     if (process.env[key]) env[key] = process.env[key];
   }
@@ -172,16 +172,7 @@ const strongIntegrity = value => /^sha(?:256|384|512)-[A-Za-z0-9+/=]+(?:\s|$)/.t
 
 function npmErrorTail(result, env) {
   const redactor = createRedactor();
-  for (const [key, value] of Object.entries(env)) {
-    if (!/^(?:npm_config_)?(?:https?_?|all_)?proxy$/i.test(key)) continue;
-    try {
-      const { username, password } = new URL(value.includes('://') ? value : 'http://' + value);
-      redactor.add({ username, password });
-      for (const field of [username, password]) redactor.add({ value: decodeURIComponent(field) });
-    } catch { /* A malformed proxy URL might still appear in the error. */
-      redactor.add({ value });
-    }
-  }
+  redactor.add(proxyCredentials(env));
   let output = stripVTControlCharacters([result.stdout, result.stderr].filter(Boolean).join('\n'))
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s"'<>/]*@/gi, '$1')
     .replace(/([?&][\w.%~-]+=)[^&#\s"'<>]*/g, '$1[redacted]')
@@ -201,7 +192,7 @@ async function npm(argv, directory, execute, node, npmCache, message) {
   const cache = npmCache ?? await mkdtemp(join(tmpdir(), 'agent-hub-npm-'));
   const config = ['--userconfig=' + join(cache, 'user.npmrc'), '--globalconfig=' + join(cache, 'global.npmrc')];
   try {
-    const env = npmEnvironment(node);
+    const env = npmEnvironment(node, { app: argv[0] === 'rebuild' || argv[0] === 'run-script' });
     const result = await execute([...npmCommand(node), ...config, '--cache=' + cache, '--prefix=' + directory, '--no-update-notifier', ...argv], {
       cwd: directory, env, timeoutMs: 180_000,
     });

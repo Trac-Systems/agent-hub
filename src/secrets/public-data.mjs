@@ -3,7 +3,7 @@ const exact = new Set(['token', 'tokens', 'secret', 'secrets', 'seed', 'ticket',
 
 export function hidePrivateLinks(text) {
   return text.replace(/([?&](?:t|token|access_token|api_key|ticket|password)=)[^&#\s"'<>]+/gi, '$1[redacted]')
-    .replace(/(https?:\/\/)[^\s"'<>/@]+:[^\s"'<>/@]+@/gi, '$1[redacted]@');
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s"'<>/?#]+@/gi, '$1[redacted]@');
 }
 
 export function hideCredentials(value) {

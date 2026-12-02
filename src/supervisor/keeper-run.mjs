@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { acquirePid } from '../daemon/instance.mjs';
+import { proxyCredentials } from '../proxy-env.mjs';
 import { writeJsonAtomic } from '../state.mjs';
 import { captureLogs } from './logs.mjs';
 import { createRedactor } from '../secrets/redact.mjs';
@@ -19,6 +20,7 @@ async function keepApp({ paths, token, identity, argv, cwd, env, secrets, logFil
     writeJsonAtomic(paths.state, state);
     const child = spawn(argv[0], argv.slice(1), { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     redactor.add(secrets);
+    redactor.add(proxyCredentials(env));
     captureLogs(child, logFile, redactor);
     let exit;
     try {
