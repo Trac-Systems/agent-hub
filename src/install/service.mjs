@@ -14,6 +14,7 @@ import { installPython, planPython } from '../runtime/python.mjs';
 import { findTool, pythonCandidates } from '../runtime/tools.mjs';
 import { runtimeReview } from '../instructions.mjs';
 import { ensureHome } from '../paths.mjs';
+import { createKeychain, missingSecrets, missingSecretsMessage } from '../secrets/keychain.mjs';
 import { SourceStore } from '../sources/index.mjs';
 import { readJson, StateStore, writeJsonAtomic } from '../state.mjs';
 import { pageScan, summarizeScan } from '../security/report.mjs';
@@ -75,7 +76,7 @@ export class InstallService {
   #checkedUpdates = false;
 
   constructor({
-    paths, state, sources, activity, supervisor, now = Date.now, fetch = globalThis.fetch,
+    paths, state, sources, activity, supervisor, keychain, now = Date.now, fetch = globalThis.fetch,
     offline = false, execute = run, hubVersion = VERSION, hubUpdater, node = process.execPath,
     nodeVersion = process.versions.node, archiveLimits, slowStopMs = 5 * 60_000,
     toolFinder = findTool, availablePython = pythonCandidates,
@@ -85,6 +86,7 @@ export class InstallService {
     this.sources = sources ?? new SourceStore({ paths: this.paths, fetch, activity });
     this.activity = activity;
     this.supervisor = supervisor;
+    this.keychain = keychain ?? createKeychain({ paths: this.paths });
     this.now = now;
     this.slowStopMs = slowStopMs;
     this.fetch = this.sources.fetch ?? fetch;
@@ -268,10 +270,11 @@ export class InstallService {
     const asset = type === 'binary' ? binaryAsset(manifest) : undefined;
     const node = selectNode(manifest, { path: this.node, version: this.nodeVersion });
     const { active } = hub ? {} : await this.#active(manifest.id);
-    if (active && compareVersions(manifest.version, active.version) <= 0) {
+    const retry = active?.failedInstall && manifest.version === active.version;
+    if (active && !retry && compareVersions(manifest.version, active.version) <= 0) {
       throw new Error('This release is already installed or older than the active version. Use rollback to switch back.');
     }
-    if (!hub && await exists(join(this.paths.apps, manifest.id, manifest.version))) {
+    if (!hub && !retry && await exists(join(this.paths.apps, manifest.id, manifest.version))) {
       throw new Error('This release is already on disk. Use rollback to switch to the previous version.');
     }
     const stagingId = randomUUID();
@@ -402,7 +405,10 @@ export class InstallService {
       if ((active?.publisherKey ?? active?.manifest.publisher?.key) && !stage.publisherVerified) {
         throw new Error('The update must prove its publisher key with a release or Trac registry signature.');
       }
-      return this.#activate(stage, active, options);
+      const missing = await missingSecrets(stage.manifest, this.keychain, { requireKeychain: true });
+      if (missing.length) throw new Error(missingSecretsMessage(stage.manifest, missing));
+      const previous = active?.failedInstall ? await this.#recoverFailedInstall(active) : active;
+      return this.#activate(stage, previous, options);
     });
   }
 
@@ -441,6 +447,34 @@ export class InstallService {
     if (refused(result) || result?.running === true || result?.status === 'running') {
       throw new Error(maskEvidence(result?.message ?? 'The app refused to stop.'));
     }
+  }
+
+  async #stopFailedStart(id) {
+    try { await this.#stop(id); }
+    catch (error) {
+      const stopped = await Promise.resolve().then(() => this.supervisor.status(id))
+        .then(status => !wasRunning(status) && !this.supervisor.alive?.(id), () => false);
+      if (!stopped) throw error;
+    }
+  }
+
+  async #recoverFailedInstall(release) {
+    const { manifest: { id }, version, previous, data, containerEngine, failedInstall } = release;
+    const app = join(this.paths.apps, id, version);
+    let prior;
+    if (previous) {
+      compareVersions(previous, previous);
+      prior = readJson(this.#releaseFile(id, previous));
+    }
+    if (await exists(app)) {
+      await this.#stopFailedStart(id);
+      if (containerEngine) await removeContainer(release, this.execute);
+      await this.#removeFiles(app, [data]);
+    }
+    await rm(this.#releaseFile(id, version), { force: true });
+    const restored = await this.#writeEntry(id, current => settingsFrom(prior, current));
+    if (restored && failedInstall.restartPrevious) await this.#start(id);
+    return restored;
   }
 
   async #activate(stage, active, options) {
@@ -508,26 +542,22 @@ export class InstallService {
       await runInstallChecks(release, vars, { execute: this.execute, afterStart: true });
       await this.#health(id);
     } catch (error) {
+      if (error.appLaunchAttempted === false) attemptedStart = false;
       const recoveryErrors = [];
       const recover = async action => { try { await action(); } catch (failure) { recoveryErrors.push(failure); } };
-      if (attemptedStart) {
-        // A stop can fail because the app never got as far as running (missing secret, bad config). That must not
-        // leave the new version's folder behind and block the next install: check whether anything still runs.
-        await recover(async () => {
-          try { await this.#stop(id); }
-          catch (failure) {
-            const stillRunning = await Promise.resolve().then(() => this.supervisor.status(id)).then(wasRunning, () => true);
-            if (stillRunning) throw failure;
-          }
-        });
-      }
+      if (attemptedStart) await recover(() => this.#stopFailedStart(id));
       if (attemptedStart && type === 'container' && !recoveryErrors.length) {
         await recover(() => removeContainer(release, this.execute));
       }
-      if (selected) await recover(() => this.#writeEntry(id, current => current?.version === version ? settingsFrom(active, current) : current));
-      if (moved && !recoveryErrors.length) {
-        await recover(() => this.#removeFiles(app, [vars.data]));
-        await recover(() => rm(this.#releaseFile(id, version), { force: true }));
+      if (moved && !recoveryErrors.length) await recover(async () => {
+        await this.#removeFiles(app, [vars.data]);
+        await rm(this.#releaseFile(id, version), { force: true });
+      });
+      if (selected) {
+        const keepForRetry = recoveryErrors.length > 0;
+        // Keep tracking the release if it may still be running or we could not remove its files.
+        await recover(() => this.#writeEntry(id, current => current?.version !== version ? current : keepForRetry
+          ? { ...current, failedInstall: { restartPrevious: stopped } } : settingsFrom(active, current)));
       }
       if (stopped && !recoveryErrors.length) await recover(() => this.#start(id));
       await this.#log(active && (moved || stopped) ? 'rollback' : 'install-failed', id, maskEvidence(error.message));

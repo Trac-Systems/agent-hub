@@ -471,7 +471,11 @@ test('open --print starts a real daemon when needed and leaves redirected output
 
 test('a required secret that is not set blocks the confirmation before anything is installed', async t => {
   const stored = new Map();
-  const keychain = { get: async (app, env) => stored.get(app + '/' + env) };
+  let unavailable = false;
+  const keychain = { get: async (app, env, { required } = {}) => {
+    if (required && unavailable) throw new Error('The system keychain is unavailable.');
+    return stored.get(app + '/' + env);
+  } };
   const page = await activateFixture(t, { keychain });
   const { manifest, ref } = await stageFixture(page, 'Secret fixture', { secrets: [{ env: 'FIXTURE_PASSWORD', label: 'Wallet password', required: true }] });
   const agent = await connectAgent(page.paths, 'Secret fixture agent');
@@ -492,6 +496,16 @@ test('a required secret that is not set blocks the confirmation before anything 
   assert.match(byAgent.content[0].text, /Wallet password/);
   assert.equal((await api(page, '/api/app/' + manifest.id)).status, 404);
 
+  unavailable = true;
+  const noKeychain = await api(page, route + '/confirm', { method: 'POST', data: { acceptWarnings: true } });
+  assert.equal(noKeychain.status, 409);
+  assert.match(JSON.stringify(noKeychain.data), /keychain is unavailable/);
+  const noKeychainByAgent = await call(agent, 'hub_confirm_install', { stagingId, userConfirmed: true, acceptWarnings: true });
+  assert.equal(noKeychainByAgent.isError, true);
+  assert.match(noKeychainByAgent.content[0].text, /keychain is unavailable/);
+  assert.equal((await api(page, '/api/app/' + manifest.id)).status, 404);
+
+  unavailable = false;
   stored.set(manifest.id + '/FIXTURE_PASSWORD', 'set in the terminal');
   assert.deepEqual((await ok(page, route)).missingSecrets, []);
   const done = await call(agent, 'hub_confirm_install', { stagingId, userConfirmed: true, acceptWarnings: true });

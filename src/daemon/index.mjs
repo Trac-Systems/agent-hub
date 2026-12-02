@@ -178,7 +178,7 @@ export async function startDaemon({
         shutdown();
       },
     });
-    install = await installFactory({ paths, state, activity, supervisor, hubUpdater, now: Date.now });
+    install = await installFactory({ paths, state, activity, supervisor, hubUpdater, keychain, now: Date.now });
     async function reconcileApps() {
       const { apps } = state.read();
       for (const [id, installedApp] of deferredMcp) {
@@ -186,7 +186,8 @@ export async function startDaemon({
         if (entry?.app !== installedApp || (await supervisor.status(id).catch(() => ({}))).running) deferredMcp.delete(id);
       }
       const enabled = Object.fromEntries(Object.entries(apps).map(([id, entry]) => [id,
-        keyMaintenance.has(id) || deferredMcp.has(id) ? { ...entry, settings: { ...entry.settings, enabled: false } } : entry]));
+        entry.failedInstall || keyMaintenance.has(id) || deferredMcp.has(id)
+          ? { ...entry, settings: { ...entry.settings, enabled: false } } : entry]));
       await gateway.reconcile(enabled);
     }
     const keyRequests = createKeyRequests(() => emit('keys', {}));
@@ -225,7 +226,7 @@ export async function startDaemon({
       events.changed();
     };
     const pageInstalls = createPageInstalls({ paths, state, emit, redact: hidePrivateLinks, log,
-      missingSecrets: manifest => missingSecrets(manifest, keychain), mutate: operation =>
+      missingSecrets: manifest => missingSecrets(manifest, keychain, { requireKeychain: true }), mutate: operation =>
       runMutation(operation).finally(synchronize) });
     const tools = createHubTools({
       supervisor, gateway, activity, state, install: () => install,
@@ -378,7 +379,7 @@ export async function startDaemon({
     stagingPrune = setInterval(prune, 60 * 60_000);
     stagingPrune.unref?.();
     starting = Promise.allSettled(Object.entries(state.read().apps)
-      .filter(([, entry]) => entry.settings?.autostart && entry.settings?.enabled !== false && !entry.stopped)
+      .filter(([, entry]) => entry.settings?.autostart && entry.settings?.enabled !== false && !entry.stopped && !entry.failedInstall)
       .map(([id]) => supervisor.start(id).catch(error => log('Could not start ' + id + '. ' + error.message))));
     return { close, dashboard: id => supervisor.dashboard(id) };
   } catch (error) {

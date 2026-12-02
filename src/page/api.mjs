@@ -43,8 +43,9 @@ export function createPageApi({
   }
   const dashboard = createDashboard({ supervisor, entryFor, fetch });
   const appIcons = createIcons({ fetch });
-  const missingFor = stage => stage.hubRelease || !stage.requiredSecrets?.length ? []
-    : missingSecrets({ id: stage.id, secrets: stage.requiredSecrets.map(item => ({ ...item, required: true })) }, keychain);
+  const missingFor = (stage, requireKeychain = false) => stage.hubRelease || !stage.requiredSecrets?.length ? []
+    : missingSecrets({ id: stage.id, secrets: stage.requiredSecrets.map(item => ({ ...item, required: true })) }, keychain,
+      { requireKeychain });
   const keysRoute = createKeysApi(keys, keyRequests, runMutation, () => events.emit('keys', {}));
 
   function service() {
@@ -353,7 +354,9 @@ export function createPageApi({
       const input = await body(req);
       needBool(input.acceptWarnings, 'accept the warnings');
       const stage = installs.get(staged[1]);
-      const missing = stage ? await missingFor(stage) : [];
+      let missing;
+      try { missing = stage ? await missingFor(stage, true) : []; }
+      catch (error) { throw httpError(409, error.message); }
       if (missing.length) throw httpError(409, missingSecretsMessage({ id: stage.id, name: stage.name }, missing));
       return { ok: true, message: installs.confirmFromPage(service(), staged[1], input) };
     }

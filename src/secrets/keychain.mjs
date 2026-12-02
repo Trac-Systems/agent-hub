@@ -5,6 +5,12 @@ import { hubPaths } from '../paths.mjs';
 const MAC = '/usr/bin/security';
 const LINUX = 'secret-tool';
 const MAC_MISSING = 44;
+const NO_SECRET_SERVICE = [
+  /cannot autolaunch d-bus/i,
+  /org\.freedesktop\.secrets[^\r\n]*(?:was not provided|not available)/i,
+  /could not connect: (?:no such file or directory|connection refused)/i,
+  /(?:cannot|failed to) connect to (?:the )?(?:d-bus|session bus)/i,
+];
 
 export function checkSecretNames(id, env) {
   if (!/^[a-z0-9-]{2,40}$/.test(id) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(env)) {
@@ -17,7 +23,8 @@ export function createKeychain({ paths = hubPaths(), platform = process.platform
   const supported = platform === 'darwin' || platform === 'linux';
   const unavailable = platform === 'win32'
     ? 'AgentHub does not support Windows secret storage yet.'
-    : 'AgentHub could not use your system keychain.';
+    : platform === 'linux' ? 'The Linux system keychain is unavailable. It needs secret-tool and a running Secret Service.'
+      : 'AgentHub could not use your system keychain.';
 
   function identifiers(id, env) {
     checkSecretNames(id, env);
@@ -33,7 +40,12 @@ export function createKeychain({ paths = hubPaths(), platform = process.platform
       : result.code === 1 && !result.stderr.trim();
   }
 
-  async function get(id, env) {
+  function noSecretService(result) {
+    return platform === 'linux' && (result.error?.code === 'ENOENT' || (result.code !== 0 &&
+      NO_SECRET_SERVICE.some(pattern => pattern.test(result.stderr))));
+  }
+
+  async function get(id, env, { required = false } = {}) {
     // Without system secret storage nothing can be stored, so every secret reads as not set. Optional secrets then
     // stay unset and the app starts; a required one still asks for agent-hub secret set, which explains the limit.
     if (!supported) { checkSecretNames(id, env); return undefined; }
@@ -42,7 +54,7 @@ export function createKeychain({ paths = hubPaths(), platform = process.platform
       ? [MAC, 'find-generic-password', ...args, '-w']
       : [LINUX, 'lookup', ...args];
     const result = await execute(argv);
-    if (missing(result)) return undefined;
+    if (missing(result) || (!required && noSecretService(result))) return undefined;
     if (result.code !== 0 || result.truncated) throw new Error(unavailable);
     return Buffer.from(result.stdout.trim(), 'base64').toString('utf8');
   }
@@ -70,7 +82,7 @@ export function createKeychain({ paths = hubPaths(), platform = process.platform
       ? [MAC, 'delete-generic-password', ...args]
       : [LINUX, 'clear', ...args];
     const result = await execute(argv);
-    if (result.code !== 0 && !missing(result)) throw new Error(unavailable);
+    if (result.code !== 0 && !missing(result) && !noSecretService(result)) throw new Error(unavailable);
   }
 
   async function available() {
@@ -87,11 +99,12 @@ export function createKeychain({ paths = hubPaths(), platform = process.platform
 }
 
 /** Required secrets an app declares that are not in the keychain yet, as [{ env, label }]. */
-export async function missingSecrets(manifest, keychain) {
+export async function missingSecrets(manifest, keychain, { requireKeychain = false } = {}) {
   const missing = [];
   for (const { env, label, required } of manifest?.secrets ?? []) {
     if (!required) continue;
-    const value = await keychain.get(manifest.id, env).catch(() => undefined);
+    const lookup = keychain.get(manifest.id, env, { required: requireKeychain });
+    const value = await (requireKeychain ? lookup : lookup.catch(() => undefined));
     if (value === undefined) missing.push({ env, label: label ?? env });
   }
   return missing;
@@ -105,8 +118,9 @@ export function missingSecretsMessage(manifest, missing) {
 export async function appSecrets(manifest, keychain, { required = true } = {}) {
   const entries = [];
   for (const { env, required: requiredByApp } of manifest.secrets ?? []) {
-    const value = await keychain.get(manifest.id, env);
-    if (value === undefined && required && requiredByApp) {
+    const needed = required && requiredByApp;
+    const value = await keychain.get(manifest.id, env, { required: needed });
+    if (value === undefined && needed) {
       throw new Error(`Set ${env} for ${manifest.name} with agent-hub secret set ${manifest.id} ${env}.`);
     }
     if (value !== undefined) entries.push([env, value]);

@@ -206,7 +206,7 @@ export function createPageInstalls({ paths, state, emit, mutate, redact, log, mi
     // Preserve the service's gate checks and refuse before publishing startup for an unapproved call.
     try { gate(stage, consent); }
     catch (error) { return Promise.reject(error); }
-    // A required secret that is not set would only fail at the first start, after installing everything.
+    // Keep the page in review while a required secret is unavailable.
     if (missingSecrets && stage.manifest.kind !== 'hub' && !options.secretsChecked) {
       return missingSecrets(stage.manifest).then(missing => {
         if (missing.length) throw new Error(missingSecretsMessage(stage.manifest, missing));

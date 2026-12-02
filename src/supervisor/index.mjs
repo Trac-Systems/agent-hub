@@ -62,8 +62,9 @@ export class Supervisor {
     return prepared;
   }
 
-  async #run(entry, command, timeoutMs = 15_000, requireSecrets = false) {
+  async #run(entry, command, timeoutMs = 15_000, requireSecrets = false, onLaunch) {
     const { argv, ...options } = await this.#prepare(entry, command, requireSecrets);
+    onLaunch?.();
     return this.execute(argv, { ...options, timeoutMs });
   }
 
@@ -192,14 +193,21 @@ export class Supervisor {
   start(id) {
     const entry = this.#entry(id);
     const record = this.#record(entry.manifest.id);
-    const operation = this.#serialize(record, () => this.#start(entry, record));
+    const operation = this.#serialize(record, async () => {
+      let launchAttempted = false;
+      try { return await this.#start(entry, record, () => { launchAttempted = true; }); }
+      catch (error) {
+        if (!launchAttempted && !this.alive(entry)) error.appLaunchAttempted = false;
+        throw error;
+      }
+    });
     record.starting = operation;
     return operation.finally(() => {
       if (record.starting === operation) record.starting = undefined;
     });
   }
 
-  async #start(entry, record) {
+  async #start(entry, record, onLaunch = () => {}) {
     this.#closing.signal.throwIfAborted();
     const { manifest } = entry;
     const current = await this.patientStatus(entry);
@@ -221,6 +229,7 @@ export class Supervisor {
       delete prepared.env.AGENT_HUB_ORIGIN;
       if (this.hubOrigin) prepared.env.AGENT_HUB_ORIGIN = this.hubOrigin;
       this.#closing.signal.throwIfAborted();
+      onLaunch();
       await startContainer(entry, this.paths, prepared, this.execute, this.startTimeout);
     } else if (isForeground(entry)) {
       keeperFiles = keeperPaths(this.paths, manifest.id);
@@ -256,6 +265,7 @@ export class Supervisor {
         record.entry = entry;
         record.wanted = true;
         try {
+          onLaunch();
           keeper = await launchKeeper(keeperFiles, { ...prepared, secrets,
             identity: keeperIdentity(entry), logFile: capturedPath(this.paths, manifest.id),
           }, this.#closing.signal);
@@ -268,7 +278,7 @@ export class Supervisor {
       if (keeper.identity !== keeperIdentity(entry)) throw new Error('Another version of this app is still running.');
       this.#observeKeeper(entry, record, keeper);
     } else {
-      const result = await this.#run(entry, command, this.startTimeout, true);
+      const result = await this.#run(entry, command, this.startTimeout, true, onLaunch);
       if (result.code !== 0) throw this.#commandError(entry, 'start', result);
     }
 

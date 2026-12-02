@@ -6,7 +6,10 @@ import { join } from 'node:path';
 import { InstallService } from '../src/install/service.mjs';
 import { installDependencies } from '../src/install/npm.mjs';
 import { run } from '../src/exec.mjs';
+import { appSecrets, createKeychain } from '../src/secrets/keychain.mjs';
+import { createRedactor } from '../src/secrets/redact.mjs';
 import { StateStore } from '../src/state.mjs';
+import { Supervisor } from '../src/supervisor/index.mjs';
 import { SourceStore } from '../src/sources/index.mjs';
 import { releaseSignatureBytes, sha256 } from '../src/sources/signatures.mjs';
 import { fixtureManifest, emptyLock, json, tarFixture, tempHub } from './helpers/fixtures.mjs';
@@ -658,15 +661,101 @@ test('publisher pin blocks a rotated key until the user explicitly accepts a sig
 });
 
 test('a fresh install that never ran cleans up its folder even when the stop fails, so it can be installed again', async t => {
-  const { directory, service, supervisor, paths } = await setup(t);
+  const { directory, service, state, supervisor, paths } = await setup(t);
   const ref = await localApp(join(directory, 'fixture'));
+  const start = supervisor.start;
   supervisor.start = function (id) { this.calls.push(['start', id]); throw new Error('Set FIXTURE_TOKEN first.'); };
   supervisor.stop = function (id) { this.calls.push(['stop', id]); throw new Error('The app has no config yet.'); };
   const plan = await reviewed(service, ref);
   await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /FIXTURE_TOKEN/);
   await assert.rejects(stat(join(paths.apps, plan.manifest.id, plan.manifest.version)), { code: 'ENOENT' });
+  await assert.rejects(stat(join(paths.apps, plan.manifest.id, '.releases', plan.manifest.version + '.json')), { code: 'ENOENT' });
+  assert.deepEqual(state.read().apps, {});
+  supervisor.start = start;
   const again = await reviewed(service, ref);
-  assert.equal(again.manifest.version, plan.manifest.version);
+  assert.equal((await service.confirm(again.stagingId, CONFIRM)).version, plan.manifest.version);
+});
+
+test('a status command failure before launch rolls back the release without calling stop', async t => {
+  const { directory, init, paths, state } = await setup(t);
+  const ref = await localApp(join(directory, 'fixture'));
+  const calls = [];
+  const supervisor = new Supervisor({ paths, getEntry: id => state.read().apps[id], redactor: createRedactor(), keychain: {},
+    execute: async argv => {
+      calls.push(argv);
+      return { code: null, error: { code: 'ENOENT' }, stdout: '', stderr: '' };
+    } });
+  t.after(() => supervisor.close());
+  const service = new InstallService({ ...init, supervisor });
+  const plan = await reviewed(service, ref);
+  await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /Could not check whether Fixture is running/);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(state.read().apps, {});
+  await assert.rejects(stat(join(paths.apps, plan.manifest.id, plan.manifest.version)), { code: 'ENOENT' });
+  await assert.rejects(stat(join(paths.apps, plan.manifest.id, '.releases', plan.manifest.version + '.json')), { code: 'ENOENT' });
+});
+
+test('a failed start remains tracked when stop and status both fail, and a reviewed retry can recover it', async t => {
+  const { directory, init, paths, state, supervisor, service } = await setup(t);
+  const ref = await localApp(join(directory, 'fixture'));
+  const { start, stop, status } = supervisor;
+  supervisor.start = () => { throw new Error('Fixture start failed.'); };
+  supervisor.stop = () => { throw new Error('Fixture stop unavailable.'); };
+  supervisor.status = () => { throw new Error('Fixture status unavailable.'); };
+  const plan = await reviewed(service, ref);
+  await assert.rejects(service.confirm(plan.stagingId, CONFIRM), /Fixture start failed.*could not fully restore/);
+  const { id, version } = plan.manifest;
+  assert.equal(state.read().apps[id].version, version);
+  assert.ok(state.read().apps[id].failedInstall);
+  assert.ok((await stat(join(paths.apps, id, version))).isDirectory());
+  assert.ok((await stat(join(paths.apps, id, '.releases', version + '.json'))).isFile());
+
+  Object.assign(supervisor, { start, stop, status });
+  const restartedService = new InstallService(init);
+  const retry = await reviewed(restartedService, ref);
+  assert.equal((await restartedService.confirm(retry.stagingId, CONFIRM)).version, version);
+  assert.equal(state.read().apps[id].failedInstall, undefined);
+});
+
+for (const [failure, result] of [
+  ['missing secret-tool', { code: null, error: { code: 'ENOENT' } }],
+  ['missing D-Bus session', { code: 1, stderr: 'secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY' }],
+  ['missing Secret Service', { code: 1, stderr: 'secret-tool: The name org.freedesktop.secrets was not provided by any .service files' }],
+]) test('Linux install treats ' + failure + ' as unset only for optional secrets', async t => {
+  const { directory, init, paths, state, supervisor } = await setup(t);
+  let usable = false;
+  const keychain = createKeychain({ paths, platform: 'linux', execute: async ([cmd, action]) => {
+    assert.equal(cmd, 'secret-tool');
+    if (!usable) return { stdout: '', stderr: '', ...result };
+    assert.equal(action, 'lookup');
+    return { code: 0, stdout: Buffer.from('synthetic-test-secret').toString('base64') };
+  } });
+  assert.equal((await keychain.available()).available, false);
+  await keychain.remove('fixture-app', 'FIXTURE_TOKEN');
+  await assert.rejects(keychain.set('fixture-app', 'FIXTURE_TOKEN', 'synthetic-test-secret'), /keychain is unavailable/);
+  const start = supervisor.start;
+  supervisor.start = async function (id) {
+    const secrets = await appSecrets(state.read().apps[id].manifest, keychain);
+    assert.equal('FIXTURE_TOKEN' in secrets, usable);
+    return start.call(this, id);
+  };
+  const service = new InstallService({ ...init, keychain });
+  const app = join(directory, 'fixture');
+  const secret = { env: 'FIXTURE_TOKEN', label: 'Fixture token' };
+  const optional = await reviewed(service, await localApp(app, { secrets: [{ ...secret, required: false }] }));
+  await service.confirm(optional.stagingId, CONFIRM);
+  const required = await reviewed(service, await localApp(app, {
+    version: '1.1.0', secrets: [{ ...secret, required: true }],
+  }));
+  const before = supervisor.calls.length;
+  await assert.rejects(service.confirm(required.stagingId, CONFIRM), /Linux system keychain is unavailable/);
+  assert.equal(supervisor.calls.length, before);
+  assert.equal(state.read().apps['fixture-app'].version, optional.manifest.version);
+  assert.ok((await stat(required.stagingPath)).isDirectory());
+  await assert.rejects(stat(join(paths.apps, 'fixture-app', '1.1.0')), { code: 'ENOENT' });
+  await assert.rejects(stat(join(paths.apps, 'fixture-app', '.releases', '1.1.0.json')), { code: 'ENOENT' });
+  usable = true;
+  assert.equal((await service.confirm(required.stagingId, CONFIRM)).version, '1.1.0');
 });
 
 test('an update waits for an app that stops slowly, and restarts it when the stop never finishes', async t => {
