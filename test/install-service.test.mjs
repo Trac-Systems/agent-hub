@@ -551,9 +551,18 @@ test('upgrade keeps one previous release, rolls back a failed check and logs why
   const path = join(directory, 'fixture');
   const first = await reviewed(service, await localApp(path));
   const v1 = await service.confirm(first.stagingId, CONFIRM);
+  const agentLoop = {
+    schedule: { enabled: false, agent: 'claude', everyHours: 4, maxMinutes: 45, lastRun: null, nextRun: null },
+    history: [],
+  };
+  state.update(snapshot => {
+    snapshot.apps[v1.manifest.id].agentLoop = agentLoop;
+    return snapshot;
+  });
   const second = await reviewed(service, await localApp(path, { version: '1.1.0' }));
   const v2 = await service.confirm(second.stagingId, CONFIRM);
   assert.equal(v2.previous, v1.version);
+  assert.deepEqual(v2.agentLoop, agentLoop);
   assert.ok((await stat(v1.app)).isDirectory());
   const check = { label: 'Fixture readiness', argv: ['{node}', '{app}/index.mjs', '{app}/config.json'], expect: 'ready == true' };
   const third = await reviewed(service, await localApp(path, { version: '1.2.0', install: { checks: [check] } }));
@@ -580,6 +589,7 @@ test('upgrade keeps one previous release, rolls back a failed check and logs why
   assert.equal(rolledBack.previous, '1.2.0');
   assert.equal(rolledBack.hold, true);
   assert.deepEqual(rolledBack.skip, ['1.2.0']);
+  assert.deepEqual(rolledBack.agentLoop, agentLoop);
   await mkdir(rolledBack.data, { recursive: true });
   await service.uninstall(v3.manifest.id);
   assert.deepEqual(state.read().apps, {});
