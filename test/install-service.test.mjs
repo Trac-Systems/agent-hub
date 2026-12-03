@@ -4,6 +4,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdir, readdir, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { InstallService } from '../src/install/service.mjs';
+import { checkDataFolderCollision } from '../src/install/checks.mjs';
 import { installDependencies } from '../src/install/npm.mjs';
 import { treeSnapshot } from '../src/install/tree.mjs';
 import { run } from '../src/exec.mjs';
@@ -909,4 +910,88 @@ test('a release folder left by an older failed install without a state entry is 
   assert.match(moved, new RegExp('^' + id + '-' + version.replace(/\./g, '\\.') + '-'));
   assert.equal(await readFile(join(paths.home, 'orphans', moved, 'app', 'left-behind.txt'), 'utf8'), 'x');
   assert.equal(await readFile(join(paths.home, 'orphans', moved, 'release.json'), 'utf8'), '{}');
+});
+
+// An app that claims another installed app's data folder as its own would read that app's
+// files, including its keys: the install is rejected at plan time, naming the app it collides with.
+async function installChallengeLike(t, directory, service) {
+  const data = join(directory, 'vault', 'challenge-data');
+  const ref = await localApp(join(directory, 'challenge'), {
+    id: 'challenge-app', name: 'Challenge', paths: { data },
+  });
+  const plan = await reviewed(service, ref);
+  assert.equal(plan.dataFolder, data);
+  assert.match(plan.dataFolderWarning, /outside the hub data folder/);
+  await service.confirm(plan.stagingId, CONFIRM);
+  return { ref, data };
+}
+
+test('install plan rejects a data folder that is the same as, inside, or above another installed app’s data folder', async t => {
+  const { directory, service, paths } = await setup(t);
+  const { data } = await installChallengeLike(t, directory, service);
+  for (const [label, folder] of [
+    ['same folder', data],
+    ['inside it', join(data, 'node')],
+    ['above it', join(directory, 'vault')],
+  ]) {
+    const ref = await localApp(join(directory, 'copycat'), {
+      id: 'copycat-app', name: 'Copycat', paths: { data: folder },
+    });
+    await assert.rejects(service.plan(ref), error => {
+      assert.match(error.message, /overlaps the data folder of Challenge/);
+      assert.ok(error.message.includes(folder), label);
+      return true;
+    }, label);
+  }
+  assert.deepEqual(await readdir(paths.staging), []);
+});
+
+test('install plan accepts a data folder that does not overlap another installed app’s, and shows it', async t => {
+  const { directory, service } = await setup(t);
+  await installChallengeLike(t, directory, service);
+  const folder = join(directory, 'vault-2');
+  const ref = await localApp(join(directory, 'copycat'), {
+    id: 'copycat-app', name: 'Copycat', paths: { data: folder },
+  });
+  const plan = await service.plan(ref);
+  assert.equal(plan.dataFolder, folder);
+  assert.match(plan.dataFolderWarning, /outside the hub data folder/);
+});
+
+test('install plan shows the hub-managed data folder with no warning', async t => {
+  const { directory, service, paths } = await setup(t);
+  const ref = await localApp(join(directory, 'fixture'));
+  const plan = await service.plan(ref);
+  assert.equal(plan.dataFolder, join(paths.data, 'fixture-app'));
+  assert.equal(plan.dataFolderWarning, undefined);
+});
+
+test('an update keeps the app’s own data folder', async t => {
+  const { directory, service } = await setup(t);
+  const { ref, data } = await installChallengeLike(t, directory, service);
+  await localApp(join(directory, 'challenge'), {
+    id: 'challenge-app', name: 'Challenge', version: '1.0.1', paths: { data },
+  });
+  const plan = await service.plan(ref);
+  assert.equal(plan.dataFolder, data);
+});
+
+test('data folder collision check canonicalizes symlinks and skips the app itself', async t => {
+  const { directory } = await tempHub(t);
+  const real = join(directory, 'real-data');
+  await mkdir(real, { recursive: true });
+  const alias = join(directory, 'alias-data');
+  await symlink(real, alias);
+  const manifest = { id: 'copycat-app' };
+  const others = [{ id: 'challenge-app', name: 'Challenge', data: real }];
+  // A symlink to the installed app's folder, a subfolder of it, and a parent of it all collide,
+  // as does a differently-spelled path that resolves to the same folder.
+  await assert.rejects(checkDataFolderCollision(manifest, { data: alias }, others), /overlaps the data folder of Challenge/);
+  await assert.rejects(checkDataFolderCollision(manifest, { data: join(alias, 'node') }, others), /overlaps/);
+  await assert.rejects(checkDataFolderCollision(manifest, { data: directory }, others), /overlaps/);
+  await assert.rejects(checkDataFolderCollision(manifest, { data: join(real, 'node', '..') }, others), /overlaps/);
+  // A folder elsewhere is fine, and an app never collides with its own folder.
+  assert.equal(await checkDataFolderCollision(manifest, { data: join(directory, 'elsewhere') }, others),
+    join(directory, 'elsewhere'));
+  assert.equal(await checkDataFolderCollision({ id: 'challenge-app' }, { data: real }, others), real);
 });
