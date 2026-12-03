@@ -9,6 +9,7 @@ import { Panels } from './panels.js';
 import { fmtNum } from '../lib/format.js';
 import { acceptHeight } from '../lib/embed.js';
 import { KeysHint } from './keys.js';
+import { LoopCard } from './loop.js';
 
 // An app with its own dashboard opens on it. Then the overview, the app's own tabs (declared in its manifest) and the
 // hub's tabs.
@@ -131,6 +132,7 @@ function Overview({ h, d, approvals }) {
       <p>${h.phase === 'Starting' ? 'Starting…' : 'Start it to see live numbers. Your agent can use its tools while it runs.'}</p>
       ${d.secrets?.some((s) => !s.set) && html`<p class="faint" style="font-size:12.5px">${d.secrets.filter((s) => !s.set).map((s) => s.label).join(', ')} not set. <a class="link" href=${hrefFor.app(h.id, 'settings')}>Settings</a></p>`}
     </div></div>
+    <${LoopCard} h=${h} />
     <${KeysHint} appId=${h.id} />`;
   }
   const strips = (h.attention || []).filter((a) => a.kind !== 'money' && a.tab);
@@ -149,6 +151,7 @@ function Overview({ h, d, approvals }) {
     </div>`)}
     ${d.panels?.some(onOverview) ? html`<${Panels} panels=${d.panels.filter(onOverview)} appSummary=${h} />`
       : html`<div class="card"><div class="stopped"><p>${h.name} has no panels yet. Its own dashboard and logs are in the tabs above.</p></div></div>`}
+    <${LoopCard} h=${h} />
     <${KeysHint} appId=${h.id} />`;
 }
 

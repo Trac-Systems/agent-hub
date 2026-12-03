@@ -1107,3 +1107,13 @@ table.kprev tr.kp-same td.mono span:last-child { color: var(--muted); }
 }
 /* room under the last card so the indicator never hides it */
 body:has(.dock) .view:not(.fill) { padding-bottom: 96px; }
+
+/* Agent loop card (components/loop.js) */
+.loop-opts { grid-template-columns: minmax(0, 1fr) auto; }
+.loop-fields { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+.loop-field { display: inline-flex; align-items: center; gap: 8px; color: var(--faint); font-size: 12.5px; }
+.loop-field .select { width: auto; height: 32px; color: var(--ink); }
+.loop .chip .dot { margin-right: 2px; }
+.loop-log { border-top: 1px solid var(--line-soft); max-height: 40vh; }
+.loop-log .logline { grid-template-columns: minmax(0, 1fr); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .loop-opts { grid-template-columns: minmax(0, 1fr); } .loop-opts .ctl { justify-content: flex-start; } }

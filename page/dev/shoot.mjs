@@ -135,6 +135,9 @@ const keysShots = [
   { name: '44-keys-home-hint', url: '#/', height: 1200 },
   { name: '44b-keys-home-hint-390', url: '#/', width: 390, height: 2400 },
   { name: '44c-keys-gator-overview-hint', url: '#/app/intercom-gator', height: 1300 },
+  { name: '45-loop-gator-overview', url: '#/app/intercom-gator/overview', height: 1500 },
+  { name: '45b-loop-reset-stopped', url: '#/app/reset/overview', height: 900 },
+  { name: '45c-loop-gator-narrow', url: '#/app/intercom-gator/overview', width: 390, height: 1900 },
   { name: '44d-keys-gator-settings', url: '#/app/intercom-gator/settings' },
   { name: '44e-keys-reset-settings-undeclared', url: '#/app/reset/settings' },
 ].map((s) => ({ ...s, base: K, before: resetKeys }));

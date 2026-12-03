@@ -40,6 +40,16 @@ const db = makeFixtures(Date.now(), { fresh: FRESH });
 const keys = makeKeys({ fresh: FRESH });
 const AGENTS = db.agents.length ? db.agents : [{ name: 'Claude Code', kind: 'terminal', tools: 31, connectedAt: new Date().toISOString() }];
 const clients = new Set();
+const loopStart = Date.now() - 3 * 3600_000;
+const loops = FRESH ? {} : {
+  'intercom-gator': {
+    schedule: { enabled: true, agent: 'claude', everyHours: 4, maxMinutes: 45, lastRun: new Date(loopStart).toISOString(), nextRun: new Date(loopStart + 4 * 3600_000).toISOString() },
+    running: null,
+    runs: [{ startedAt: new Date(loopStart).toISOString(), endedAt: new Date(loopStart + 38 * 60_000).toISOString(), exitCode: 0, reason: 'completed', agent: 'claude' }],
+    log: 'Read 12 notes and 31 earlier results.\nChecked price agreement on 3 thin markets: all within 0.4%.\nSaved note: thin markets agree; next look at stablecoin pegs during spikes.\n',
+  },
+  reset: { schedule: null, running: null, runs: [], log: '' },
+};
 // How the simulated agent gets page requests (POST /api/dev/delivery, page/API.md "Inbox"):
 //   auto   it reads each request about a step after it is queued (as if the user told it, or it was woken)
 //   manual it waits until told: POST /api/dev/delivery { take: true } (the request stays `queued`)
@@ -203,6 +213,38 @@ async function api(req, res, url) {
   if (p === '/api/icons' && method === 'GET') {
     const icon = async (f) => 'data:image/svg+xml;base64,' + (await readFile(path.join(HERE_ICONS, f))).toString('base64');
     return json(res, 200, { 'intercom-gator': await icon('gator.svg'), social: await icon('rocket.svg') });
+  }
+
+  // Agent loops (page/API.md "Agent loops"): Gator has one set up with a finished run, RESET offers one, the rest do not.
+  if ((r = m(/^\/api\/app\/([\w-]+)\/(prompts|loop(?:\/(?:run|stop|history))?)$/))) {
+    const [, id, action] = r;
+    if (!findApp(id)) return json(res, 404, { error: 'This app is not installed.' });
+    const loop = loops[id];
+    const view = () => ({ id, available: Boolean(loop), schedule: loop?.schedule ?? null, running: loop?.running ?? null });
+    if (action === 'prompts') return json(res, 200, { start: loop ? { name: id.split('-').pop() + '_start', text: `Run ${id} continuously: read your notes, pick the least covered area, test one idea, save a note, repeat.` } : null });
+    if (!loop && !(action === 'loop' && method === 'GET')) return json(res, 409, { error: 'This app does not offer a start prompt.' });
+    if (action === 'loop' && method === 'GET') return json(res, 200, view());
+    if (action === 'loop/history') return json(res, 200, { id, runs: loop.runs, log: loop.log });
+    if (action === 'loop' && method === 'POST') {
+      const patch = await readBody(req);
+      const cur = loop.schedule ?? { enabled: true, agent: 'claude', everyHours: 4, maxMinutes: 45, lastRun: null, nextRun: null };
+      const next = { ...cur, ...patch };
+      if (next.maxMinutes > next.everyHours * 60 - 10) return json(res, 400, { error: 'Choose a run limit at least 10 minutes shorter than the interval.' });
+      next.nextRun = next.enabled ? (cur.enabled && cur.everyHours === next.everyHours && cur.nextRun ? cur.nextRun : new Date(Date.now() + next.everyHours * 3600_000).toISOString()) : null;
+      loop.schedule = next;
+    } else if (action === 'loop/run' && method === 'POST') {
+      if (loop.running) return json(res, 409, { error: 'An agent loop run is already active for this app.' });
+      loop.running = { startedAt: new Date().toISOString(), agent: loop.schedule.agent };
+    } else if (action === 'loop/stop' && method === 'POST') {
+      if (loop.running) {
+        loop.runs.unshift({ startedAt: loop.running.startedAt, endedAt: new Date().toISOString(), exitCode: null, reason: 'stopped', agent: loop.running.agent });
+        loop.running = null;
+      }
+      emit('loop', { id });
+      return json(res, 200, { id, stopped: true });
+    }
+    emit('loop', { id });
+    return json(res, 200, view());
   }
 
   if ((r = m(/^\/api\/app\/([\w-]+)$/)) && method === 'GET') {

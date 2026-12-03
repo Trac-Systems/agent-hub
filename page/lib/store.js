@@ -17,6 +17,7 @@ let state = {
   handoff: null, // { line, id }: the "no agent connected" sheet with the line to paste
   activityTick: 0,
   detailTick: 0, // bumped after a panel action so the open app reloads at once
+  loopTick: 0, // bumped on every agent loop change (SSE `loop`)
   route: { name: 'home', params: {}, query: {} },
   overlay: null, // { type: 'install'|'update'|'source', id } | { type: 'palette' }
   toasts: [],

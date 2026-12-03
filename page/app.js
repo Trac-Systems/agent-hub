@@ -114,6 +114,7 @@ async function boot() {
     update: () => refreshUpdates(),
     approval: () => refreshApprovals(),
     keys: () => refreshKeys(),
+    loop: () => setState((st) => ({ loopTick: st.loopTick + 1 })),
   }, (ok) => {
     setState({ online: ok });
     if (ok) { refreshUpdates(); refreshApprovals(); refreshKeys(); }
