@@ -46,7 +46,12 @@ if (options.inspect) {
       await assert.rejects(client.callTool({ name }), /Unknown tool|Only this app/);
     }
     assert.deepEqual((await client.listPrompts()).prompts, []);
-    assert.deepEqual((await client.listResources()).resources, []);
+    // Only this app's own manual is readable.
+    const own = 'agent-hub://' + id + '/skill';
+    const { resources } = await client.listResources();
+    assert.deepEqual(resources.map(resource => resource.uri), [own]);
+    assert.ok((await client.readResource({ uri: own })).contents[0].text.length > 0);
+    await assert.rejects(client.readResource({ uri: 'agent-hub://' + options.otherTool.split('_')[0] + '/skill' }), /Only this app/);
     writeFileSync('fixture-scoped', 'ok');
   } finally { await client.close(); }
 }

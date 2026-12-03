@@ -45,7 +45,7 @@ function toolPrefix(manifest) {
   return manifest.toolPrefix ?? manifest.id.replaceAll('-', '');
 }
 
-function skillUri(id) {
+export function skillUri(id) {
   return 'agent-hub://' + id + '/skill';
 }
 

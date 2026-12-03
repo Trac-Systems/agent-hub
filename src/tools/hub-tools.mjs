@@ -30,7 +30,7 @@ const tools = [
     id, autostart: bool, moneyApproval: choice('agent', 'ask'),
   }, ['id']],
   ['agent_loop', 'List apps with an agent loop, read an app’s settings, or change them after the user explicitly agrees.', {
-    id, enabled: bool, agent: choice(...loopAgents), everyHours: choice(...loopIntervals), maxMinutes: integer(10, 120),
+    id, enabled: bool, agent: choice(...loopAgents), everyHours: { type: 'integer', enum: loopIntervals }, maxMinutes: integer(10, 120),
     userConfirmed: { ...bool, description: 'Set to true only after the user explicitly agrees to these agent loop settings.' },
   }],
   ['search', 'Search the configured sources for apps. Leave the query empty to list every app.', {

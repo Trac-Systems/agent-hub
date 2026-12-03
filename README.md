@@ -113,7 +113,7 @@ Use `agent-hub loop <app-id> --agent claude --every 4h --minutes 45` to opt in,
 `agent-hub loop <app-id> run` to run now, and `agent-hub loop <app-id> off` to turn off future runs.
 The `hub_agent_loop` MCP tool can read schedules or change one after the user explicitly agrees.
 
-An agent loop runs while AgentHub is running. It gets a fresh session with this app's MCP tools, a private
+An agent loop runs while AgentHub is running. It gets a fresh session with this app's MCP tools and manual, a private
 working folder and a limited environment. The app can write to its own data through its tools. If a money
 tool requires owner approval, an agent loop cannot approve it. AgentHub keeps the last 50 run records and
 up to 1 MiB of recent output per app. See the [local API](page/API.md#agent-loops) for details.

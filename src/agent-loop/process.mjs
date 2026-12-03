@@ -10,7 +10,8 @@ const guard = fileURLToPath(new URL('./process-guard.mjs', import.meta.url));
 export function agentCommand(agent, { prompt, prefix, server, configFile }) {
   if (agent === 'claude') return [
     'claude', '-p', '--mcp-config', configFile, '--strict-mcp-config',
-    '--allowedTools', 'mcp__agent-hub__' + prefix + '_*', '--tools', '',
+    // Only the read-only MCP resource tools, so the agent can read the app's manual; no shell, files or web.
+    '--allowedTools', 'mcp__agent-hub__' + prefix + '_*', '--tools', 'ListMcpResourcesTool,ReadMcpResourceTool',
     '--setting-sources', '', '--disable-slash-commands', '--no-chrome', '--no-session-persistence',
     '--output-format', 'text', '--', prompt,
   ];

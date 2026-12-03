@@ -7,7 +7,7 @@ import { ensureHome, hubPaths } from '../paths.mjs';
 import { createActivity } from '../activity.mjs';
 import { createKeychain, missingSecrets } from '../secrets/keychain.mjs';
 import { createRedactor } from '../secrets/redact.mjs';
-import { Gateway, prefixedName } from '../gateway/index.mjs';
+import { Gateway, prefixedName, skillUri } from '../gateway/index.mjs';
 import { Supervisor } from '../supervisor/index.mjs';
 import { createHubTools, hubPromptNames, hubToolNames } from '../tools/hub-tools.mjs';
 import { acquirePid, clearStaleSocket } from './instance.mjs';
@@ -278,7 +278,12 @@ export async function startDaemon({
           }
           return runAppWork(getEntry(appId), () => gateway.callTool(params, { ...context, appId }));
         case 'prompts/list': return { prompts: [] };
-        case 'resources/list': return { resources: [] };
+        // The app's own manual (SKILL.md) only: start prompts point the agent to it for formats and rules.
+        case 'resources/list':
+          return { resources: (await gateway.list('resources', { appId })).filter(({ uri }) => uri === skillUri(appId)) };
+        case 'resources/read':
+          if (params?.uri !== skillUri(appId)) throw new RpcError(-32602, 'Only this app’s manual is available during an agent loop.');
+          return gateway.readResource(params, context);
         case 'resources/templates/list': return { resourceTemplates: [] };
         default: throw new RpcError(-32601, 'Only this app’s tools are available during an agent loop.');
       }

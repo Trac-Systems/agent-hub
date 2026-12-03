@@ -252,6 +252,10 @@ test('page API, CLI and MCP share agent loop settings and launch with an app-onl
   assert.equal((await tool({ id: 'weather', userConfirmed: true, everyHours: 3 })).isError, true);
   const changed = await tool({ id: 'weather', userConfirmed: true, maxMinutes: 10 });
   assert.equal(changed.structuredContent.schedule.maxMinutes, 10);
+  const every = await tool({ id: 'weather', userConfirmed: true, everyHours: 8 });
+  assert.equal(every.isError, undefined, every.content?.[0]?.text);
+  assert.equal(every.structuredContent.schedule.everyHours, 8);
+  await tool({ id: 'weather', userConfirmed: true, everyHours: 4 });
 
   await fixture.options('weather', { inspect: true, ownTool: 'weather_work', otherTool: 'calendar_work', wait: true });
   const started = await localCli('weather', 'run');
