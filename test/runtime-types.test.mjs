@@ -427,6 +427,9 @@ test('container install reports absent source locks and rejects extra image volu
     await assert.rejects(confirmRuntime(service, plan), message);
     assert.deepEqual(state.read().apps, {});
     assert.equal(fake.calls.includes('container start'), false);
+    assert.deepEqual(await readdir(paths.apps), []);
+    assert.deepEqual(await readdir(paths.staging), [plan.stagingId]);
+    await service.discardStaging(plan.stagingId);
     assert.deepEqual(await readdir(paths.staging), []);
   });
 });

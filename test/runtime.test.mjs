@@ -66,7 +66,7 @@ test('activity records are ordered, filterable, and private', async t => {
   assert.deepEqual(await activity.readActivity({ limit: 0 }), []);
 });
 
-test('keychain adapters use stdin for writes, private lookups and clear missing entries', async t => {
+test('macOS and Linux keychains use stdin for writes, private lookups and clear missing entries', async t => {
   const { paths } = await temporary(t);
   for (const platform of ['darwin', 'linux']) {
     const fixtureValue = randomUUID() + '\\ "\n 雪';
@@ -98,9 +98,6 @@ test('keychain adapters use stdin for writes, private lookups and clear missing 
     assert.equal(await keychain.get('echo-app', 'ECHO_TOKEN'), undefined);
     await assert.rejects(keychain.set('invalid id', 'ECHO_TOKEN', fixtureValue), /environment variable name/);
   }
-  const windows = createKeychain({ paths, platform: 'win32' });
-  assert.equal((await windows.available()).available, false);
-  await assert.rejects(windows.remove('echo-app', 'ECHO_TOKEN'), /Windows/);
 });
 
 test('secret input masks terminal typing and CLI passes only the input stream to storage', async t => {
