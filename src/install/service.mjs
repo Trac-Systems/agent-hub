@@ -125,6 +125,19 @@ export class InstallService {
     return { state, active: get(state.apps, id) };
   }
 
+  // An app's data folder must not be, contain or sit inside another installed app's data folder: its key files and
+  // commands would reach that app's wallet (issue #12). Compared as written and after resolving symlinks.
+  async #refuseSharedData(id, data, state) {
+    const canonical = await canonicalPath(data);
+    for (const [other, entry] of Object.entries(state.apps)) {
+      if (other === id || !entry?.data) continue;
+      if (overlaps(resolve(data), resolve(entry.data)) || overlaps(canonical, await canonicalPath(entry.data))) {
+        throw new Error(`This app's data folder (${data}) overlaps the data folder of the installed app ${other}. ` +
+          'An app may not use another app\'s data folder.');
+      }
+    }
+  }
+
   async #protectData(directory, extraData = []) {
     const target = await canonicalPath(directory);
     const entries = Object.values((await this.state.read()).apps);
@@ -269,7 +282,7 @@ export class InstallService {
     const type = manifest.runtime?.type ?? 'node';
     const asset = type === 'binary' ? binaryAsset(manifest) : undefined;
     const node = selectNode(manifest, { path: this.node, version: this.nodeVersion });
-    const { active } = hub ? {} : await this.#active(manifest.id);
+    const { active, state: installedState } = hub ? {} : await this.#active(manifest.id);
     const retry = active?.failedInstall && manifest.version === active.version;
     if (active && !retry && compareVersions(manifest.version, active.version) <= 0) {
       throw new Error('This release is already installed or older than the active version. Use rollback to switch back.');
@@ -284,7 +297,8 @@ export class InstallService {
     try {
       const staged = await stageRelease(release, join(root, 'release'), { fetch: this.fetch, archiveLimits: this.archiveLimits });
       // Check paths while the release is still data. No commands from the manifest run during planning.
-      if (!hub) releaseVars(manifest, { app: staged.dir, paths: this.paths, node, data: active?.data });
+      const plannedVars = hub ? null : releaseVars(manifest, { app: staged.dir, paths: this.paths, node, data: active?.data });
+      if (!hub) await this.#refuseSharedData(manifest.id, plannedVars.data, installedState);
       const npmCache = join(root, 'npm-cache');
       const gitDependencies = [];
       const runtimeTools = { execute: this.execute, findTool: this.toolFinder, pythonCandidates: this.availablePython };
@@ -323,6 +337,7 @@ export class InstallService {
         ...(hub ? { kind: 'hub', verified: true, message: 'Verified the signed AgentHub release. Ask the user to confirm the update.' }
           : { reviewChecklist: [CHECKLIST[0], ...runtimeReview[type], ...CHECKLIST.slice(1)] }),
         permissions: manifest.permissions ?? {}, publisherKeyChanged, gitDependencies,
+        ...(plannedVars && { dataFolder: plannedVars.data }),
         ...(runtimeNotes.length && { runtimeNotes }),
         ...setupView(manifest),
       };
@@ -507,6 +522,7 @@ export class InstallService {
     if (data !== join(home, 'data', id) && overlaps(home, data)) {
       throw new Error('Choose a data folder outside the hub’s private files.');
     }
+    await this.#refuseSharedData(id, vars.data, await this.state.read());
     const archives = !active ? await archiveEntries(this.paths).catch(() => []) : [];
     const archivedData = archives.filter(entry => entry.appId === id && !entry.keyArchive).map(entry => entry.path);
     let release = {

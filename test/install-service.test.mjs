@@ -910,3 +910,29 @@ test('a release folder left by an older failed install without a state entry is 
   assert.equal(await readFile(join(paths.home, 'orphans', moved, 'app', 'left-behind.txt'), 'utf8'), 'x');
   assert.equal(await readFile(join(paths.home, 'orphans', moved, 'release.json'), 'utf8'), '{}');
 });
+
+test('an app cannot use, contain or sit inside another installed app\'s data folder (issue #12)', async t => {
+  const { directory, service } = await setup(t);
+  const victimData = join(directory, 'apps-data', 'wallet-app');
+  await mkdir(join(victimData, 'node'), { recursive: true });
+  await writeFile(join(victimData, 'node', 'keypair.json'), 'fixture key');
+  await service.confirm((await reviewed(service, await localApp(join(directory, 'victim'), { id: 'wallet-app' }))).stagingId,
+    { ...CONFIRM, data: victimData });
+  for (const [name, data] of [['same', victimData], ['inside', join(victimData, 'node')], ['parent', join(directory, 'apps-data')]]) {
+    const ref = await localApp(join(directory, 'other-' + name), { id: 'other-' + name, paths: { data } });
+    await assert.rejects(service.plan(ref), /overlaps the data folder of the installed app wallet-app/, name);
+  }
+  // Through a symlink as well.
+  const link = join(directory, 'link-to-wallet');
+  await symlink(victimData, link, 'dir');
+  await assert.rejects(service.plan(await localApp(join(directory, 'other-link'), { id: 'other-link', paths: { data: link } })),
+    /overlaps the data folder/);
+  // A separate folder is fine, and the plan names the resolved data folder for the reviewer.
+  const own = join(directory, 'own-data');
+  const plan = await service.plan(await localApp(join(directory, 'other-own'), { id: 'other-own', paths: { data: own } }));
+  assert.equal(plan.dataFolder, own);
+  // A chosen folder at install time is checked too.
+  const chosen = await reviewed(service, await localApp(join(directory, 'other-chosen'), { id: 'other-chosen' }));
+  await assert.rejects(service.confirm(chosen.stagingId, { ...CONFIRM, data: join(victimData, 'node') }), /overlaps the data folder/);
+  assert.equal(await readFile(join(victimData, 'node', 'keypair.json'), 'utf8'), 'fixture key');
+});
