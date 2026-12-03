@@ -1,8 +1,9 @@
+import { parseArgs } from 'node:util';
 import { version } from './version.mjs';
 import { connectionCommand } from './connector/connect.mjs';
 import { startConnector } from './connector/mcp.mjs';
 import { startDaemon } from './daemon/index.mjs';
-import { daemonStatus, ensureDaemon, stopDaemon } from './daemon/control.mjs';
+import { daemonRequest, daemonStatus, ensureDaemon, stopDaemon } from './daemon/control.mjs';
 import { probeSocket } from './daemon/instance.mjs';
 import { selfTest } from './updates/self-test.mjs';
 import { satisfiesNodeRange } from './manifest/node-range.mjs';
@@ -16,14 +17,37 @@ function declaredSecrets(paths, id) {
   try { return readState(paths).apps[id]?.manifest.secrets?.map(secret => secret.env); } catch { return undefined; }
 }
 
-const usage = 'Use agent-hub start, stop [--all], status, open [--print], mcp, connect <claude|codex|desktop>, secret set <id> <ENV>, secret remove <id> <ENV>, doctor, version, or --self-test.\nagent-hub stop stops only AgentHub. Pass --all to stop the apps too.';
+const usage = 'Use agent-hub start, stop [--all], status, open [--print], mcp, connect <claude|codex|desktop>, secret set <id> <ENV>, secret remove <id> <ENV>, doctor, version, or --self-test. See agent-hub loop --help for agent loops.\nagent-hub stop stops only AgentHub. Pass --all to stop the apps too.';
+
+const loopUsage = `Use agent-hub loop to list apps that offer a start prompt.
+Use agent-hub loop <app-id> to show its settings, or add off or run.
+To enable it, use agent-hub loop <app-id> --agent claude|codex --every 4h [--minutes 45].`;
+
+function loopCommand(args) {
+  const [id, ...options] = args;
+  if (id === undefined) return ['list', {}];
+  if (!/^[a-z0-9-]{2,40}$/.test(id)) throw new Error(loopUsage);
+  if (!options.length) return ['get', { id }];
+  if (options.length === 1 && options[0] === 'off') return ['set', { id, schedule: { enabled: false } }];
+  if (options.length === 1 && options[0] === 'run') return ['run', { id }];
+  let parsed;
+  try {
+    parsed = parseArgs({ args: options, options: {
+      agent: { type: 'string' }, every: { type: 'string' }, minutes: { type: 'string' },
+    } }).values;
+  } catch { throw new Error(loopUsage); }
+  if (!parsed.agent || !/^\d+h$/.test(parsed.every ?? '') ||
+      (parsed.minutes !== undefined && !/^\d+$/.test(parsed.minutes))) throw new Error(loopUsage);
+  return ['set', { id, schedule: { enabled: true, agent: parsed.agent, everyHours: Number(parsed.every.slice(0, -1)),
+    ...(parsed.minutes !== undefined && { maxMinutes: Number(parsed.minutes) }) } }];
+}
 
 export async function cli(argv = process.argv.slice(2), {
   paths = hubPaths(), input = process.stdin, output = process.stdout, errorOutput = process.stderr,
   keychain = createKeychain({ paths }),
 } = {}) {
   const [command, ...args] = argv;
-  if (!['secret', 'open', 'connect', 'stop'].includes(command) && args.length) throw new Error(usage);
+  if (!['secret', 'open', 'connect', 'stop', 'loop'].includes(command) && args.length) throw new Error(usage);
   const write = value => output.write(value + '\n');
   switch (command) {
     case 'start': {
@@ -35,6 +59,15 @@ export async function cli(argv = process.argv.slice(2), {
       if (args.length && (args.length !== 1 || args[0] !== '--all')) throw new Error(usage);
       write(await stopDaemon(paths, { all: args.length > 0 }) ? 'AgentHub stopped.' : 'AgentHub is not running.');
       return;
+    case 'loop': {
+      if (args.length === 1 && ['--help', '-h'].includes(args[0])) { write(loopUsage); return; }
+      const [action, params] = loopCommand(args);
+      await ensureDaemon(paths);
+      const result = await daemonRequest(paths, 'agent-loop/' + action, params);
+      if (result === undefined) throw new Error('AgentHub is not running.');
+      write(JSON.stringify(result, null, 2));
+      return;
+    }
     case 'status':
       write(JSON.stringify(await daemonStatus(paths), null, 2));
       return;

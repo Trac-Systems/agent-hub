@@ -15,6 +15,7 @@ import { ensureDaemon } from '../daemon/control.mjs';
 import { connectSocket } from '../daemon/instance.mjs';
 import { RpcDisconnected, RpcPeer } from '../daemon/rpc.mjs';
 import { withOptionalDeadline } from '../gateway/sdk.mjs';
+import { loopTokenVariable } from '../agent-loop/process.mjs';
 
 class Connector extends withOptionalDeadline(Server) {
   constructor(...args) {
@@ -44,11 +45,12 @@ function supportsInboxPush(server) {
 }
 
 export async function startConnector({
-  paths = hubPaths(), transport = new StdioServerTransport(),
+  paths = hubPaths(), transport = new StdioServerTransport(), loopToken = process.env[loopTokenVariable],
 } = {}) {
-  await ensureDaemon(paths);
+  const scoped = loopToken !== undefined;
+  if (!scoped) await ensureDaemon(paths);
   const server = new Connector({ name: 'agent-hub', version }, {
-    instructions,
+    instructions: scoped ? 'Follow the app’s start prompt using its tools.' : instructions,
     capabilities: {
       experimental: { [CLAUDE_CHANNEL]: {} },
       tools: { listChanged: true }, prompts: { listChanged: true }, resources: { listChanged: true },
@@ -95,8 +97,10 @@ export async function startConnector({
       try {
         connection = new RpcPeer(await connectSocket(paths.socket), handleDaemonRequest);
         await connection.request('hello', {
-          agent: server.getClientVersion(), pid: process.pid, elicitation: supportsForm(server.getClientCapabilities()),
-          canReceiveInboxPush: supportsInboxPush(server),
+          agent: server.getClientVersion(), pid: process.pid,
+          ...(scoped ? { role: 'agent-loop', loopToken } : {
+            elicitation: supportsForm(server.getClientCapabilities()), canReceiveInboxPush: supportsInboxPush(server),
+          }),
         }, { signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]) });
         signal.throwIfAborted();
         peer = connection;
@@ -129,8 +133,9 @@ export async function startConnector({
           if (refreshAgain && peer === connection) void refresh(tools);
         });
         return connection;
-      } catch {
+      } catch (error) {
         connection?.close();
+        if (scoped) throw error;
         await delay(backoff, undefined, { signal });
       }
     }

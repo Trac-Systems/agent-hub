@@ -4,6 +4,7 @@ import { reviewPrompt } from '../instructions.mjs';
 import { markUserStopped } from '../state.mjs';
 import { scanSummaryText } from '../security/report.mjs';
 import { KeysError } from '../keys/error.mjs';
+import { loopAgents, loopIntervals } from '../agent-loop/index.mjs';
 
 const string = { type: 'string', minLength: 1 };
 const bool = { type: 'boolean' };
@@ -28,6 +29,10 @@ const tools = [
   ['settings', 'Read or change an app’s autostart and money approval settings.', {
     id, autostart: bool, moneyApproval: choice('agent', 'ask'),
   }, ['id']],
+  ['agent_loop', 'List apps with an agent loop, read an app’s settings, or change them after the user explicitly agrees.', {
+    id, enabled: bool, agent: choice(...loopAgents), everyHours: choice(...loopIntervals), maxMinutes: integer(10, 120),
+    userConfirmed: { ...bool, description: 'Set to true only after the user explicitly agrees to these agent loop settings.' },
+  }],
   ['search', 'Search the configured sources for apps. Leave the query empty to list every app.', {
     query: { type: 'string', description: 'Words to match in the id, name or description. Empty lists all.' },
   }],
@@ -92,7 +97,7 @@ function failure(error) {
 export function createHubTools({
   supervisor, gateway, activity, state, install, agents, readInbox, onChange, runMutation = run => run(),
   takeInbox = readInbox, acknowledgeInbox = () => {}, pageInstalls, hubUpdateStatus = () => undefined,
-  keys, keyRequests, onKeysChange = () => {}, runAppWork = (_entry, run) => run(),
+  keys, keyRequests, agentLoops, onKeysChange = () => {}, runAppWork = (_entry, run) => run(),
 }) {
   const service = async () => {
     const instance = await install();
@@ -172,6 +177,12 @@ export function createHubTools({
         await onChange();
       }
       return { id, ...settings };
+    },
+    hub_agent_loop: ({ id, userConfirmed, ...schedule }) => {
+      if (!Object.keys(schedule).length) return id ? agentLoops.get(id) : agentLoops.list();
+      if (userConfirmed !== true) throw new Error('The user must explicitly confirm changes to the agent loop.');
+      if (!id) throw new Error('Enter the app ID for the agent loop.');
+      return agentLoops.set(id, schedule);
     },
     hub_search: async ({ query = '' }) => (await service()).search(query),
     hub_install_plan: ({ ref }) => plan(() => service().then(installer => installer.plan(ref)), { ref }),

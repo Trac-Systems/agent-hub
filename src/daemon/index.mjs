@@ -28,12 +28,13 @@ import { activityView } from '../page/views.mjs';
 import { HubUpdater, launchHandoff } from '../updates/hub.mjs';
 import { pendingHandoff } from '../updates/hub-launch.mjs';
 import { createInstallCounter } from '../counter.mjs';
+import { createAgentLoops } from '../agent-loop/index.mjs';
 
 const ELICITATION = 'elicitation/create';
 
 export async function startDaemon({
   paths = hubPaths(), keychain = createKeychain({ paths }), installFactory = loadInstall,
-  supervisorOptions = {}, pageOptions = {}, handoffId, counterOptions = {},
+  supervisorOptions = {}, pageOptions = {}, handoffId, counterOptions = {}, loopOptions = {},
 } = {}) {
   ensureHome(paths);
   const release = acquirePid(paths);
@@ -46,7 +47,7 @@ export async function startDaemon({
   }
 
   let server, gateway, supervisor, watcher, install, updateSchedule, stagingPrune, closing, starting;
-  let page, events, approvals, keys, hubUpdater, handoff, ready, counter, pagePublished = false;
+  let page, events, approvals, keys, hubUpdater, handoff, ready, counter, agentLoops, pagePublished = false;
   const peers = new Set();
   const agents = new Map();
   const mutations = new Set();
@@ -67,6 +68,7 @@ export async function startDaemon({
       hubUpdater?.close();
       approvals?.close();
       events?.close();
+      const loopsClosed = agentLoops?.close();
       const pageClosed = page?.close();
       const closed = new Promise(resolve => server ? server.close(resolve) : resolve());
       for (const peer of peers) peer.close();
@@ -74,7 +76,7 @@ export async function startDaemon({
         await Promise.allSettled([...mutations]);
         keys?.close();
         const results = await Promise.allSettled([
-          gateway?.close(), supervisor?.close(), starting, Promise.resolve().then(() => install?.close?.()),
+          loopsClosed, gateway?.close(), supervisor?.close(), starting, Promise.resolve().then(() => install?.close?.()),
         ]);
         for (const result of results) if (result.status === 'rejected') log(result.reason.message);
         await Promise.all([closed, pageClosed]);
@@ -170,6 +172,10 @@ export async function startDaemon({
     gateway = new Gateway({
       keychain, redactor, activity, version, log, reservedTools: hubToolNames, reservedPrompts: hubPromptNames,
     });
+    agentLoops = createAgentLoops({
+      paths, state, gateway, redactor, log, changed: id => emit('loop', { id }), runAppWork,
+      canStart: id => !closing && !mutations.size && !keyMaintenance.has(id), ...loopOptions,
+    });
     hubUpdater = new HubUpdater({
       paths, state, supervisor, activity, changed: events.changed,
       switchEpoch: () => closing || gatingWork || mutations.size ? undefined : epoch,
@@ -180,6 +186,7 @@ export async function startDaemon({
     });
     install = await installFactory({ paths, state, activity, supervisor, hubUpdater, keychain, now: Date.now });
     async function reconcileApps() {
+      agentLoops.reconcile();
       const { apps } = state.read();
       for (const [id, installedApp] of deferredMcp) {
         const entry = apps[id];
@@ -234,7 +241,7 @@ export async function startDaemon({
       agents: () => [...agents.values()].map(({ name, version, pid }) => ({ name, version, pid })),
       readInbox: inbox.read, takeInbox: inbox.take, acknowledgeInbox: inbox.acknowledge,
       onChange: synchronize, runMutation, pageInstalls, keys, keyRequests, runAppWork,
-      onKeysChange: () => emit('keys', {}),
+      onKeysChange: () => emit('keys', {}), agentLoops,
     });
     counter = createInstallCounter({ paths, version, log, changed: () => events.changed?.(), ...counterOptions });
     counter.start();
@@ -242,7 +249,7 @@ export async function startDaemon({
       state, supervisor, gateway, keychain, activity, install, installs: pageInstalls, inbox, pushInbox, approvals, events,
       hubUpdateStatus: () => hubUpdater.status,
       agents: () => [...agents.values()], synchronize, runAppWork, redact: redactPage, log, fetch: pageOptions.fetch,
-      keys, keyRequests, runMutation, counter,
+      keys, keyRequests, runMutation, counter, agentLoops,
     }));
     pagePublished = true;
     const tokenFile = paths.pageToken + '.' + randomUUID() + '.tmp';
@@ -261,18 +268,37 @@ export async function startDaemon({
       events.changed();
     });
 
+    async function scopedAgentRequest(appId, method, params, context) {
+      switch (method) {
+        case 'tools/list':
+          return { tools: await gateway.list('tools', { appId }) };
+        case 'tools/call':
+          if (typeof params.name !== 'string' || hubToolNames.includes(params.name)) {
+            throw new RpcError(-32602, 'Only this app’s tools are available during an agent loop.');
+          }
+          return runAppWork(getEntry(appId), () => gateway.callTool(params, { ...context, appId }));
+        case 'prompts/list': return { prompts: [] };
+        case 'resources/list': return { resources: [] };
+        case 'resources/templates/list': return { resourceTemplates: [] };
+        default: throw new RpcError(-32601, 'Only this app’s tools are available during an agent loop.');
+      }
+    }
+
     server = createServer(socket => {
       let session;
       const peer = new RpcPeer(socket, {
         redact: redactor.json,
         handle: async (method, params, context) => {
           if (method === 'hello' && !session) {
-            const { agent, pid, role, elicitation, canReceiveInboxPush } = params;
+            const { agent, pid, role, elicitation, canReceiveInboxPush, loopToken } = params;
             if (typeof agent?.name !== 'string' || typeof agent.version !== 'string' || !Number.isSafeInteger(pid) || pid < 1) {
               throw new RpcError(-32602, 'Send the agent name, version, and process ID.');
             }
-            session = { name: agent.name, version: agent.version, pid, role, elicitation: elicitation === true };
-            if (role !== 'cli') {
+            if (role === 'agent-loop' && !agentLoops.scope(loopToken)) {
+              throw new RpcError(-32602, 'This agent loop is no longer active.');
+            }
+            session = { name: agent.name, version: agent.version, pid, role, loopToken, elicitation: elicitation === true };
+            if (role !== 'cli' && role !== 'agent-loop') {
               const kind = /desktop|extension|vscode|cursor/i.test(session.name) ? 'extension' : 'terminal';
               agents.set(peer, {
                 name: session.name, version: session.version, pid, kind, connectedAt: new Date().toISOString(),
@@ -287,6 +313,23 @@ export async function startDaemon({
           const progress = params?._meta?.progressToken !== undefined
             ? value => peer.notify('notifications/progress', { requestId: id, value })
             : undefined;
+          if (session.role === 'agent-loop') {
+            const scope = agentLoops.scope(session.loopToken);
+            if (!scope) throw new RpcError(-32600, 'This agent loop is no longer active.');
+            return scopedAgentRequest(scope.id, method, params, {
+              signal: AbortSignal.any([signal, scope.signal]), progress, agent: session.name,
+            });
+          }
+          if (method.startsWith('agent-loop/')) {
+            if (session.role !== 'cli') throw new RpcError(-32601, 'Use agent-hub loop.');
+            switch (method) {
+              case 'agent-loop/list': return agentLoops.list();
+              case 'agent-loop/get': return agentLoops.get(params.id);
+              case 'agent-loop/set': return agentLoops.set(params.id, params.schedule);
+              case 'agent-loop/run': return agentLoops.runNow(params.id);
+              default: throw new RpcError(-32601, 'Unknown agent loop command.');
+            }
+          }
           switch (method) {
             case 'daemon/health':
               return { ready: ready === true && !closing, pid: process.pid, version };
@@ -371,6 +414,7 @@ export async function startDaemon({
     server.on('error', error => log(error.message));
     if (process.platform !== 'win32') chmodSync(paths.socket, 0o600);
     ready = true;
+    agentLoops.start();
     log('AgentHub is running.');
     updateSchedule = install?.scheduleUpdates?.({ onError: error => log('Could not check for updates. ' + error.message) });
     // Unfinished installs left from earlier sessions would show as "installing" forever.

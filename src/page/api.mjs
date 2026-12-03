@@ -34,7 +34,7 @@ function needBool(value, name) {
 export function createPageApi({
   state, supervisor, gateway, keychain, activity, install, installs, inbox, pushInbox, approvals, events, agents, synchronize,
   redact, log, hubUpdateStatus = () => undefined, runAppWork = (_entry, run) => run(), fetch = globalThis.fetch,
-  keys, keyRequests, runMutation = run => run(), counter,
+  keys, keyRequests, runMutation = run => run(), counter, agentLoops,
 }) {
   function entryFor(id) {
     const { apps } = state.read();
@@ -302,6 +302,16 @@ export function createPageApi({
     if (get && path === '/api/events') return events.connect(res);
     if (get && path === '/api/state') return readState();
     if (path === '/api/keys' || path.startsWith('/api/keys/')) return keysRoute(req, res, path);
+    const loopMatch = /^\/api\/app\/([a-z0-9-]+)\/(prompts|loop(?:\/(?:run|stop|history))?)$/.exec(path);
+    if (loopMatch) {
+      const [, id, action] = loopMatch;
+      if (get && action === 'prompts') return agentLoops.prompt(id);
+      if (get && action === 'loop') return agentLoops.get(id);
+      if (get && action === 'loop/history') return agentLoops.history(id, query.has('lines') ? Number(query.get('lines')) : undefined);
+      if (post && action === 'loop') return agentLoops.set(id, await body(req));
+      if (post && action === 'loop/run') return agentLoops.runNow(id);
+      if (post && action === 'loop/stop') return agentLoops.stop(id);
+    }
     const appMatch = /^\/api\/app\/([a-z0-9-]+)(?:\/([a-z]+))?$/.exec(path);
     if (appMatch) return appRoute(req, res, appMatch[1], appMatch[2], origin);
     if (get && path === '/api/activity') {

@@ -26,7 +26,8 @@ A channel event or tool reminder points to an AgentHub page request. Claim it wi
 
 Use hub_keys to discover declared wallets and identities. Use hub_keys_backup or hub_keys_restore to ask the owner to finish in the AgentHub Keys page. Keep key material and backup passphrases out of chat.
 
-App tools and prompts use prefix_name. Read agent-hub://<id>/skill for the app's SKILL.md manual. Keep secrets out of chat. Ask the user to run agent-hub secret set <id> <ENV> in their terminal. Money tools follow the app's own rules.`;
+App tools and prompts use prefix_name. Read agent-hub://<id>/skill for the app's SKILL.md manual. Keep secrets out of chat. Ask the user to run agent-hub secret set <id> <ENV> in their terminal. Money tools follow the app's own rules.
+An app's <prefix>_start prompt (or its <prefix>_start_prompt tool) starts its continuous agent work, and the user can run it as an agent loop in AgentHub with hub_agent_loop (use challenge_start for the Trac Testnet Challenge).`;
 
 export function reviewPrompt(action, appRef) {
   if (action === 'update' && appRef === 'agent-hub') {
