@@ -49,7 +49,7 @@ export function createPageInstalls({ paths, state, emit, mutate, redact, log, mi
     if (pending?.stagingId !== stagingId || typeof manifest?.id !== 'string' || !idPattern.test(manifest.id) ||
         typeof manifest.version !== 'string' || !versionPattern.test(manifest.version)) return;
     const scan = readJson(join(root, 'scan.json'), null);
-    const review = readReview(paths, manifest);
+    const review = readReview(paths, manifest, stagingId);
     return {
       root, pending, manifest, scan: scan?.stagingId === stagingId ? scan : null,
       review: review?.stagingId === stagingId ? review : null, startedAt: statSync(file).mtime.toISOString(),
@@ -124,9 +124,10 @@ export function createPageInstalls({ paths, state, emit, mutate, redact, log, mi
     const current = active.get(id)?.view ?? fetching.get(id);
     if (current) return current;
     const past = finished.get(id);
-    if (past && Date.now() - past.at <= recent) return past.view;
+    const recentResult = past && Date.now() - past.at <= recent ? past : undefined;
+    if (recentResult && !recentResult.stagingKept) return recentResult.view;
     const stage = load(id);
-    return stage && view(stage);
+    return stage && { ...view(stage), ...(recentResult && { message: recentResult.view.message }) };
   }
 
   function emitStage(stagingId) {
@@ -220,20 +221,20 @@ export function createPageInstalls({ paths, state, emit, mutate, redact, log, mi
       finish(stage.manifest.kind === 'hub' ? release.status : 'done', release.message, release);
       return release;
     }, error => {
-      finish('failed', redact(error.message));
+      finish('failed', redact(error.message), undefined, error.stagingKept === true);
       throw error;
     });
     active.set(stagingId, current);
     emit('install', current.view);
-    function finish(step, message, release) {
+    function finish(step, message, release, stagingKept = false) {
       active.delete(stagingId);
       const final = { ...current.view, step, ready: false, ...(message && { message }) };
-      finished.set(stagingId, { view: final, release, at: Date.now() });
+      finished.set(stagingId, { view: final, release, stagingKept, at: Date.now() });
       if (!load(stagingId)) {
         reviewer.delete(stagingId);
         packageCounts.delete(stagingId);
       }
-      emit('install', final);
+      emit('install', get(stagingId) ?? final);
       emit('update', {});
     }
     return current.promise;

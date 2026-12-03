@@ -157,7 +157,7 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
     setBusy(false);
   };
 
-  // A started install or update can be dropped until it runs: nothing from the release has run before step 5.
+  // The staged release can be discarded while it waits for review or confirmation.
   const cancel = async () => {
     setBusy(true);
     try { await api.del(`/api/installs/${s.stagingId}`); setSent(false); await refreshState(); }
@@ -219,7 +219,7 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
       <//>
       <${Step} n="5" state=${step === 'done' ? 'done' : step === 'start' ? 'now' : startFailed ? 'fail' : 'todo'} title=${kind === 'update' ? 'Switch over' : 'Start'}>
         ${step === 'start' && html`<div class="sd">Running install checks and the first start…</div>`}
-        ${startFailed && html`<div class="sd" style="color:var(--bad)">${s.message || `${item.name} could not start.`} Nothing was left installed; start the ${kind} again once this is fixed.</div>`}
+        ${(startFailed || (step === 'confirm' && s.message)) && html`<div class="sd" role="status" style="color:var(--bad)">${s.message || `${item.name} could not start.`}</div>`}
         ${step === 'done' && html`<div class="sd" style="color:var(--ok)">${kind === 'update' ? `${item.name} is on ${s.version}. Checks passed.` : `${item.name} is running. Checks passed.`}</div>`}
       <//>
     </ol>
@@ -270,7 +270,7 @@ function HubUpdateSheet() {
     if (update.status) status = update.message;
     else if (staging?.step === 'failed') status = staging.message;
     else if (queued) status = staging?.message || 'Running the AgentHub self-check…';
-    else if (ready) status = 'Signed release verified. Confirm to switch versions.';
+    else if (ready) status = staging.message || 'Signed release verified. Confirm to switch versions.';
     else status = 'AgentHub will download and verify the signed release. Running apps and your agent session stay connected.';
   }
   const action = async () => {

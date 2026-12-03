@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { chmod, lstat, mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { download } from '../sources/http.mjs';
+import { renameInstallPath } from './rename.mjs';
 import { extractTarGz } from './tar.mjs';
 import { readReleaseJson, walkTree } from './tree.mjs';
 
@@ -173,7 +174,7 @@ export async function stageGitDependencies(directory, lock, manifests, { fetch, 
         // Validate Git specs from the actual tarball input too. They can only refer to already locked commits.
         await inspectPackage(pkg, pins);
         const local = ARCHIVES + '/' + pin.repo.toLowerCase().replace('/', '+') + '+' + pin.commit + '.tgz';
-        await rename(tarball, join(directory, local));
+        await renameInstallPath(tarball, join(directory, local));
         packages.set(pin.id, { pkg, integrity, local });
         break;
       } finally {

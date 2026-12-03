@@ -40,6 +40,7 @@ export function validateReview(review) {
 }
 
 export const reviewFile = (paths, { id, version }) => join(paths.reviews, id, version + '.json');
+export const stagedReviewFile = (paths, stagingId) => join(paths.staging, stagingId, 'review.json');
 
 export function requireWarningReview(scan, review) {
   const checked = new Set(review.checked ?? []);
@@ -53,10 +54,14 @@ export function saveReview(paths, manifest, stagingId, treeHash, review, now = D
   const record = { ...validateReview(review), stagingId, treeHash, reviewedAt: new Date(now()).toISOString() };
   if (scan) requireWarningReview(scan, record);
   writeJsonAtomic(reviewFile(paths, manifest), record);
+  writeJsonAtomic(stagedReviewFile(paths, stagingId), record);
   return record;
 }
 
-export const readReview = (paths, manifest) => readJson(reviewFile(paths, manifest), null);
+export function readReview(paths, manifest, stagingId) {
+  const staged = stagingId && readJson(stagedReviewFile(paths, stagingId), null);
+  return staged || readJson(reviewFile(paths, manifest), null);
+}
 
 export function requireGate({ stagingId, treeHash, verified, trust, scan, review, userConfirmed, acceptWarnings }) {
   if (verified !== true) throw new Error('The staged release did not pass verification.');

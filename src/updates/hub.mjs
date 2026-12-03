@@ -74,35 +74,41 @@ export class HubUpdater {
     const present = await lstat(directory).catch(error => {
       if (error.code !== 'ENOENT') throw error;
     });
-    if (!present) {
-      let moved = false;
-      try { await moveReleaseTree(stage.dir, directory, () => { moved = true; }); }
-      catch (error) {
-        if (moved) await rm(directory, { recursive: true, force: true });
-        throw error;
+    let moved = false;
+    try {
+      if (!present) await moveReleaseTree(stage.dir, directory, () => { moved = true; });
+      else if (!present.isDirectory() ||
+        (await treeSnapshot(directory, { legacyLinks: stage.treeHashVersion === undefined })).treeHash !== stage.plannedTreeHash) {
+        throw new Error('A different AgentHub release already uses this version folder.');
       }
-    } else if (!present.isDirectory() ||
-      (await treeSnapshot(directory, { legacyLinks: stage.treeHashVersion === undefined })).treeHash !== stage.plannedTreeHash) {
-      throw new Error('A different AgentHub release already uses this version folder.');
-    }
-    const test = await run([process.execPath, daemonEntry(directory), '--self-test', target], {
-      cwd: directory, env: { ...npmEnvironment(process.execPath), AGENT_HUB_HOME: this.paths.home },
-      timeoutMs: 10_000, maxBytes: 4096,
-    });
-    let result;
-    try { result = JSON.parse(test.stdout); } catch {}
-    if (test.code !== 0 || result?.ok !== true || result.version !== target) {
-      await this.activity.logActivity({
-        kind: 'update-failed', appId: HUB_ID, text: `AgentHub ${target} failed its self-check. AgentHub ${version} is still running.`,
+      const test = await run([process.execPath, daemonEntry(directory), '--self-test', target], {
+        cwd: directory, env: { ...npmEnvironment(process.execPath), AGENT_HUB_HOME: this.paths.home },
+        timeoutMs: 10_000, maxBytes: 4096,
       });
-      throw new Error('The new AgentHub version failed its self-check. The current version is still running.');
+      let result;
+      try { result = JSON.parse(test.stdout); } catch {}
+      if (test.code !== 0 || result?.ok !== true || result.version !== target) {
+        await this.activity.logActivity({
+          kind: 'update-failed', appId: HUB_ID, text: `AgentHub ${target} failed its self-check. AgentHub ${version} is still running.`,
+        });
+        throw new Error('The new AgentHub version failed its self-check. The current version is still running.');
+      }
+      const waiting = await this.#waitingFor();
+      if (this.#closed) throw new Error('AgentHub is stopping.');
+      this.#setStatus(target, waiting);
+      // Let the confirmation response reach the caller before the socket is closed.
+      this.#schedule(100);
+      return this.#pending;
+    } catch (error) {
+      this.#pending = undefined;
+      if (moved) {
+        try { await rm(directory, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 4 : 0 }); }
+        catch {
+          throw Object.assign(new Error('AgentHub could not remove the failed update.'), { installRollbackFailed: true });
+        }
+      }
+      throw error;
     }
-    const waiting = await this.#waitingFor();
-    if (this.#closed) throw new Error('AgentHub is stopping.');
-    this.#setStatus(target, waiting);
-    // Let the confirmation response reach the caller before the socket is closed.
-    this.#schedule(100);
-    return this.#pending;
   }
 
   #setStatus(version, waitingFor) {

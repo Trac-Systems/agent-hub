@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, readFileSync, realpathSync, statSync } from 'node:fs';
-import { lstat, readdir, readlink, realpath, mkdir, copyFile, chmod, symlink, stat, rename, unlink } from 'node:fs/promises';
+import { constants, createReadStream, readFileSync, realpathSync, statSync } from 'node:fs';
+import { lstat, readdir, readlink, realpath, mkdir, copyFile, chmod, symlink, stat, unlink } from 'node:fs/promises';
 import pathTools, { dirname, join, relative, isAbsolute, sep } from 'node:path';
+import { renameInstallPath } from './rename.mjs';
 
 export const TREE_LIMITS = { maxFiles: 50_000, maxTotalBytes: 1024 * 1024 * 1024 };
 
@@ -94,13 +95,13 @@ export async function treeSnapshot(root, { legacyLinks = false } = {}) {
   return { treeHash: hash.digest('hex'), files };
 }
 
-async function writeRebasedLink(root, path, { normalized, directory }) {
+async function writeRebasedLink(root, path, { normalized, directory }, preserveAbsolute = false) {
   const target = join(root, normalized);
   if (process.platform === 'win32') await symlink(target, path, directory ? 'junction' : 'file');
-  else await symlink(relative(dirname(path), target) || '.', path);
+  else await symlink(preserveAbsolute ? target : relative(dirname(path), target) || '.', path);
 }
 
-export async function moveReleaseTree(source, destination, onMoved) {
+export async function moveReleaseTree(source, destination, onMoved, renamePath = renameInstallPath) {
   const links = [];
   for await (const { file, path, stat: info } of walkTree(source)) {
     if (!info.isSymbolicLink()) continue;
@@ -109,7 +110,7 @@ export async function moveReleaseTree(source, destination, onMoved) {
     const { normalized } = await inspectLink(source, path, target);
     links.push({ file, normalized, directory: (await stat(path)).isDirectory() });
   }
-  await rename(source, destination);
+  await renamePath(source, destination);
   onMoved();
   for (const link of links) {
     const path = join(destination, link.file);
@@ -118,26 +119,36 @@ export async function moveReleaseTree(source, destination, onMoved) {
   }
 }
 
-export async function copyLocalTree(source, destination) {
+async function copyTree(source, destination, { skip, preserveModes = false } = {}) {
   if (inside(source, destination)) throw new Error('The staging folder cannot be inside the local release.');
   await mkdir(destination, { mode: 0o700 });
   const links = [];
-  for await (const { file, path, stat } of walkTree(source, {
-    skip: (_, name) => ['.git', 'node_modules'].includes(name.toLowerCase()),
-  })) {
+  const directories = [];
+  for await (const { file, path, stat: info } of walkTree(source, { skip })) {
     const target = join(destination, file);
-    if (stat.isDirectory()) await mkdir(target, { mode: 0o700 });
-    else if (stat.isSymbolicLink()) links.push({ path: target, ...await inspectLink(source, path) });
-    else {
-      await copyFile(path, target);
-      await chmod(target, stat.mode & 0o111 ? 0o700 : 0o600);
+    if (info.isDirectory()) {
+      await mkdir(target, { mode: 0o700 });
+      if (preserveModes) directories.push({ target, mode: info.mode & 0o777 });
+    } else if (info.isSymbolicLink()) {
+      const link = await inspectLink(source, path);
+      links.push({ ...link, path: target, directory: (link.absolute || process.platform === 'win32') && (await stat(path)).isDirectory() });
+    } else {
+      await copyFile(path, target, preserveModes ? constants.COPYFILE_FICLONE : 0);
+      await chmod(target, preserveModes ? info.mode & 0o777 : info.mode & 0o111 ? 0o700 : 0o600);
     }
   }
   for (const link of links) {
-    if (link.absolute) await writeRebasedLink(destination, link.path, {
-      ...link, directory: (await lstat(join(source, link.normalized))).isDirectory(),
-    });
-    else await symlink(link.target, link.path);
+    if (link.absolute) await writeRebasedLink(destination, link.path, link, preserveModes);
+    else await symlink(link.target, link.path, link.directory ? 'dir' : 'file');
   }
   for (const link of links) await safeLink(destination, link.path);
+  for (const { target, mode } of directories.reverse()) await chmod(target, mode);
+}
+
+export function copyLocalTree(source, destination) {
+  return copyTree(source, destination, { skip: (_, name) => ['.git', 'node_modules'].includes(name.toLowerCase()) });
+}
+
+export function copyReviewedTree(source, destination) {
+  return copyTree(source, destination, { preserveModes: true });
 }

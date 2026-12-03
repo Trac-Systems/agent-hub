@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, realpath, rename, rm } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises';
+import { dirname, join, relative, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { run } from '../exec.mjs';
 import { requireManifest } from '../manifest/validate.mjs';
@@ -18,7 +18,7 @@ import { createKeychain, missingSecrets, missingSecretsMessage } from '../secret
 import { SourceStore } from '../sources/index.mjs';
 import { readJson, StateStore, writeJsonAtomic } from '../state.mjs';
 import { pageScan, summarizeScan } from '../security/report.mjs';
-import { readReview, requireGate, saveReview } from '../security/review.mjs';
+import { readReview, requireGate, saveReview, stagedReviewFile } from '../security/review.mjs';
 import { maskEvidence } from '../security/rules.mjs';
 import { scan as scanRelease } from '../security/scan.mjs';
 import { applyKnownFindings } from '../security/known.mjs';
@@ -29,7 +29,8 @@ import { stageRelease } from './archive.mjs';
 import { releaseVars, runInstallChecks } from './checks.mjs';
 import { archiveEntries, canonicalPath, createArchive } from './data-archive.mjs';
 import { installDependencies, packageInventory, runApprovedScripts } from './npm.mjs';
-import { inside, moveReleaseTree, treeSnapshot } from './tree.mjs';
+import { renameInstallPath } from './rename.mjs';
+import { copyReviewedTree, inside, moveReleaseTree, treeSnapshot } from './tree.mjs';
 
 const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url))).version;
 const STAGING_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -80,7 +81,7 @@ export class InstallService {
     paths, state, sources, activity, supervisor, keychain, now = Date.now, fetch = globalThis.fetch,
     offline = false, execute = run, hubVersion = VERSION, hubUpdater, node = process.execPath,
     nodeVersion = process.versions.node, archiveLimits, slowStopMs = 5 * 60_000,
-    toolFinder = findTool, availablePython = pythonCandidates,
+    toolFinder = findTool, availablePython = pythonCandidates, renamePath = renameInstallPath,
   } = {}) {
     this.paths = ensureHome(paths);
     this.state = state ?? new StateStore(this.paths);
@@ -100,6 +101,7 @@ export class InstallService {
     this.archiveLimits = archiveLimits;
     this.toolFinder = toolFinder;
     this.availablePython = availablePython;
+    this.renamePath = renamePath;
     this.updateTracker = new UpdateTracker({ state: this.state, sources: this.sources, hubVersion });
   }
 
@@ -151,7 +153,7 @@ export class InstallService {
 
   async #removeFiles(directory, extraData) {
     await this.#protectData(directory, extraData);
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 4 : 0 });
   }
 
   async #writeEntry(id, replace) {
@@ -207,7 +209,7 @@ export class InstallService {
 
   pruneStaging() { return this.#serial(() => this.#pruneStaged()); }
 
-  /** Cancels a staged install or update before it is confirmed. Nothing from it ran. */
+  /** Removes the files and review for a staged install or update. */
   discardStaging(stagingId) {
     return this.#serial(async () => {
       const stage = await this.#pending(stagingId);
@@ -405,14 +407,12 @@ export class InstallService {
         if (stage.activeVersion !== this.hubVersion || compareVersions(stage.manifest.version, this.hubVersion) <= 0) {
           throw new Error('The AgentHub version changed. Check for updates again.');
         }
-        try { return await this.hubUpdater.activate(stage); }
-        finally {
-          try { await this.#removeFiles(stage.root); }
-          catch { await this.#log('cleanup', HUB_ID, 'The staged AgentHub files could not be removed.'); }
-        }
+        return this.#confirmStaged(stage, copy => this.hubUpdater.activate(copy));
       }
       const scan = readJson(join(stage.root, 'scan.json'), null);
-      const review = readReview(this.paths, stage.manifest);
+      const reviewPath = stagedReviewFile(this.paths, stagingId);
+      const stagedReview = readJson(reviewPath, null);
+      const review = stagedReview ?? readReview(this.paths, stage.manifest);
       requireGate({ ...stage, treeHash, scan, review, userConfirmed: options.userConfirmed, acceptWarnings: options.acceptWarnings });
       const { active } = await this.#active(stage.manifest.id);
       if ((active?.version ?? null) !== stage.activeVersion) throw new Error('The installed version changed. Create a new plan.');
@@ -425,9 +425,39 @@ export class InstallService {
       }
       const missing = await missingSecrets(stage.manifest, this.keychain, { requireKeychain: true });
       if (missing.length) throw new Error(missingSecretsMessage(stage.manifest, missing));
+      if (!stagedReview) writeJsonAtomic(reviewPath, review);
       const previous = active?.failedInstall ? await this.#recoverFailedInstall(active) : active;
-      return this.#activate(stage, previous, options);
+      return this.#confirmStaged(stage, copy => this.#activate(copy, previous, options));
     });
+  }
+
+  async #confirmStaged(stage, activate) {
+    const { id } = stage.manifest;
+    let attempt, result;
+    try {
+      // Approved scripts and setup commands can change the release. Keep the reviewed files available for a retry.
+      attempt = await mkdtemp(join(stage.root, 'install-'));
+      const dir = join(attempt, relative(stage.root, stage.dir));
+      await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
+      await copyReviewedTree(stage.dir, dir);
+      const copy = { ...stage, dir };
+      await this.#unchanged(copy);
+      result = await activate(copy);
+    } catch (error) {
+      if (error.installRollbackFailed) throw error;
+      await this.#unchanged(stage);
+      const kept = stage.manifest.kind === 'hub' ? 'The staged release was kept.' : 'The review was kept.';
+      throw Object.assign(new Error(maskEvidence(error.message, 4096) + ' ' + kept + ' You can confirm again.'),
+        { stagingKept: true });
+    } finally {
+      if (attempt) {
+        try { await this.#removeFiles(attempt); }
+        catch { await this.#log('cleanup', id, 'The install attempt files could not be removed.'); }
+      }
+    }
+    try { await this.#removeFiles(stage.root, [result?.data]); }
+    catch { await this.#log('cleanup', id, 'The staged files could not be removed.'); }
+    return result;
   }
 
   // A failed confirm in AgentHub 0.2.25 and earlier could leave a release folder with no state entry, which blocked every
@@ -440,8 +470,10 @@ export class InstallService {
     } catch {}
     const target = join(this.paths.home, 'orphans', id + '-' + version + '-' + new Date(this.now()).toISOString().replace(/[:.]/g, '-'));
     await mkdir(target, { recursive: true, mode: 0o700 });
-    await rename(join(this.paths.apps, id, version), join(target, 'app'));
-    await rename(this.#releaseFile(id, version), join(target, 'release.json')).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    await this.renamePath(join(this.paths.apps, id, version), join(target, 'app'));
+    await this.renamePath(this.#releaseFile(id, version), join(target, 'release.json')).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
     await this.#log('cleanup', id, 'Moved an unfinished earlier install of ' + version + ' to ' + target + '.');
     return true;
   }
@@ -515,7 +547,8 @@ export class InstallService {
     const manifest = stage.manifest;
     const type = manifest.runtime?.type ?? 'node';
     const { id, version } = manifest;
-    const app = join(this.paths.apps, id, version);
+    const appRoot = join(this.paths.apps, id);
+    const app = join(appRoot, version);
     const node = selectNode(manifest, { path: this.node, version: this.nodeVersion });
     const vars = releaseVars(manifest, { app, paths: this.paths, node, data: options.data ?? active?.data });
     const home = await realpath(this.paths.home);
@@ -535,8 +568,8 @@ export class InstallService {
       ...(stage.containerEngine && { containerEngine: stage.containerEngine }),
     };
     if (await exists(app)) throw new Error('An application folder already exists for this version.');
-    let stopped = false, moved = false, selected = false, attemptedStart = false;
-    const move = () => moveReleaseTree(stage.dir, app, () => { moved = true; });
+    let createdAppRoot = false, stopped = false, moved = false, selected = false, attemptedStart = false;
+    const move = () => moveReleaseTree(stage.dir, app, () => { moved = true; }, this.renamePath);
     try {
       const npmCache = join(stage.root, 'npm-cache');
       if (type === 'node') {
@@ -544,7 +577,7 @@ export class InstallService {
       } else if (type === 'container') {
         await installContainer(release, this.execute);
       }
-      await mkdir(join(this.paths.apps, id), { recursive: true, mode: 0o700 });
+      createdAppRoot = Boolean(await mkdir(appRoot, { recursive: true, mode: 0o700 }));
       // Venv launchers embed absolute paths. Create them in the final version folder.
       if (type === 'python') {
         await move();
@@ -591,13 +624,18 @@ export class InstallService {
         await recover(() => this.#writeEntry(id, current => current?.version !== version ? current : keepForRetry
           ? { ...current, failedInstall: { restartPrevious: stopped } } : settingsFrom(active, current)));
       }
+      if (createdAppRoot && !active && !recoveryErrors.length) await recover(async () => {
+        for (const dir of [join(appRoot, '.releases'), appRoot]) {
+          await rmdir(dir).catch(error => { if (!['ENOENT', 'ENOTEMPTY'].includes(error.code)) throw error; });
+        }
+      });
       if (stopped && !recoveryErrors.length) await recover(() => this.#start(id));
       await this.#log(active && (moved || stopped) ? 'rollback' : 'install-failed', id, maskEvidence(error.message));
-      if (recoveryErrors.length) throw new Error(maskEvidence(error.message) + ' The hub could not fully restore the previous installation.');
+      if (recoveryErrors.length) {
+        throw Object.assign(new Error(maskEvidence(error.message) + ' The hub could not fully restore the previous installation.'),
+          { installRollbackFailed: true });
+      }
       throw error;
-    } finally {
-      try { await this.#removeFiles(stage.root, [vars.data]); }
-      catch { await this.#log('cleanup', id, 'The staged files could not be removed.'); }
     }
 
     try { await this.#prune(id, [version, active?.version]); }

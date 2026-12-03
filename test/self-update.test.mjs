@@ -22,19 +22,23 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const hubManifest = JSON.parse(await readFile(join(root, 'agenthub.json'), 'utf8'));
 const nextVersion = version.replace(/\d+$/, patch => String(Number(patch) + 1));
 
-async function runtimeArchive(target, { failure = false } = {}) {
+async function runtimeArchive(target, { failure = false, retrySelfCheck = false } = {}) {
   const entries = [];
   for (const dir of ['bin', 'src', 'schema', 'registry', 'page']) {
     for await (const { file, path, stat } of walkTree(join(root, dir), { skip: (_, name) => dir === 'page' && name === 'dev' })) {
       if (!stat.isFile()) continue;
       const name = dir + '/' + file;
-      const contents = await readFile(path);
-      entries.push({
-        path: name, contents: failure && name === 'src/daemon/run.mjs'
-          ? contents.toString().replace('await startDaemon(', 'await new Promise(resolve => setTimeout(resolve, 60_000));\n    await startDaemon(')
-          : contents,
-        mode: stat.mode & 0o777,
-      });
+      let contents = await readFile(path);
+      if (failure && name === 'src/daemon/run.mjs') {
+        contents = contents.toString().replace('await startDaemon(',
+          'await new Promise(resolve => setTimeout(resolve, 60_000));\n    await startDaemon(');
+      }
+      if (retrySelfCheck && name === 'src/updates/self-test.mjs') {
+        contents = contents.toString().replace('  if (version !== expected)',
+          '  if (await readFile(paths.home + "/block-self-check").catch(() => undefined)) throw new Error("Fixture self-check blocked.");\n' +
+          '  if (version !== expected)');
+      }
+      entries.push({ path: name, contents, mode: stat.mode & 0o777 });
     }
   }
   for (const file of ['package.json', 'package-lock.json']) {
@@ -133,7 +137,7 @@ test('signed local self-update waits for idle, preserves Echo and the MCP sessio
   const echo = { ...fixture, paths: {}, secrets: [], update: { channel: 'registry', whenIdle: true } };
   const newEcho = { ...echo, version: '1.1.0', compatibility: { agentHub: '>=' + nextVersion } };
   const future = { ...newEcho, id: 'future-app', name: 'Future app' };
-  const [archive, appArchive] = await Promise.all([runtimeArchive(nextVersion), echoArchive()]);
+  const [archive, appArchive] = await Promise.all([runtimeArchive(nextVersion, { retrySelfCheck: true }), echoArchive()]);
   const oldPid = await startFixtureHub(paths, cleanup, [
     hubRelease(archive), release(echo, appArchive), release(newEcho, appArchive), release(future, appArchive),
   ]);
@@ -177,6 +181,15 @@ test('signed local self-update waits for idle, preserves Echo and the MCP sessio
   assert.equal(update.verified, true);
   const refused = await agent.callTool({ name: 'hub_confirm_update', arguments: { stagingId: update.stagingId } });
   assert.match(refused.content[0].text, /explicitly confirm/);
+  const flag = join(paths.home, 'block-self-check');
+  await writeFile(flag, '');
+  const failed = await agent.callTool({ name: 'hub_confirm_update', arguments: { stagingId: update.stagingId, userConfirmed: true } });
+  assert.equal(failed.isError, true);
+  assert.match(failed.content[0].text, /failed its self-check.*staged release was kept.*confirm again/);
+  await assert.rejects(stat(releaseDirectory(paths, nextVersion)), { code: 'ENOENT' });
+  assert.equal((await ok(page, '/api/installs/' + update.stagingId)).ready, true);
+  assert.equal((await daemonRequest(paths, 'daemon/health')).pid, oldPid);
+  await rm(flag);
   const approved = await call(agent, 'hub_confirm_update', { stagingId: update.stagingId, userConfirmed: true });
   assert.equal(approved.status, 'waiting');
   assert.deepEqual(approved.waitingFor, [{ id: 'echo-app', name: 'Echo' }]);
