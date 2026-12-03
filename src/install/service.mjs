@@ -43,6 +43,7 @@ const wasRunning = result => result === true || result?.running === true || resu
 const overlaps = (first, second) => inside(first, second) || inside(second, first);
 const settingsFrom = (release, current) => release && current ? {
   ...release, hold: current.hold ?? false, skip: current.skip ?? [], settings: current.settings ?? release.settings,
+  agentLoop: current.agentLoop,
 } : release;
 
 const CHECKLIST = [

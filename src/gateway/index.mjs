@@ -271,8 +271,8 @@ export class Gateway extends EventEmitter {
     return catalog;
   }
 
-  async list(kind) {
-    const catalog = await this.#catalog(kind, true);
+  async list(kind, { appId } = {}) {
+    const catalog = await this.#catalog(kind, true, undefined, appId);
     return [...catalog.values()].map(({ item }) => item);
   }
 
@@ -324,7 +324,7 @@ export class Gateway extends EventEmitter {
   }
 
   async getPrompt(params, context) {
-    const { connection, original } = await this.#route('prompts', 'prompt', params.name);
+    const { connection, original } = await this.#route('prompts', 'prompt', params.name, context?.appId);
     return this.#redacted(() => connection.client.getPrompt(forwardParams({ ...params, name: original }), this.#options(context)));
   }
 

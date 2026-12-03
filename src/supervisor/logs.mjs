@@ -35,6 +35,7 @@ export function captureLogs(child, file, redactor, { maxBytes = MAX_LOG_BYTES, c
     source.on('data', chunk => stream.push(chunk));
     source.once('close', () => stream.flush());
   }
+  return write;
 }
 
 function fileSize(file) {
