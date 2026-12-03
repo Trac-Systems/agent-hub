@@ -26,7 +26,7 @@ import { HUB_ID, hubUpdateView, publisherChanged, scheduleUpdates, selectHubUpda
   UpdateTracker, updateView } from '../updates/index.mjs';
 import { requireHubApproval } from '../updates/hub.mjs';
 import { stageRelease } from './archive.mjs';
-import { releaseVars, runInstallChecks } from './checks.mjs';
+import { checkDataFolderCollision, releaseVars, runInstallChecks } from './checks.mjs';
 import { archiveEntries, canonicalPath, createArchive } from './data-archive.mjs';
 import { installDependencies, packageInventory, runApprovedScripts } from './npm.mjs';
 import { inside, moveReleaseTree, treeSnapshot } from './tree.mjs';
@@ -41,6 +41,10 @@ const refused = result => result === false || result?.ok === false || result?.su
 const wasRunning = result => result === true || result?.running === true || result?.starting === true ||
   result?.status === 'running' || result?.status === 'attached';
 const overlaps = (first, second) => inside(first, second) || inside(second, first);
+// Installed apps other than `id`, with the data folder each one owns. The caller keeps the app
+// being installed out of the list so a reinstall or update keeps its own folder.
+const otherApps = (state, id) => Object.entries(state?.apps ?? {}).filter(([other]) => other !== id)
+  .map(([other, entry]) => ({ id: other, name: entry.manifest?.name ?? other, data: entry.data }));
 const settingsFrom = (release, current) => release && current ? {
   ...release, hold: current.hold ?? false, skip: current.skip ?? [], settings: current.settings ?? release.settings,
 } : release;
@@ -269,7 +273,7 @@ export class InstallService {
     const type = manifest.runtime?.type ?? 'node';
     const asset = type === 'binary' ? binaryAsset(manifest) : undefined;
     const node = selectNode(manifest, { path: this.node, version: this.nodeVersion });
-    const { active } = hub ? {} : await this.#active(manifest.id);
+    const { state, active } = hub ? {} : await this.#active(manifest.id);
     const retry = active?.failedInstall && manifest.version === active.version;
     if (active && !retry && compareVersions(manifest.version, active.version) <= 0) {
       throw new Error('This release is already installed or older than the active version. Use rollback to switch back.');
@@ -284,7 +288,17 @@ export class InstallService {
     try {
       const staged = await stageRelease(release, join(root, 'release'), { fetch: this.fetch, archiveLimits: this.archiveLimits });
       // Check paths while the release is still data. No commands from the manifest run during planning.
-      if (!hub) releaseVars(manifest, { app: staged.dir, paths: this.paths, node, data: active?.data });
+      let dataFolder;
+      let dataFolderWarning;
+      if (!hub) {
+        const vars = releaseVars(manifest, { app: staged.dir, paths: this.paths, node, data: active?.data });
+        dataFolder = vars.data;
+        await checkDataFolderCollision(manifest, vars, otherApps(state, manifest.id));
+        if (resolve(dataFolder) !== resolve(join(this.paths.data, manifest.id))) {
+          dataFolderWarning = 'This app stores its data outside the hub data folder at ' + dataFolder +
+            '. Check which files it reads and writes there before confirming.';
+        }
+      }
       const npmCache = join(root, 'npm-cache');
       const gitDependencies = [];
       const runtimeTools = { execute: this.execute, findTool: this.toolFinder, pythonCandidates: this.availablePython };
@@ -318,6 +332,7 @@ export class InstallService {
       const publisherKeyChanged = publisherChanged(active, manifest);
       return {
         stagingId, manifest, trust: release.trust, sourceId: release.sourceId, stagingPath: staged.dir,
+        ...(dataFolder && { dataFolder, ...(dataFolderWarning && { dataFolderWarning }) }),
         files: files.filter(file => !file.includes('node_modules/')),
         installScripts: packages.filter(pkg => pkg.events.length).map(({ pkg, file, events }) => ({ name: pkg.name, file, events })),
         ...(hub ? { kind: 'hub', verified: true, message: 'Verified the signed AgentHub release. Ask the user to confirm the update.' }
@@ -502,6 +517,9 @@ export class InstallService {
     const app = join(this.paths.apps, id, version);
     const node = selectNode(manifest, { path: this.node, version: this.nodeVersion });
     const vars = releaseVars(manifest, { app, paths: this.paths, node, data: options.data ?? active?.data });
+    // The state may have changed since the plan: another app could have taken this data folder,
+    // or the confirm call could override it. Re-check before anything is written.
+    await checkDataFolderCollision(manifest, vars, otherApps(await this.state.read(), manifest.id));
     const home = await realpath(this.paths.home);
     const data = await canonicalPath(vars.data);
     if (data !== join(home, 'data', id) && overlaps(home, data)) {
