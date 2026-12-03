@@ -51,7 +51,7 @@ async function setup(t, { codex = true, timeoutFor, apps } = {}) {
     await mkdir(scratch(id), { recursive: true });
     await writeFile(join(scratch(id), 'fixture-options.json'), JSON.stringify(value));
   };
-  const env = { PATH: bin, HOME: home, LANG: 'C.UTF-8', FIXTURE_APP_SECRET: 'example input', OPENAI_API_KEY: 'example input' };
+  const env = { PATH: bin, HOME: home, USER: 'tester', LANG: 'C.UTF-8', FIXTURE_APP_SECRET: 'example input', OPENAI_API_KEY: 'example input' };
   return { paths, home, cleanup, state, scratch, options, env, timeoutFor };
 }
 
@@ -81,7 +81,7 @@ test('agent loop schedules validate, keep their time, persist across restarts an
   fixture.cleanup.push(() => loops.close());
   assert.deepEqual((await loops.list()).map(({ id }) => id), ['calendar', 'weather']);
   for (const bad of [{ agent: 'other' }, { everyHours: 3 }, { everyHours: '4' }, { maxMinutes: 9 }, { maxMinutes: 121 },
-    { maxMinutes: 20.5 }, { enabled: null }, { enabled: 'true' }, { nextRun: startAt }]) {
+    { maxMinutes: 20.5 }, { everyHours: 1, maxMinutes: 51 }, { enabled: null }, { enabled: 'true' }, { nextRun: startAt }]) {
     await assert.rejects(loops.set('weather', { ...schedule, ...bad }), { status: 400 });
   }
   await assert.rejects(loops.set('empty', schedule), { status: 409 });
@@ -268,6 +268,7 @@ test('page API, CLI and MCP share agent loop settings and launch with an app-onl
   assert.ok(launched.args.includes('mcp__agent-hub__weather_*'));
   assert.equal(launched.args.at(-1), startPrompt('weather').text);
   assert.ok(!launched.envNames.includes('FIXTURE_APP_SECRET') && !launched.envNames.includes('OPENAI_API_KEY'));
+  assert.ok(launched.envNames.includes('USER'), 'Claude Code needs USER to find its saved login');
   assert.equal((await stat(launched.configFile)).mode & 0o777, 0o600);
   assert.equal((await api(page, loop + '/run', { method: 'POST', data: {} })).status, 409);
   assert.equal((await localCli('weather', 'off')).schedule.nextRun, null);
@@ -296,6 +297,7 @@ test('page API, CLI and MCP share agent loop settings and launch with an app-onl
   assert.ok(codex.args.includes('web_search="disabled"'));
   assert.equal(codex.args.at(-1), startPrompt('weather').text);
   assert.ok(!codex.envNames.includes('FIXTURE_APP_SECRET') && !codex.envNames.includes('OPENAI_API_KEY'));
+  assert.ok(codex.args.some(arg => arg.includes('default_tools_approval_mode = "approve"')), 'Codex refuses MCP calls under -a never without it');
 });
 
 test('AgentHub 0.2.30 tells agents how to start and schedule an agent loop', async () => {

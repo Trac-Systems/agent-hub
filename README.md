@@ -117,6 +117,8 @@ An agent loop runs while AgentHub is running. It gets a fresh session with this 
 working folder and a limited environment. The app can write to its own data through its tools. If a money
 tool requires owner approval, an agent loop cannot approve it. AgentHub keeps the last 50 run records and
 up to 1 MiB of recent output per app. See the [local API](page/API.md#agent-loops) for details.
+Claude Code sign-ins expire after a few days; for loops that run unattended for longer, set one up with
+`claude setup-token`. A run's time limit must be at least 10 minutes shorter than its interval.
 
 ## Keys: your apps' wallets and identities
 

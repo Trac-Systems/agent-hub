@@ -223,7 +223,7 @@ The existing manifest format is sufficient.
   Dates are ISO 8601 strings or null. `running` is `{ startedAt, agent }` during a run and null otherwise.
 - `POST /api/app/:id/loop` with `{ enabled?, agent?, everyHours?, maxMinutes? }` → the same view.
   Choose `claude` or `codex` and an interval of 1, 2, 4, 8, 12, or 24 hours when setting up a loop.
-  The run limit is 10–120 minutes and defaults to 45. A new schedule starts after one interval.
+  The run limit is 10–120 minutes, at least 10 minutes shorter than the interval, and defaults to 45. A new schedule starts after one interval.
   `{ "enabled": false }` turns off future runs and keeps the settings and history. Use the stop route to end an active run.
 - `POST /api/app/:id/loop/run` → the same view. A saved schedule supplies the agent and run limit, even if future runs are off.
   Run now leaves the next scheduled time in place. Only one run per app can be active and only one scheduled run can be active

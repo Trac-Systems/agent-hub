@@ -17,7 +17,7 @@ export function agentCommand(agent, { prompt, prefix, server, configFile }) {
   if (agent !== 'codex') throw new Error('Choose Claude Code or Codex for the agent loop.');
   const config = 'mcp_servers={ "agent-hub" = { command = ' + JSON.stringify(server.command) +
     ', args = ' + JSON.stringify(server.args) +
-    ', env_vars = ' + JSON.stringify(['AGENT_HUB_HOME', loopTokenVariable]) + ', required = true } }';
+    ', env_vars = ' + JSON.stringify(['AGENT_HUB_HOME', loopTokenVariable]) + ', required = true, default_tools_approval_mode = "approve" } }';
   return [
     'codex', '-a', 'never', 'exec', '--ignore-user-config', '--ignore-rules', '--sandbox', 'read-only',
     '--skip-git-repo-check', '--ephemeral', '-c', config,
@@ -28,8 +28,9 @@ export function agentCommand(agent, { prompt, prefix, server, configFile }) {
 
 export function agentEnvironment(source) {
   return Object.fromEntries(Object.entries(source).filter(([name, value]) => typeof value === 'string' &&
-    (/^(?:PATH|HOME)$/i.test(name) || /^(?:LANG|LANGUAGE|LC_[A-Z_]+)$/.test(name) ||
-      (windows && /^(?:SystemRoot|USERPROFILE)$/i.test(name)))));
+    // USER/LOGNAME: Claude Code finds its saved login in the macOS keychain by user name ("Not logged in" without it).
+    (/^(?:PATH|HOME|USER|LOGNAME|TMPDIR)$/i.test(name) || /^(?:LANG|LANGUAGE|LC_[A-Z_]+)$/.test(name) ||
+      (windows && /^(?:SystemRoot|USERPROFILE|USERNAME|APPDATA|LOCALAPPDATA|TEMP|TMP|PATHEXT|ComSpec)$/i.test(name)))));
 }
 
 export function runAgentCommand(argv, { cwd, env, file, token, redactor, signal, log }) {

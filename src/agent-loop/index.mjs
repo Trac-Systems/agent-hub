@@ -41,6 +41,8 @@ function scheduleFor(patch, current, now) {
   if (!Number.isInteger(maxMinutes) || maxMinutes < 10 || maxMinutes > 120) {
     throw new LoopError(400, 'Enter a run limit from 10 to 120 minutes.');
   }
+  // A run must end well before the next one is due, or back-to-back runs would keep the app busy (and never idle for updates).
+  if (maxMinutes > everyHours * 60 - 10) throw new LoopError(400, 'Choose a run limit at least 10 minutes shorter than the interval.');
   const nextRun = !enabled ? null : current?.enabled && current.everyHours === everyHours
     ? current.nextRun : iso(now + everyHours * HOUR);
   return { enabled, agent, everyHours, maxMinutes, lastRun: current?.lastRun ?? null, nextRun };
