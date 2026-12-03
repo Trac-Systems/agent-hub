@@ -77,7 +77,7 @@ draft a short post for me to approve. Never post anything without my OK.
 ## Commands
 
 `agent-hub start | stop [--all] | status | open [--print] | mcp | connect <claude|codex|desktop> |
-secret set <id> <ENV> | secret remove <id> <ENV> | doctor | version | --self-test`
+loop [<app-id>] | secret set <id> <ENV> | secret remove <id> <ENV> | doctor | version | --self-test`
 
 `agent-hub stop` leaves apps running. Pass `--all` to stop the apps too.
 
@@ -98,6 +98,25 @@ Each app declares its runtime in `agenthub.json`:
 Apps bring their own databases and keep persistent files in their app data folder.
 An app's data, including its wallets and keys, is never deleted. Removing the data folder moves it to the hub's archive.
 AgentHub keeps the data folder in place by default. Uninstall with `keepData: false` to move a hub-managed data folder to `data-archive/` under the hub home. Reinstall reports the archive paths without restoring them automatically.
+
+### Agent loops
+
+An app offers an agent loop by exposing an MCP prompt named `<toolPrefix>_start` with no required arguments.
+Its text tells the agent what to do on each run. Write it so a fresh session can start without chat history,
+read the app's saved state through its tools, and end on its own. You can also expose a
+`<toolPrefix>_start_prompt` tool that returns the same text for clients without MCP prompt support. The
+existing manifest format is sufficient.
+
+The user chooses the app, a signed-in Claude Code or Codex CLI on AgentHub’s PATH, the interval and a time limit.
+Run `agent-hub loop` to see apps that offer a start prompt and `agent-hub loop <app-id>` to see its schedule.
+Use `agent-hub loop <app-id> --agent claude --every 4h --minutes 45` to opt in,
+`agent-hub loop <app-id> run` to run now, and `agent-hub loop <app-id> off` to turn off future runs.
+The `hub_agent_loop` MCP tool can read schedules or change one after the user explicitly agrees.
+
+An agent loop runs while AgentHub is running. It gets a fresh session with this app's MCP tools, a private
+working folder and a limited environment. The app can write to its own data through its tools. If a money
+tool requires owner approval, an agent loop cannot approve it. AgentHub keeps the last 50 run records and
+up to 1 MiB of recent output per app. See the [local API](page/API.md#agent-loops) for details.
 
 ## Keys: your apps' wallets and identities
 

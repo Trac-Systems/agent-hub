@@ -210,6 +210,37 @@ An amount mismatch returns `409 { ok: false, message: "Confirm 2.50 USD first." 
 the user's approval for a page action and Activity records the confirmed amount. Money calls initiated through the
 agent connector use `moneyApproval`. The page reloads the app detail right after a call.
 
+## Agent loops
+
+Apps offer an agent loop by publishing the MCP prompt `<toolPrefix>_start` with no required arguments.
+The prompt starts from a fresh session, uses app tools to read the app's saved state, and tells the agent when to end.
+An optional `<toolPrefix>_start_prompt` tool can return the same text for clients without MCP prompt support.
+The existing manifest format is sufficient.
+
+- `GET /api/app/:id/prompts` → `{ start: { name, text } | null }`. Use `text` for Copy start prompt.
+- `GET /api/app/:id/loop` → `{ id, available, schedule, running }`. `available` reports whether the app currently offers
+  its start prompt. `schedule` is null until configured, then `{ enabled, agent, everyHours, maxMinutes, lastRun, nextRun }`.
+  Dates are ISO 8601 strings or null. `running` is `{ startedAt, agent }` during a run and null otherwise.
+- `POST /api/app/:id/loop` with `{ enabled?, agent?, everyHours?, maxMinutes? }` → the same view.
+  Choose `claude` or `codex` and an interval of 1, 2, 4, 8, 12, or 24 hours when setting up a loop.
+  The run limit is 10–120 minutes and defaults to 45. A new schedule starts after one interval.
+  `{ "enabled": false }` turns off future runs and keeps the settings and history. Use the stop route to end an active run.
+- `POST /api/app/:id/loop/run` → the same view. A saved schedule supplies the agent and run limit, even if future runs are off.
+  Run now leaves the next scheduled time in place. Only one run per app can be active and only one scheduled run can be active
+  across AgentHub. A missing CLI is recorded and the next scheduled attempt waits until the next slot.
+- `POST /api/app/:id/loop/stop` → `{ id, stopped }`. Waits for the active run to end before returning.
+- `GET /api/app/:id/loop/history?lines=100` → `{ id, runs, log }`. Up to 50 runs, newest first, with
+  `{ startedAt, endedAt, exitCode, reason, agent }`. `exitCode` is null when no exit code was available.
+  `log` is recent stdout and stderr. The requested line count can range from 1 to 1000.
+
+Mutations use the usual page token and local origin. Missing apps return 404. Invalid settings return 400.
+Run and setup requests can return 409 if the app is unavailable or the requested run is already active.
+Removing an app removes its schedule and history. Updating the app preserves the settings. A schedule waits if the
+app's current release does not offer a start prompt.
+
+`hub_agent_loop` takes no arguments to list available apps, or `{ id }` for one app. To change a schedule, pass
+`id`, the schedule fields, and `userConfirmed: true` only after the user agrees.
+
 ## Activity
 
 ### `GET /api/activity?kind=&appId=&limit=`
@@ -405,6 +436,7 @@ that an agent read the request. Install and update status is tracked separately 
 | `install` | the full `/api/installs/:stagingId` body on every step change |
 | `update` | `{}` — refetch `/api/updates` |
 | `keys` | `{}` — refetch `/api/keys` |
+| `loop` | `{ id }` — refetch agent loop settings and history for that app |
 | `approval` | `{ id, done? }` — refetch `/api/approvals` |
 
 The page reconnects with backoff (1 s → 15 s) and shows "Lost the hub. Reconnecting…" meanwhile.
