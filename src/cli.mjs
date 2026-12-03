@@ -89,7 +89,6 @@ export async function cli(argv = process.argv.slice(2), {
       const [action, id, name] = args;
       if (args.length !== 3 || !['set', 'remove'].includes(action)) throw new Error(usage);
       checkSecretNames(id, name);
-      if (process.platform === 'win32') throw new Error('AgentHub does not support Windows secret storage yet.');
       if (action === 'set') {
         // Only names the app declares. Never echo the name: a pasted secret in its place must not reach the screen.
         const declared = declaredSecrets(paths, id);

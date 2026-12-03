@@ -288,7 +288,7 @@ Use the same file as the browser tab icon (`<link rel="icon">`) and as the manif
 ### Secrets
 
 `secrets`: list of `{ "env": "NAME", "label": "Short label", "required": true|false, "help": "tooltip text" }`.
-The hub stores them in the OS keychain and passes them only as environment variables to the app's own processes.
+The hub stores them in the OS keychain on macOS and Linux or in DPAPI-encrypted files under the hub home's `secrets/` folder on Windows. The hub passes them only as environment variables to the app's own processes.
 No tool, log, panel or agent ever sees a secret value.
 
 ### Permissions

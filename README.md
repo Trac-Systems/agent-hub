@@ -81,7 +81,8 @@ loop [<app-id>] | secret set <id> <ENV> | secret remove <id> <ENV> | doctor | ve
 
 `agent-hub stop` leaves apps running. Pass `--all` to stop the apps too.
 
-Data lives in `~/.agent-hub` (`AGENT_HUB_HOME` overrides it). Secrets go into your system keychain, never into chat.
+Data lives in `~/.agent-hub` (`AGENT_HUB_HOME` overrides it). Enter secrets in your terminal, never in chat.
+macOS and Linux use the system keychain. Windows uses DPAPI to encrypt each secret for your Windows account and stores it in the hub home under `secrets/`.
 
 ## For app developers
 

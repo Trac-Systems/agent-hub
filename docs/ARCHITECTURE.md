@@ -35,7 +35,7 @@ The hub is one Node program, `agent-hub`, running as the user. It has no native 
 | `src/tools/hub-tools.mjs` | A | hub tool definitions; install/update tools call B's `InstallService` |
 | `src/instructions.mjs` | A | MCP server instructions text (security rule, how to use the hub) |
 | `src/activity.mjs` | A | `logActivity({ kind, appId, text, money?, agent? })`, `readActivity({ limit, kind })` |
-| `src/secrets/keychain.mjs` | A | macOS `security`, Linux `secret-tool`, Windows: refuse with a clear message in phase 1 |
+| `src/secrets/keychain.mjs` | A | macOS `security`, Linux `secret-tool`, Windows DPAPI files under the hub home's `secrets/` folder |
 | `src/sources/*.mjs` | B | Trac registry (signed index), GitHub repo/releases, URL, local; add/remove/list sources |
 | `src/install/*.mjs` | B | fetch, verification, staging, runtime preparation, checks, activate, rollback |
 | `src/security/*.mjs` | B | `scan(dir, manifest) → report`, review records, gate |

@@ -1,4 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { run } from '../exec.mjs';
 import { hubPaths } from '../paths.mjs';
 
@@ -18,13 +20,102 @@ export function checkSecretNames(id, env) {
   }
 }
 
+function windowsKeychain(paths, service, execute) {
+  const unavailable = 'AgentHub could not use your system keychain.';
+  const status = { backend: 'Windows DPAPI' };
+
+  function secretFile(id, env) {
+    checkSecretNames(id, env);
+    // Keep distinct names on case-insensitive drives and avoid Windows device names.
+    const name = createHash('sha256').update(String(env)).digest('hex') + '.dpapi';
+    return join(paths.home, 'secrets', service, 'app-' + id, name);
+  }
+
+  async function dpapi(script, input, timeoutMs) {
+    const command = Buffer.from(`
+      $ErrorActionPreference = 'Stop'
+      try {
+        Add-Type -AssemblyName System.Security
+        $entropy = [Text.Encoding]::UTF8.GetBytes('${service}')
+        $scope = [Security.Cryptography.DataProtectionScope]::CurrentUser
+        ${script}
+      } catch { exit 1 }
+    `, 'utf16le').toString('base64');
+    const result = await execute(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', command],
+      { input, timeoutMs });
+    if (result.code !== 0 || result.timedOut || result.truncated) throw new Error(unavailable);
+    return result.stdout.trim();
+  }
+
+  return {
+    async get(id, env) {
+      const file = secretFile(id, env);
+      let encrypted;
+      try { encrypted = await readFile(file); }
+      catch (error) {
+        if (error.code === 'ENOENT') return undefined;
+        throw new Error(unavailable);
+      }
+      try {
+        const encoded = await dpapi(`
+          $encrypted = [Convert]::FromBase64String([Console]::In.ReadLine())
+          $value = [Security.Cryptography.ProtectedData]::Unprotect($encrypted, $entropy, $scope)
+          [Console]::WriteLine([Convert]::ToBase64String($value))
+        `, encrypted.toString('base64') + '\n');
+        const bytes = Buffer.from(encoded, 'base64');
+        if (!bytes.length || bytes.toString('base64') !== encoded) throw new Error(unavailable);
+        return bytes.toString('utf8');
+      } catch { throw new Error(unavailable); }
+    },
+    async set(id, env, value) {
+      const file = secretFile(id, env);
+      if (!value || value.includes('\0')) throw new Error('Enter a non-empty value for the secret.');
+      const temporary = file + '.' + randomUUID() + '.tmp';
+      try {
+        await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+        try {
+          await dpapi(`
+            $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadLine()))
+            $value = [Convert]::FromBase64String([Console]::In.ReadLine())
+            $encrypted = [Security.Cryptography.ProtectedData]::Protect($value, $entropy, $scope)
+            $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            $acl = [Security.AccessControl.FileSecurity]::new()
+            $acl.SetOwner($user)
+            $acl.SetAccessRuleProtection($true, $false)
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', 'Allow'))
+            $file = [IO.FileStream]::new($path, 'CreateNew', 'FullControl', 'None', 4096, 'None', $acl)
+            try { $file.Write($encrypted, 0, $encrypted.Length); $file.Flush($true) }
+            finally { $file.Dispose() }
+          `, Buffer.from(temporary).toString('base64') + '\n' + Buffer.from(value).toString('base64') + '\n');
+          await rename(temporary, file);
+        } finally { await rm(temporary, { force: true }); }
+      } catch { throw new Error(unavailable); }
+    },
+    async remove(id, env) {
+      const file = secretFile(id, env);
+      try { await rm(file, { force: true }); }
+      catch { throw new Error(unavailable); }
+    },
+    async available() {
+      try {
+        await dpapi(`
+          $sample = [byte[]]@(42)
+          $encrypted = [Security.Cryptography.ProtectedData]::Protect($sample, $entropy, $scope)
+          $result = [Security.Cryptography.ProtectedData]::Unprotect($encrypted, $entropy, $scope)
+          if ($result.Length -ne 1 -or $result[0] -ne $sample[0]) { exit 1 }
+        `, '', 3000);
+        return { available: true, ...status };
+      } catch { return { available: false, ...status, message: unavailable }; }
+    },
+  };
+}
+
 export function createKeychain({ paths = hubPaths(), platform = process.platform, execute = run } = {}) {
   const service = 'agent-hub-' + createHash('sha256').update(paths.home).digest('hex').slice(0, 24);
+  if (platform === 'win32') return windowsKeychain(paths, service, execute);
   const supported = platform === 'darwin' || platform === 'linux';
-  const unavailable = platform === 'win32'
-    ? 'AgentHub does not support Windows secret storage yet.'
-    : platform === 'linux' ? 'The Linux system keychain is unavailable. It needs secret-tool and a running Secret Service.'
-      : 'AgentHub could not use your system keychain.';
+  const unavailable = platform === 'linux' ? 'The Linux system keychain is unavailable. It needs secret-tool and a running Secret Service.'
+    : 'AgentHub could not use your system keychain.';
 
   function identifiers(id, env) {
     checkSecretNames(id, env);
