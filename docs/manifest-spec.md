@@ -182,6 +182,8 @@ already recorded there, must match.
 
 - `paths.data`: default data folder, e.g. `"{home}/.intercom-gator"`. Use the same default as the standalone app, so
   the hub and standalone use share one data folder and the user can switch freely. The user may pick another folder.
+  A data folder must not overlap the data folder of any other installed app: the same folder, a folder inside it, or
+  a folder containing it is rejected at install time. Reinstalling or updating an app keeps its own folder.
 - `paths.config`: optional file inside the data folder that the app's commands take, e.g. `"{data}/trader.json"`.
 
 ### Run

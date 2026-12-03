@@ -124,7 +124,7 @@ the catalog after a reconnect. Calls to list tools still go to the daemon.
 ```js
 const svc = new InstallService({ paths, state, sources, activity, supervisor, now });
 await svc.search(query)                       // → [{ id, name, description, version, sourceId, trust }]
-await svc.plan(ref)                           // fetch + verify + stage + deps without scripts → { stagingId, manifest, trust, files, review checklist, permissions }
+await svc.plan(ref)                           // fetch + verify + stage + deps without scripts → { stagingId, manifest, trust, files, review checklist, permissions, dataFolder }
 await svc.scan(stagingId)                     // → { stagingId, status, counts: { fail, warn, info }, groups }
 await svc.scan(stagingId, { rule, page: 1 })   // → { stagingId, status, rule, page, pageSize, total, nextPage, findings }
 await svc.submitReview(stagingId, review)     // agent's review { verdict: 'pass'|'warn'|'fail', summary, findings[], checked[] }
