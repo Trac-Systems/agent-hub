@@ -5,7 +5,7 @@ import { useStore, toast } from '../lib/store.js';
 import { api } from '../lib/api.js';
 import { hrefFor, go } from '../lib/router.js';
 import { askAgent, getPrompt, closeOverlay, openUpdate, refreshUpdates, refreshState } from '../lib/actions.js';
-import { Icon, Glyph, Trust, Tip, Copy, Chip } from './ui.js';
+import { Icon, Glyph, Trust, Tip, Copy, Chip, Revoked } from './ui.js';
 import { plural } from '../lib/format.js';
 import { NextStep, useRequest } from './handoff.js';
 import { stateText } from '../lib/handoff.js';
@@ -87,6 +87,18 @@ function Findings({ items }) {
   </div>`;
 }
 
+// Native binaries in the release (path + SHA-256), so the user sees what will run outside JavaScript.
+function NativeFiles({ files }) {
+  const list = Object.entries(files || {});
+  const [open, setOpen] = useState(list.length <= 4);
+  if (!list.length) return null;
+  return html`<div class="native" aria-label="Native files">
+    <div class="native-h"><${Icon} name="file" cls="ic-sm" /><span>${plural(list.length, 'native file')}, pinned by hash</span>
+      ${list.length > 4 && html`<button class="link" style="font-size:12px;margin-left:auto" aria-expanded=${String(open)} onClick=${() => setOpen(!open)}>${open ? 'Hide' : 'Show'}</button>`}</div>
+    ${open && html`<ul>${list.map(([file, hash]) => html`<li><span class="mono p" title=${file}>${file}</span><span class="mono h" title=${'SHA-256 ' + hash}>${String(hash).slice(0, 12)}</span></li>`)}</ul>`}
+  </div>`;
+}
+
 const HOST = { p2p: 'Trac peers', localhost: 'this computer' };
 function Permissions({ p }) {
   if (!p) return null;
@@ -120,7 +132,9 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
   // 'failed' has no place in the sequence: a failed check stops at the review, a failed install or start at step 5.
   const checksFailed = s?.scan?.status === 'fail' || s?.review?.verdict === 'fail';
   const at = step === 'failed' ? (checksFailed ? 3 : 5) : ['none', 'fetch', 'scan', 'review', 'confirm', 'start', 'done'].indexOf(step);
-  const scanState = !s?.scan ? (step === 'scan' ? 'now' : 'todo') : s.scan.status === 'running' ? 'now' : s.scan.status === 'fail' ? 'fail' : s.scan.status === 'warn' ? 'warn' : 'done';
+  // A release staged from a link (or by an agent that stopped) sits at "scan" with no scan yet: nothing is running.
+  const scanIdle = step === 'scan' && !s?.scan;
+  const scanState = !s?.scan ? (step === 'scan' && !scanIdle ? 'now' : 'todo') : s.scan.status === 'running' ? 'now' : s.scan.status === 'fail' ? 'fail' : s.scan.status === 'warn' ? 'warn' : 'done';
   const revState = s?.review ? (s.review.verdict === 'fail' ? 'fail' : s.review.verdict === 'warn' ? 'warn' : 'done') : step === 'review' ? 'now' : 'todo';
   // One count everywhere: warnings from the scan plus warnings from the review (info notes are not warnings).
   const scanWarn = countSev(s?.scan?.findings, 'warn');
@@ -143,13 +157,16 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
   };
   // Staged and scanned, but no review yet (the agent stopped after the scan, or the plan came from elsewhere):
   // the sheet would otherwise wait at step 3 with nothing to press. Ask the agent to finish this staging.
-  const needsReview = at === 3 && !s?.review && !!s?.scan && s.scan.status !== 'running' && !failed;
+  // Added from a link: staged, but no agent has scanned it yet. The same request covers the scan and the review.
+  const needsReview = !failed && !s?.review && ((at === 3 && !!s?.scan && s.scan.status !== 'running') || (scanIdle && (!queued || asked === s?.stagingId)));
   const [asked, setAsked] = useState('');
   const reviewText = s?.stagingId ? `Finish the AgentHub review of the staged ${kind} of ${item.id} (stagingId ${s.stagingId}): call hub_security_scan with that stagingId, read the flagged files, then hub_submit_review with file and line evidence. Do not stage it again.` : '';
   const askReview = async () => {
     if (await askAgent(reviewText, item.id, `Use AgentHub to review ${item.id}`, { inline: true, kind, target: item.id, name: item.name })) setAsked(s.stagingId);
   };
   const reviewAsked = asked === s?.stagingId;
+  const askBox = !reviewAsked && reviewText && html`<div class="sx"><${Copy} text=${reviewText} prompt label="Copy" onCopied=${() => setAsked(s.stagingId)} />
+    <p class="note"><${Icon} name="info" cls="ic-sm" /><span>${scanIdle ? 'The release is staged. Your agent runs the hub scan and reviews the code.' : 'The scan is in, but no review yet.'} Send this to your agent, or paste it into its chat.</span></p></div>`;
   const confirm = async () => {
     setBusy(true);
     try { await api.post(`/api/installs/${s.stagingId}/confirm`, { acceptWarnings: nWarn > 0 && accept }); }
@@ -180,7 +197,7 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
     action = html`<button class="btn pri" disabled=${!canOk || busy || at >= 5} onClick=${confirm} aria-describedby="ok-why">${at >= 5 ? (kind === 'update' ? 'Updating…' : 'Installing…') : `${verb} ${item.name}`}</button>`;
   }
   const why = failed || startFailed ? '' : at === 0 ? (queued ? stateText(p, kind) : closed ? 'Your agent closed the request' : sent ? (noAgent ? 'Waiting for an agent to connect…' : 'Waiting for your agent…') : '')
-    : needsReview ? (reviewAsked ? (noAgent ? 'Waiting for an agent to connect…' : 'Waiting for your agent\u2019s review…') : 'Your agent has not reviewed it yet')
+    : needsReview ? (reviewAsked ? (noAgent ? 'Waiting for an agent to connect…' : 'Waiting for your agent\u2019s review…') : scanIdle ? 'Your agent has not scanned it yet' : 'Your agent has not reviewed it yet')
     : at < 4 ? 'Waits for the scan and the review'
     : startFailed ? ''
     : ready && missing.length ? `Set the ${missing.map((m) => m.label.toLowerCase()).join(' and ')} first`
@@ -201,13 +218,14 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
       <//>
       <${Step} n="2" state=${scanState} title="Hub scan" end=${s?.scan?.packages ? plural(s.scan.packages, 'package') : ''}>
         ${scanState === 'now' && html`<div class="sd">Checking packages, install scripts, hosts and file access. Nothing runs yet.</div>`}
+        ${scanIdle && html`<div class="sd">Waits for your agent to run the hub scan. Nothing runs yet.</div>`}
+        ${needsReview && at === 2 && askBox}
         ${s?.scan && s.scan.status !== 'running' && html`<div class="sd">${scanLine(s.scan)}</div>
-          <${Findings} items=${s.scan.findings} />`}
+          <${Findings} items=${s.scan.findings} /><${NativeFiles} files=${s.scan.nativeFiles} />`}
       <//>
       <${Step} n="3" state=${revState} title="Agent review" end=${s?.review?.agent || ''}>
         ${revState === 'now' && html`<div class="sd">Your agent reads the code and reports back with file and line.</div>`}
-        ${needsReview && !reviewAsked && reviewText && html`<div class="sx"><${Copy} text=${reviewText} prompt label="Copy" onCopied=${() => setAsked(s.stagingId)} />
-          <p class="note"><${Icon} name="info" cls="ic-sm" /><span>The scan is in, but no review yet. Send this to your agent, or paste it into its chat.</span></p></div>`}
+        ${needsReview && at === 3 && askBox}
         ${s?.review && html`<div class="sd">${revWarn > 0 && html`<b class="wcount">${plural(revWarn, 'warning')}.</b> `}${s.review.summary}</div><${Findings} items=${s.review.findings} />`}
       <//>
       <${Step} n="4" state=${at >= 5 ? 'done' : failed ? 'fail' : at === 4 ? 'act' : 'todo'} title="Your OK">
@@ -234,20 +252,40 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
   </div>`;
 }
 
+// What the sheet says about where the release comes from, before the steps.
+function TrustIntro({ trust, trustLabel }) {
+  if (trust === 'reviewed') return html`<div class="note" style="color:var(--info)"><${Icon} name="shieldCheck" cls="ic-sm" /><span>${trustLabel || 'Reviewed by Trac'}. Trac checked this exact release. It still gets the hub scan and your agent's review, and you can accept warnings, never failures.</span></div>`;
+  if (trust === 'community') return html`<div class="note"><${Icon} name="globe" cls="ic-sm" /><span>Community app, not reviewed by Trac. It gets the full security review. You can accept warnings, never failures.</span></div>`;
+  return null;
+}
+
 export function InstallSheet({ id }) {
   const lib = useStore((s) => s.library);
-  const item = lib?.find((l) => l.id === id);
   const staging = useStaging(id, 'install');
-  if (!lib) return null;
-  if (!item) return html`<${Sheet} label="Install" onClose=${closeOverlay}><div class="sheet-b"><p>Unknown app “${id}”.</p></div><//>`;
+  const staged = useStore((s) => (s.hub?.installs || []).some((i) => i.id === id && i.kind === 'install'));
+  // An app added from a link is staged before (or without) a library row: the staged release describes it.
+  const listed = lib?.find((l) => l.id === id);
+  const item = listed || (staging && {
+    id, name: staging.name || staging.manifest?.name || id, version: staging.version, trust: staging.trust || 'community',
+    trustLabel: staging.trustLabel, publisher: staging.manifest?.publisher || '', description: staging.manifest?.description || '',
+  });
+  if (!lib && !staged) return null;
+  if (!item) {
+    return html`<${Sheet} label="Install" onClose=${closeOverlay}><div class="sheet-b">${staged ? html`<div class="skel" style="height:120px"></div>` : html`<p>Unknown app “${id}”.</p>`}</div><//>`;
+  }
   if (item.kind === 'hub') return html`<${HubUpdateSheet} />`;
+  // The staged release's trust wins: it is the exact release the user approves.
+  const trust = staging?.trust || item.trust;
+  const trustLabel = staging?.trustLabel || item.trustLabel;
   const requirement = staging?.requiresAgentHub ?? item.requiresAgentHub;
+  const revoked = listed?.revoked && !staging?.stagingId;
   return html`<${Sheet} label=${'Install ' + item.name} onClose=${closeOverlay}>
-    <div class="sheet-h"><${Glyph} id=${item.id} name=${item.name} size="lg" />
-      <div><h2>Install ${item.name}</h2><div class="sub"><span class="mono">${item.version}</span><span>·</span><${Trust} trust=${item.trust} /><span>·</span><span>${item.publisher}</span></div></div>
+    <div class="sheet-h"><${Glyph} id=${item.id} iconKey=${listed?.iconKey} name=${item.name} size="lg" />
+      <div><h2>Install ${item.name}</h2><div class="sub"><span class="mono">${staging?.version || item.version}</span><span>·</span><${Trust} trust=${trust} trustLabel=${trustLabel} />${item.publisher && html`<span>·</span><span>${item.publisher}</span>`}</div></div>
       <button class="btn ghost icon x" aria-label="Close" onClick=${closeOverlay}><${Icon} name="x" /></button></div>
-    ${requirement ? html`<${HubRequirement} requirement=${requirement} offer=${staging?.hubUpdate ?? item.hubUpdate} />` : html`<${Flow} kind="install" item=${item} staging=${staging} onDone=${() => { closeOverlay(); go(hrefFor.app(item.id).slice(1)); }}
-      intro=${item.trust === 'community' && html`<div class="note" style="color:var(--warn)"><${Icon} name="globe" cls="ic-sm" /><span>Community app, not reviewed by Trac. You can accept warnings, never failures.</span></div>`}
+    ${revoked ? html`<div class="sheet-b"><${Revoked} revocation=${listed.revocation} /><p class="faint" style="font-size:13px">Trac withdrew ${item.name} ${item.version}, so it cannot be installed. A newer release shows up here once it is available.</p></div>`
+      : requirement ? html`<${HubRequirement} requirement=${requirement} offer=${staging?.hubUpdate ?? item.hubUpdate} />` : html`<${Flow} kind="install" item=${item} staging=${staging} onDone=${() => { closeOverlay(); go(hrefFor.app(item.id).slice(1)); }}
+      intro=${html`<${TrustIntro} trust=${trust} trustLabel=${trustLabel} />`}
       footLeft=${html`<${Tip} text="You can close this sheet. The install keeps going and shows up here again." pos="start" />`} />`}
   <//>`;
 }
