@@ -6,9 +6,16 @@ import { hubPaths } from './paths.mjs';
 export function createActivity(paths = hubPaths(), { now = () => new Date(), redact = value => value, onAppend = () => {} } = {}) {
   let pending = Promise.resolve();
   return {
-    logActivity({ kind, appId, text, money, agent, amount }) {
-      const row = redact({ time: new Date(now()).toISOString(), kind, appId, text: typeof text === 'string' ? hidePrivateLinks(text) : text, money, agent, amount });
+    logActivity({ kind, appId, text, money, agent, amount, eventId }) {
+      const row = redact({ time: new Date(now()).toISOString(), kind, appId, text: typeof text === 'string' ? hidePrivateLinks(text) : text, money, agent, amount, eventId });
       const write = pending.then(async () => {
+        if (eventId) {
+          const contents = await readFile(paths.activity, 'utf8').catch(error => {
+            if (error.code === 'ENOENT') return '';
+            throw error;
+          });
+          if (contents.includes(JSON.stringify('eventId') + ':' + JSON.stringify(eventId))) return;
+        }
         await mkdir(dirname(paths.activity), { recursive: true, mode: 0o700 });
         await appendFile(paths.activity, JSON.stringify(row) + '\n', { mode: 0o600 });
         onAppend(row);

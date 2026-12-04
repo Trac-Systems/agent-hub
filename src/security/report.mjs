@@ -1,3 +1,4 @@
+import { trustLabel } from '../sources/reviewed.mjs';
 import { RULES } from './rules.mjs';
 
 const SUMMARY_BYTES = 20_000;
@@ -17,6 +18,8 @@ export function scanSummaryText(summary) {
   const counts = ['fail', 'warn', 'info'].map(severity => summary.counts[severity] + ' ' + severity).join(', ');
   return [
     'Scan ' + summary.status + ' (' + counts + '). Staging ID ' + summary.stagingId + '.',
+    ...(summary.trustLabel ? [summary.trustLabel] : []),
+    ...(summary.nativeFileCount ? ['Native files: ' + summary.nativeFileCount + '.'] : []),
     ...summary.groups.map(group => group.severity + ' ' + group.rule + ' (' + group.count + ')'),
     'Open the full findings with the staging ID, a rule ID and page 1.',
   ].join('\n');
@@ -31,7 +34,7 @@ function tellUser(counts, known) {
     (known ? ' (' + known + ' already explained by the publisher)' : '') + '. Do not list them unless the user asks.';
 }
 
-export function summarizeScan({ stagingId, status, findings }) {
+export function summarizeScan({ stagingId, status, findings, trust, nativeFiles }) {
   const counts = { fail: 0, warn: 0, info: 0 };
   const byRule = new Map();
   for (const item of findings) {
@@ -63,7 +66,20 @@ export function summarizeScan({ stagingId, status, findings }) {
     return group;
   });
   const known = findings.filter(item => item.known).length;
-  const result = { stagingId, status, level: counts.fail ? 'stop' : 'go', counts, known, tellUser: tellUser(counts, known), groups };
+  const result = { stagingId, status, level: counts.fail ? 'stop' : 'go', counts, known, tellUser: tellUser(counts, known), groups,
+    ...(trust && { trust, ...trustLabel(trust) }) };
+  if (nativeFiles) {
+    const files = Object.entries(nativeFiles);
+    const listed = [];
+    let nativeBytes = 0;
+    for (const [path, hash] of files) {
+      nativeBytes += size(path) + size(hash) + 2;
+      if (nativeBytes > 4000) break;
+      listed.push([path, hash]);
+    }
+    result.nativeFiles = Object.fromEntries(listed);
+    result.nativeFileCount = files.length;
+  }
   const compact = scanSummaryText(result);
   const duplicated = compact.startsWith('{');
   let bytes = size({ content: [{ type: 'text', text: compact }], structuredContent: result });

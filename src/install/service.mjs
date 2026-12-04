@@ -15,7 +15,8 @@ import { findTool, pythonCandidates } from '../runtime/tools.mjs';
 import { runtimeReview } from '../instructions.mjs';
 import { ensureHome } from '../paths.mjs';
 import { createKeychain, missingSecrets, missingSecretsMessage } from '../secrets/keychain.mjs';
-import { SourceStore } from '../sources/index.mjs';
+import { OFFICIAL_ID_MESSAGE, revokedMessage, SourceStore } from '../sources/index.mjs';
+import { releaseRef, trustLabel } from '../sources/reviewed.mjs';
 import { readJson, StateStore, writeJsonAtomic } from '../state.mjs';
 import { pageScan, summarizeScan } from '../security/report.mjs';
 import { readReview, requireGate, saveReview, stagedReviewFile } from '../security/review.mjs';
@@ -29,6 +30,7 @@ import { stageRelease } from './archive.mjs';
 import { releaseVars, runInstallChecks } from './checks.mjs';
 import { archiveEntries, canonicalPath, createArchive } from './data-archive.mjs';
 import { installDependencies, packageInventory, runApprovedScripts } from './npm.mjs';
+import { collectNativeFiles, requireReviewedNativeFiles } from './native-files.mjs';
 import { renameInstallPath } from './rename.mjs';
 import { copyReviewedTree, inside, moveReleaseTree, treeSnapshot } from './tree.mjs';
 
@@ -76,6 +78,8 @@ function manifestDiff(before, after) {
 export class InstallService {
   #tail = Promise.resolve();
   #checkedUpdates = false;
+  #checkingUpdates;
+  #reconcilingRevocations;
 
   constructor({
     paths, state, sources, activity, supervisor, keychain, now = Date.now, fetch = globalThis.fetch,
@@ -230,28 +234,37 @@ export class InstallService {
     return { ...pending, root, dir };
   }
 
-  async search(query = '') {
+  async search(query = '', { catalog, includeRevoked = false, verifyReviewed = true } = {}) {
     const text = String(query).trim().toLowerCase();
-    const catalog = await this.sources.catalog();
-    const hubCandidate = selectHubUpdate(catalog, this.hubVersion);
+    catalog ??= await this.sources.catalog({ includeBlocked: includeRevoked });
+    const hubCandidate = selectHubUpdate(catalog.filter(release => !release.blocked), this.hubVersion);
     const matches = new Map();
     for (const release of catalog) {
       const { id, name, description, version, kind } = release.manifest;
+      if (release.blocked && (!includeRevoked || !release.revocation || release.blocked === OFFICIAL_ID_MESSAGE)) continue;
       if (kind === 'hub' && !trustedHubRelease(release)) continue;
       if (![id, name, description ?? ''].some(value => value.toLowerCase().includes(text))) continue;
       const key = release.sourceId + '/' + id;
+      const revoked = Boolean(release.revocation);
       const existing = matches.get(key);
-      if (existing && compareVersions(existing.version, version) >= 0) continue;
+      if (existing && ((!existing.revoked && revoked) ||
+          (existing.revoked === revoked && compareVersions(existing.version, version) >= 0))) continue;
       const range = unmetHubRequirement(release.manifest, this.hubVersion);
       const requiresAgentHub = range && new HubCompatibilityError(release.manifest, range, this.hubVersion).requirement;
       const hubUpdate = requiresAgentHub && hubCandidate && !unmetHubRequirement(release.manifest, hubCandidate.manifest.version)
         ? hubUpdateView(this.hubVersion, hubCandidate) : undefined;
-      matches.set(key, { id, name, description: description ?? '', version, sourceId: release.sourceId, trust: release.trust,
+      matches.set(key, { id, name, description: description ?? '', version, sourceId: release.sourceId, release, revoked,
+        ...(revoked && { revocation: release.revocation }),
         ...(kind === 'hub' && { kind, updateAvailable: Boolean(hubCandidate) }),
         ...(requiresAgentHub && { requiresAgentHub, hubUpdate }),
       });
     }
-    return [...matches.values()].sort((a, b) => Number(b.trust === 'verified') - Number(a.trust === 'verified') ||
+    const rows = await Promise.all([...matches.values()].map(async ({ release, ...row }) => {
+      const trust = verifyReviewed && this.sources.catalogTrust
+        ? await this.sources.catalogTrust(release, this.archiveLimits) : release.trust;
+      return { ...row, trust, ...trustLabel(trust) };
+    }));
+    return rows.sort((a, b) => Number(b.trust === 'verified') - Number(a.trust === 'verified') ||
       a.id.localeCompare(b.id, 'en') || a.sourceId.localeCompare(b.sourceId, 'en'));
   }
 
@@ -275,6 +288,7 @@ export class InstallService {
   async #plan(release) {
     const manifest = requireManifest(release.manifest);
     const hub = manifest.kind === 'hub';
+    if (release.blocked) throw new Error(release.blocked);
     if (!['community', 'verified'].includes(release.trust)) throw new Error('The release has no source trust information.');
     if (hub && !trustedHubRelease(release)) throw new Error('AgentHub updates require a verified release from the signed Trac app list.');
     if (hub && compareVersions(manifest.version, this.hubVersion) <= 0) throw new Error('AgentHub is already on this version or newer.');
@@ -299,6 +313,8 @@ export class InstallService {
     await mkdir(root, { mode: 0o700 });
     try {
       const staged = await stageRelease(release, join(root, 'release'), { fetch: this.fetch, archiveLimits: this.archiveLimits });
+      const reviewed = release.reviewed && staged.archiveSha256 === release.reviewed.archiveSha256 ? release.reviewed : undefined;
+      const trust = reviewed ? 'reviewed' : release.trust;
       // Check paths while the release is still data. No commands from the manifest run during planning.
       const plannedVars = hub ? null : releaseVars(manifest, { app: staged.dir, paths: this.paths, node, data: active?.data });
       if (!hub) await this.#refuseSharedData(manifest.id, plannedVars.data, installedState);
@@ -322,9 +338,12 @@ export class InstallService {
         runtime.containerEngine = await selectContainerEngine(this.execute, this.toolFinder);
       }
       const { treeHash, files } = await treeSnapshot(staged.dir);
+      const nativeFiles = hub ? undefined : await collectNativeFiles(staged.dir);
+      if (reviewed) requireReviewedNativeFiles(nativeFiles, reviewed.nativeFiles);
       const packages = type === 'node' ? await packageInventory(staged.dir, manifest) : [];
       const record = {
-        stagingId, directory: relative(root, staged.dir), manifest, trust: release.trust, sourceId: release.sourceId,
+        stagingId, directory: relative(root, staged.dir), manifest, trust, sourceId: release.sourceId,
+        ...(reviewed && { reviewed }), ...(nativeFiles && { nativeFiles }),
         verified: staged.verified, publisherVerified: staged.publisherVerified, installed,
         plannedTreeHash: treeHash, treeHashVersion: 2, activeVersion: hub ? this.hubVersion : active?.version ?? null,
         gitDependencies, ...runtime,
@@ -334,7 +353,7 @@ export class InstallService {
       writeJsonAtomic(join(root, 'pending.json'), record);
       const publisherKeyChanged = publisherChanged(active, manifest);
       return {
-        stagingId, manifest, trust: release.trust, sourceId: release.sourceId, stagingPath: staged.dir,
+        stagingId, manifest, trust, ...trustLabel(trust), sourceId: release.sourceId, stagingPath: staged.dir,
         files: files.filter(file => !file.includes('node_modules/')),
         installScripts: packages.filter(pkg => pkg.events.length).map(({ pkg, file, events }) => ({ name: pkg.name, file, events })),
         ...(hub ? { kind: 'hub', verified: true, message: 'Verified the signed AgentHub release. Ask the user to confirm the update.' }
@@ -377,7 +396,8 @@ export class InstallService {
         selectedLock: stage.pythonSetup?.lockfile, runtimeNotes: stage.runtimeNotes,
       }), stage.knownFindings);
       await this.#unchanged(stage);
-      const report = { stagingId, treeHash, ...result };
+      const nativeFiles = stage.nativeFiles ?? await collectNativeFiles(stage.dir);
+      const report = { stagingId, treeHash, ...result, trust: stage.trust, nativeFiles };
       writeJsonAtomic(scanPath, report);
       return summarizeScan(report);
     });
@@ -399,6 +419,7 @@ export class InstallService {
   confirm(stagingId, options = {}) {
     return this.#serial(async () => {
       const stage = await this.#pending(stagingId);
+      await this.sources.requireAllowed?.(stage);
       const treeHash = await this.#unchanged(stage);
       await this.#checkCompatibility(stage.manifest);
       if (stage.manifest.kind === 'hub') {
@@ -583,6 +604,7 @@ export class InstallService {
         await move();
         await installPython(app, stage.pythonSetup, this.execute);
       }
+      if (!moved && stage.trust === 'reviewed') requireReviewedNativeFiles(await collectNativeFiles(stage.dir), stage.reviewed?.nativeFiles);
       if (active) {
         // A busy app can miss its status reply; a live app process still counts as running and is stopped first.
         const running = Boolean(this.supervisor.alive?.(id)) ||
@@ -595,17 +617,28 @@ export class InstallService {
       }
       if (active) writeJsonAtomic(this.#releaseFile(id, active.version), active);
       if (!moved) await move();
+      await runInstallChecks(release, vars, { execute: this.execute });
+      release.nativeFiles = await collectNativeFiles(app);
+      if (stage.trust === 'reviewed') requireReviewedNativeFiles(release.nativeFiles, stage.reviewed?.nativeFiles);
       selected = true;
       release = await this.#writeEntry(id, current => {
         const next = settingsFrom(release, current);
         writeJsonAtomic(this.#releaseFile(id, version), next);
         return next;
       });
-      await runInstallChecks(release, vars, { execute: this.execute });
       attemptedStart = true;
       await this.#start(id);
       await runInstallChecks(release, vars, { execute: this.execute, afterStart: true });
       await this.#health(id);
+      const finalNativeFiles = await collectNativeFiles(app);
+      if (stage.trust === 'reviewed') requireReviewedNativeFiles(finalNativeFiles, stage.reviewed?.nativeFiles);
+      if (JSON.stringify(release.nativeFiles) !== JSON.stringify(finalNativeFiles)) {
+        release = await this.#writeEntry(id, current => {
+          const next = { ...current, nativeFiles: finalNativeFiles };
+          writeJsonAtomic(this.#releaseFile(id, version), next);
+          return next;
+        });
+      }
     } catch (error) {
       if (error.appLaunchAttempted === false) attemptedStart = false;
       const recoveryErrors = [];
@@ -643,8 +676,8 @@ export class InstallService {
     this.updateTracker.forget(id);
     this.#checkedUpdates = false;
     await this.#log(active ? 'update' : 'install', id, manifest.name + ' ' + version + ' is running.');
-    return archivedData.length ? { ...release, archivedData,
-      message: 'Previous app data is available in the hub archive at ' + archivedData.join(', ') + '.' } : release;
+    return { ...release, ...trustLabel(release.trust), ...(archivedData.length && { archivedData,
+      message: 'Previous app data is available in the hub archive at ' + archivedData.join(', ') + '.' }) };
   }
 
   async #prune(id, versions) {
@@ -663,10 +696,39 @@ export class InstallService {
     return this.#checkedUpdates ? this.updateTracker.pending() : this.checkUpdates();
   }
 
-  async checkUpdates() {
-    const updates = await this.updateTracker.check();
-    this.#checkedUpdates = true;
-    return updates;
+  checkUpdates() {
+    this.#checkingUpdates ??= Promise.all([this.updateTracker.check(), this.refreshRevocations()]).then(([updates]) => {
+      this.#checkedUpdates = true;
+      return updates;
+    }).finally(() => { this.#checkingUpdates = undefined; });
+    return this.#checkingUpdates;
+  }
+
+  refreshRevocations(policy) {
+    this.#reconcilingRevocations ??= this.#refreshRevocations(policy).finally(() => { this.#reconcilingRevocations = undefined; });
+    return this.#reconcilingRevocations;
+  }
+
+  async #refreshRevocations(incoming) {
+    const policy = await (incoming ?? this.sources.policy?.());
+    if (!policy) return;
+    const { apps } = await this.state.read();
+    for (const [id, entry] of Object.entries(apps)) {
+      const version = entry.version ?? entry.manifest.version;
+      const ref = releaseRef({ id, version });
+      const revocation = policy.revoked.get(ref);
+      if (JSON.stringify(entry.revocation) === JSON.stringify(revocation)) continue;
+      if (revocation) {
+        const row = { kind: 'security', appId: id, eventId: 'revoked:' + ref, text: revokedMessage(revocation) };
+        if (typeof this.activity === 'function') await this.activity(row);
+        else await this.activity?.logActivity?.(row);
+      }
+      await this.#writeEntry(id, current => {
+        if (!current || (current.version ?? current.manifest.version) !== version) return current;
+        const { revocation: _, ...rest } = current;
+        return revocation ? { ...rest, revocation } : rest;
+      });
+    }
   }
 
   scheduleUpdates(options) { return scheduleUpdates(this, options); }
@@ -677,7 +739,7 @@ export class InstallService {
         // An explicit request checks the list now: the hourly result can predate a release published minutes ago.
         await this.checkUpdates();
         const candidate = await this.updateTracker.candidate(id);
-        if (!candidate) throw new Error('AgentHub is up to date.');
+        if (!candidate) throw new Error(this.updateTracker.refusal(id) ?? 'AgentHub is up to date.');
         const plan = await this.#plan(candidate);
         return { ...hubUpdateView(this.hubVersion, candidate), ...plan };
       }
@@ -686,9 +748,9 @@ export class InstallService {
       if (active.hold) throw new Error('Updates are on hold for this app.');
       await this.checkUpdates();
       const candidate = await this.updateTracker.candidate(id);
-      if (!candidate) throw new Error('No compatible update is available for this app.');
+      if (!candidate) throw new Error(this.updateTracker.refusal(id) ?? 'No compatible update is available for this app.');
       const plan = await this.#plan(candidate);
-      return { ...plan, ...updateView(active, candidate), diff: manifestDiff(active.manifest, candidate.manifest) };
+      return { ...updateView(active, candidate), ...plan, diff: manifestDiff(active.manifest, candidate.manifest) };
     });
   }
 
@@ -703,6 +765,7 @@ export class InstallService {
         throw new Error('The previous version’s files are missing.');
       }
       requireManifest(previous.manifest);
+      await this.sources.requireAllowed?.(previous);
       await this.#checkCompatibility(previous.manifest);
       selectNode(previous.manifest, { path: this.node, version: this.nodeVersion });
       const running = wasRunning(await this.supervisor.status(id));

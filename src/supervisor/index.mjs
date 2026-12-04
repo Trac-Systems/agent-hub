@@ -5,6 +5,7 @@ import { evaluateExpect, expandString, getPath } from '../manifest/expand.mjs';
 import { hidePrivateLinks } from '../secrets/public-data.mjs';
 import { appSecrets } from '../secrets/keychain.mjs';
 import { containerLogs, containerStatus, startContainer, stopContainer } from '../runtime/container.mjs';
+import { verifyNativeFiles } from '../install/native-files.mjs';
 import { capturedPath, tailLogs } from './logs.mjs';
 import { prepareCommand, runtimeVars } from './runtime.mjs';
 import { keeperPaths, launchKeeper, readKeeper } from './keeper.mjs';
@@ -210,6 +211,7 @@ export class Supervisor {
   async #start(entry, record, onLaunch = () => {}) {
     this.#closing.signal.throwIfAborted();
     const { manifest } = entry;
+    await verifyNativeFiles(entry.app, entry.nativeFiles);
     const current = await this.patientStatus(entry);
     if (current.running) {
       // Another version's process can answer for the shared data folder. That is not this version running.
@@ -345,8 +347,11 @@ export class Supervisor {
       record.timer = undefined;
       this.#serialize(record, async () => {
         if (record.wanted && !record.restartsPaused && !this.#closing.signal.aborted) await this.#start(record.entry, record);
-      }).catch(() => {
-        if (!record.keeper && !this.#closing.signal.aborted) this.#retry(record);
+      }).catch(error => {
+        if (error.nativeIntegrity) {
+          record.wanted = false;
+          this.log(error.message);
+        } else if (!record.keeper && !this.#closing.signal.aborted) this.#retry(record);
       });
     }, backoff(record.failures)).unref();
   }

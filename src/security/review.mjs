@@ -79,7 +79,7 @@ export function requireGate({ stagingId, treeHash, verified, trust, scan, review
   }
   requireWarningReview(scan, review);
   if (userConfirmed !== true) throw new Error('The user must explicitly confirm the installation.');
-  if (trust === 'community' && acceptWarnings !== true &&
+  if ((trust === 'community' || trust === 'reviewed') && acceptWarnings !== true &&
       (scan.status === 'warn' || review.verdict === 'warn' || scan.findings?.some(item => item.severity === 'warn'))) {
     throw new Error('The user must accept the security warnings before confirming.');
   }

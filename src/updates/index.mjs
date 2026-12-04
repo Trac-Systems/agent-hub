@@ -53,6 +53,7 @@ export function hubUpdateView(hubVersion, candidate) {
 export class UpdateTracker {
   #pending = new Map();
   #checking;
+  #refused = new Map();
 
   constructor({ state, sources, hubVersion }) {
     this.state = state;
@@ -65,11 +66,12 @@ export class UpdateTracker {
     const { apps } = await this.state.read();
     const hub = this.#pending.get(HUB_ID);
     return [...this.#pending.entries()].flatMap(([id, candidate]) => {
+      if (this.sources.blockedReason?.(candidate)) return [];
       if (id === HUB_ID) return [hubUpdateView(this.hubVersion, candidate)];
       const installed = Object.hasOwn(apps, id) ? apps[id] : undefined;
       if (!installed || !selectAppUpdate(installed, [candidate], this.hubVersion)) return [];
       const view = updateView(installed, candidate, this.hubVersion);
-      if (view.requiresAgentHub && hub && !unmetHubRequirement(candidate.manifest, hub.manifest.version)) {
+      if (view.requiresAgentHub && hub && !this.sources.blockedReason?.(hub) && !unmetHubRequirement(candidate.manifest, hub.manifest.version)) {
         view.hubUpdate = hubUpdateView(this.hubVersion, hub);
       }
       return [view];
@@ -80,11 +82,20 @@ export class UpdateTracker {
   async candidate(id) {
     const { apps } = await this.state.read();
     const stored = this.#pending.get(id);
+    if (stored && this.sources.blockedReason?.(stored)) return;
     if (id === HUB_ID) return stored;
     if (stored && Object.hasOwn(apps, id)) return selectAppUpdate(apps[id], [stored], this.hubVersion);
   }
 
-  forget(id) { this.#pending.delete(id); }
+  refusal(id) {
+    const stored = this.#pending.get(id);
+    return this.#refused.get(id) ?? (stored && this.sources.blockedReason?.(stored));
+  }
+
+  forget(id) {
+    this.#pending.delete(id);
+    this.#refused.delete(id);
+  }
 
   check() {
     if (!this.#checking) this.#checking = this.#check().finally(() => { this.#checking = undefined; });
@@ -100,7 +111,7 @@ export class UpdateTracker {
       const key = source.type === 'github' ? 'github:' + source.repo.toLowerCase() : source.id;
       if (!fetched.has(key)) {
         const promise = Promise.resolve().then(() => this.sources.releases(source, {
-          all: source.type === 'github', installedVersion: source.type === 'github' ? undefined : installedVersion,
+          includeBlocked: true, all: source.type === 'github', installedVersion: source.type === 'github' ? undefined : installedVersion,
         }));
         fetched.set(key, promise);
       }
@@ -111,7 +122,9 @@ export class UpdateTracker {
     const results = await Promise.allSettled(ids.map(async id => {
       if (id === HUB_ID) {
         const registry = sources.find(source => source.id === 'trac' && source.type === 'trac');
-        return [id, registry && selectHubUpdate(await load(registry), this.hubVersion)];
+        const candidates = registry ? await load(registry) : [];
+        return [id, selectHubUpdate(candidates.filter(candidate => !candidate.blocked), this.hubVersion),
+          selectHubUpdate(candidates.filter(candidate => candidate.blocked), this.hubVersion)?.blocked];
       }
       const installed = apps[id];
       if (installed.hold || installed.source?.type === 'local') return [id, undefined];
@@ -130,16 +143,22 @@ export class UpdateTracker {
         ? result.value.map(candidate => feeds[i].type === 'github' ? { ...candidate, sourceId: installed.sourceId } : candidate)
         : []);
       const rejected = check.find(result => result.status === 'rejected');
-      const candidate = selectAppUpdate(installed, candidates, this.hubVersion);
-      if (!candidate && rejected) throw rejected.reason;
-      return [id, candidate];
+      const candidate = selectAppUpdate(installed, candidates.filter(candidate => !candidate.blocked), this.hubVersion);
+      const refused = selectAppUpdate(installed, candidates.filter(candidate => candidate.blocked), this.hubVersion)?.blocked;
+      if (!candidate && !refused && rejected) throw rejected.reason;
+      return [id, candidate, refused];
     }));
 
     this.errors = [];
     for (const [i, result] of results.entries()) {
       if (result.status === 'rejected') this.errors.push({ id: ids[i], error: result.reason });
-      else if (result.value[1]) this.#pending.set(...result.value);
-      else this.#pending.delete(result.value[0]);
+      else {
+        const [id, candidate, refused] = result.value;
+        if (candidate) this.#pending.set(id, candidate);
+        else this.#pending.delete(id);
+        if (refused) this.#refused.set(id, refused);
+        else this.#refused.delete(id);
+      }
     }
     for (const id of this.#pending.keys()) if (id !== HUB_ID && !Object.hasOwn(apps, id)) this.#pending.delete(id);
     return this.pending();

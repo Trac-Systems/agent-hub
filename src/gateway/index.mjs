@@ -9,6 +9,7 @@ import {
   PromptListChangedNotificationSchema, ResourceListChangedNotificationSchema,
   ListToolsResultSchema, ListPromptsResultSchema, ListResourcesResultSchema, ListResourceTemplatesResultSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import { verifyNativeFiles } from '../install/native-files.mjs';
 import { prepareCommand } from '../supervisor/runtime.mjs';
 import { withOptionalDeadline } from './sdk.mjs';
 
@@ -79,6 +80,7 @@ class AppConnection {
     const { manifest } = this.entry;
     let client, transport;
     try {
+      await verifyNativeFiles(this.entry.app, this.entry.nativeFiles);
       const { argv, cwd, env } = await prepareCommand(this.entry, manifest.mcp, { redactor, keychain, interactive: true });
       if (this.closed) return;
       client = new AppClient({ name: 'agent-hub', version });
@@ -112,13 +114,13 @@ class AppConnection {
       this.gateway.changed();
     } catch (error) {
       await client?.close().catch(() => {});
-      if (!this.closed) this.#failed(redactor.text(error.message));
+      if (!this.closed) this.#failed(redactor.text(error.message), !error.nativeIntegrity);
     } finally {
       this.connecting = undefined;
     }
   }
 
-  #failed(message) {
+  #failed(message, retry = true) {
     if (this.closed) return;
     clearTimeout(this.stable);
     this.catalog.clear();
@@ -127,6 +129,7 @@ class AppConnection {
     const { id } = this.entry.manifest;
     this.gateway.log(`MCP for ${id} disconnected. ${message}`);
     this.gateway.changed();
+    if (!retry) return;
     const backoff = Math.min(60_000, 1000 * 2 ** this.failures++);
     this.timer = setTimeout(() => this.launch(), backoff).unref();
   }

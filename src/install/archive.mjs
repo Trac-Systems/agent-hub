@@ -13,7 +13,7 @@ export function releaseArchiveUrl(source) {
   return source.type === 'github' ? githubArchive(source.repo, source.tag) : source.url;
 }
 
-async function archiveRoot(root) {
+export async function archiveRoot(root) {
   const entries = await readdir(root, { withFileTypes: true });
   return entries.length === 1 && entries[0].isDirectory() ? join(root, entries[0].name) : root;
 }
@@ -52,7 +52,7 @@ export async function stageRelease(release, destination, { fetch = globalThis.fe
   }
 
   const archive = await download(fetch, releaseArchiveUrl(source), archiveLimits);
-  verifyDigest(archive, source.sha256);
+  const archiveSha256 = verifyDigest(archive, source.sha256);
   let signature = release.signature;
   if (release.signatureUrl) {
     if (signature) throw new Error('The release specifies two signatures.');
@@ -73,5 +73,5 @@ export async function stageRelease(release, destination, { fetch = globalThis.fe
       throw new Error('The archive manifest does not match its detached manifest.');
     }
   }
-  return { dir, manifest, verified: true, publisherVerified: signature !== undefined || release.trust === 'verified' };
+  return { dir, manifest, archiveSha256, verified: true, publisherVerified: signature !== undefined || release.trust === 'verified' };
 }
