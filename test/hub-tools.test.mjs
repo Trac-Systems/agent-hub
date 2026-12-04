@@ -16,7 +16,8 @@ function fixture() {
     search: fake('search'), plan: fake('plan'), scan: fake('scan'), submitReview: fake('submitReview'),
     confirm: fake('confirm'), updatePlan: fake('updatePlan'), rollback: fake('rollback'), uninstall: fake('uninstall'),
     hold: fake('hold'), skip: fake('skip'), updates: async () => [{ id: 'echo', version: '2.0.0' }],
-    sources: { list: fake('list'), refresh: fake('refresh'), add: fake('add'), remove: fake('remove') },
+    sources: { list: () => [{ id: 'trac', type: 'trac', url: 'https://example.invalid/index.json' },
+      { id: 'github-abc', type: 'github', repo: 'someone/apps' }], refresh: fake('refresh'), add: fake('add'), remove: fake('remove') },
   };
   const hub = createHubTools({
     supervisor: {
@@ -62,7 +63,6 @@ test('install and update tools use the InstallService API and propagate its revi
     ['confirm_install', { stagingId: 'staged-install', userConfirmed: false }, 'confirm', 'staged-install', { userConfirmed: false }],
     ['rollback', { id: 'echo' }, 'rollback', 'echo'],
     ['uninstall', { id: 'echo' }, 'uninstall', 'echo', { keepData: true }],
-    ['sources', {}, 'list'],
     ['sources', { action: 'refresh', id: 'trac' }, 'refresh', 'trac'],
     ['sources', { action: 'add', url: 'local:/fixture/data' }, 'add', 'local:/fixture/data'],
     ['sources', { action: 'remove', id: 'fixture' }, 'remove', 'fixture'],
@@ -74,6 +74,11 @@ test('install and update tools use the InstallService API and propagate its revi
     assert.equal(result.isError, undefined, tool);
     assert.deepEqual(result.structuredContent, { method, args });
   }
+  // Agents see each source's trust level, like the page.
+  assert.deepEqual((await call('sources', {})).structuredContent.sources, [
+    { id: 'trac', type: 'trac', name: 'Trac Systems', url: 'https://example.invalid/index.json', trust: 'verified', builtIn: true },
+    { id: 'github-abc', type: 'github', repo: 'someone/apps', name: 'someone/apps', url: 'https://github.com/someone/apps', trust: 'community', builtIn: false },
+  ]);
   assert.equal(calls.filter(([method]) => method === 'onChange').length, 5);
   assert.equal((await call('confirm_install', { stagingId: 'staged-install' })).isError, true);
   assert.equal((await call('submit_review', { stagingId: 'staged-install', review: { ...review, verdict: 'maybe' } })).isError, true);

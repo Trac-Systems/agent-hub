@@ -369,3 +369,13 @@ export class SourceStore {
     return allowed;
   }
 }
+
+// One view of a source for the page and for agents: name, kind and what its apps are trusted as.
+export function sourceView(source, { count = 0, lastError = null } = {}) {
+  const reviewed = source.id === REVIEWED_SOURCE_ID;
+  const builtIn = source.id === 'trac' || reviewed;
+  const name = source.name ?? (reviewed ? 'Reviewed by Trac' : builtIn ? 'Trac Systems' : source.repo ?? source.path ?? new URL(source.url).hostname);
+  return { id: source.id, type: source.type, ...(source.repo && { repo: source.repo }), name,
+    url: source.url ?? (builtIn ? 'Bundled with AgentHub' : source.repo ? 'https://github.com/' + source.repo : 'local:' + source.path),
+    trust: reviewed ? 'reviewed' : builtIn ? 'verified' : 'community', builtIn, count, lastError };
+}

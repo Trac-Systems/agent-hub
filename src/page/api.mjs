@@ -7,7 +7,7 @@ import { markUserStopped } from '../state.mjs';
 import { hideCredentials } from '../secrets/public-data.mjs';
 import { missingSecrets, missingSecretsMessage } from '../secrets/keychain.mjs';
 import { connectionInstructions } from '../connector/connect.mjs';
-import { appLinkRef, REVIEWED_SOURCE_ID } from '../sources/index.mjs';
+import { appLinkRef, REVIEWED_SOURCE_ID, sourceView } from '../sources/index.mjs';
 import { BundledRegistryError } from '../sources/registry.mjs';
 import { HUB_ID } from '../updates/index.mjs';
 import { createDashboard } from './dashboard.mjs';
@@ -21,14 +21,6 @@ const appIdPattern = /^[a-z0-9-]{2,40}$/;
 const params = /^[\w-]+$/;
 const decimal = value => (typeof value === 'string' || typeof value === 'number') && /^\d+(?:\.\d+)?$/.test(String(value));
 
-function sourceView(source, { count = 0, lastError = null } = {}) {
-  const reviewed = source.id === REVIEWED_SOURCE_ID;
-  const builtIn = source.id === 'trac' || reviewed;
-  const name = source.name ?? (reviewed ? 'Reviewed by Trac' : builtIn ? 'Trac Systems' : source.repo ?? source.path ?? new URL(source.url).hostname);
-  return { id: source.id, type: source.type, ...(source.repo && { repo: source.repo }), name,
-    url: source.url ?? (builtIn ? 'Bundled with AgentHub' : source.repo ? 'https://github.com/' + source.repo : 'local:' + source.path),
-    trust: reviewed ? 'reviewed' : builtIn ? 'verified' : 'community', builtIn, count, lastError };
-}
 
 function needBool(value, name) {
   if (value !== undefined && typeof value !== 'boolean') throw httpError(400, `Choose whether to ${name}.`);

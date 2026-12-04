@@ -2,6 +2,7 @@ import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { reviewPrompt } from '../instructions.mjs';
 import { trustLabel } from '../sources/reviewed.mjs';
+import { sourceView } from '../sources/index.mjs';
 import { markUserStopped } from '../state.mjs';
 import { scanSummaryText } from '../security/report.mjs';
 import { KeysError } from '../keys/error.mjs';
@@ -67,7 +68,10 @@ const tools = [
   ['keys_share', 'Copy a shareable network identity to another app after the user explicitly confirms.',
     { fromApp: id, fromKey: string, toApp: id, toKey: string, userConfirmed: bool },
     ['fromApp', 'fromKey', 'toApp', 'toKey', 'userConfirmed']],
-  ['sources', 'List, refresh, add, or remove app sources.', {
+  ['sources', 'List, refresh, add, or remove app sources. Each source has a trust level: the built-in Trac list is ' +
+    'official ("verified"); "Reviewed by Trac" (built in) marks exact community releases Trac reviewed and co-signed; every ' +
+    'other source is community. App IDs of official apps are reserved: no other source can offer or install an app with an ' +
+    'official app\'s ID. Every install, whatever its source, still gets the security review and the user\'s approval.', {
     action: choice('list', 'refresh', 'add', 'remove'), url: string, id: string,
   }],
   ['hold', 'Pause or resume update offers for an app.', { id, hold: bool }, ['id', 'hold']],
@@ -229,7 +233,12 @@ export function createHubTools({
         if (!id) throw new Error('Enter the source ID.');
         return sources.refresh(id);
       }
-      return sources.catalogSources?.() ?? sources.list();
+      // MCP structured results are objects, so the list is wrapped.
+      const all = await (sources.catalogSources?.() ?? sources.list());
+      return { sources: all.map(source => {
+        const { count, lastError, ...view } = sourceView(source, sources.sourceStatus?.get(source.id));
+        return { ...view, ...(lastError && { lastError }) };
+      }) };
     },
     hub_hold: async ({ id, hold }) => (await service()).hold(id, hold),
     hub_skip: async ({ id, version }) => (await service()).skip(id, version),
