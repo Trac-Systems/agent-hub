@@ -75,7 +75,8 @@ test('install and update tools use the InstallService API and propagate its revi
     assert.deepEqual(result.structuredContent, { method, args });
   }
   // Agents see each source's trust level, like the page.
-  assert.deepEqual((await call('sources', {})).structuredContent.sources, [
+  const listed = (await call('sources', {})).structuredContent;
+  assert.deepEqual(listed.items ?? listed, [
     { id: 'trac', type: 'trac', name: 'Trac Systems', url: 'https://example.invalid/index.json', trust: 'verified', builtIn: true },
     { id: 'github-abc', type: 'github', repo: 'someone/apps', name: 'someone/apps', url: 'https://github.com/someone/apps', trust: 'community', builtIn: false },
   ]);

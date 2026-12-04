@@ -233,12 +233,12 @@ export function createHubTools({
         if (!id) throw new Error('Enter the source ID.');
         return sources.refresh(id);
       }
-      // MCP structured results are objects, so the list is wrapped.
+      // Same shape as before (agents get it as `items`), now with each source's name and trust level.
       const all = await (sources.catalogSources?.() ?? sources.list());
-      return { sources: all.map(source => {
+      return all.map(source => {
         const { count, lastError, ...view } = sourceView(source, sources.sourceStatus?.get(source.id));
         return { ...view, ...(lastError && { lastError }) };
-      }) };
+      });
     },
     hub_hold: async ({ id, hold }) => (await service()).hold(id, hold),
     hub_skip: async ({ id, version }) => (await service()).skip(id, version),
