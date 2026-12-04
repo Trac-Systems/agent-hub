@@ -14,6 +14,12 @@ export async function refreshLibrary() {
 export async function refreshIcons() {
   try { setState({ icons: await api.get('/api/icons') }); } catch { /* letter tiles */ }
 }
+// GET /api/sources. `failed` keeps the last error so the Sources tab can say what went wrong.
+export async function refreshSources() {
+  try { setState({ sources: await api.get('/api/sources') }); } catch (e) {
+    if (!Array.isArray(getState().sources)) setState({ sources: { failed: e.message } });
+  }
+}
 export async function refreshUpdates() {
   try { setState({ updates: await api.get('/api/updates') }); } catch { /* ignore */ }
 }

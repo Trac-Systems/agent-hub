@@ -5,6 +5,7 @@ let state = {
   hub: null, // GET /api/state
   online: false,
   library: null,
+  sources: null, // GET /api/sources, or { failed } when it could not be read
   icons: {}, // GET /api/icons: app id -> data URL
   updates: [],
   approvals: [],
@@ -19,7 +20,7 @@ let state = {
   detailTick: 0, // bumped after a panel action so the open app reloads at once
   loopTick: 0, // bumped on every agent loop change (SSE `loop`)
   route: { name: 'home', params: {}, query: {} },
-  overlay: null, // { type: 'install'|'update'|'source', id } | { type: 'palette' }
+  overlay: null, // { type: 'install'|'update'|'source'|'add-app', id } | { type: 'palette' }
   toasts: [],
   theme: localStorage.getItem('agent-hub.theme') || 'system',
   sideCollapsed: readPref('agent-hub.side') === 'collapsed', // the menu shows icons only

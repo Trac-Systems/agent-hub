@@ -69,13 +69,28 @@ export function Glyph({ id, iconKey = id, name, size = '' }) {
   return html`<span class=${'glyph ' + size} style=${`--g:${g.color}`} aria-hidden="true">${g.letters}</span>`;
 }
 
-export function Trust({ trust, label = true }) {
-  const v = trust === 'verified';
-  const text = v ? 'Verified' : 'Community';
-  const tip = v ? 'Published and signed by Trac Systems.' : 'Published by someone else. Compatible, not reviewed by Trac.';
-  return html`<span class="tip-wrap"><span class=${'trust ' + trust} tabindex="0" aria-label=${text + '. ' + tip}>
-      <${Icon} name=${v ? 'shieldCheck' : 'globe'} />${label && text}</span>
-    <span class="tip below" role="tooltip">${tip}</span></span>`;
+// Trust tiers (page/API.md "Library and sources"): Official (Trac's own signed apps), Reviewed (a release Trac checked
+// and pinned; the label comes from the hub), Community (everything else, reviewed by your agent at install).
+const TRUST = {
+  verified: { text: 'Official', icon: 'shieldCheck', tip: 'Published and signed by Trac Systems.' },
+  reviewed: { text: 'Reviewed by Trac', icon: 'shieldCheck', tip: 'Made by someone else. Trac reviewed this exact release and pinned its files.' },
+  community: { text: 'Community', icon: 'globe', tip: 'Made by someone else and not reviewed by Trac. Your agent reviews it before you install.' },
+};
+export const trustText = (trust, label) => (trust === 'reviewed' && label) || (TRUST[trust] || TRUST.community).text;
+
+export function Trust({ trust, trustLabel, label = true, pos = 'below' }) {
+  const t = TRUST[trust] || TRUST.community;
+  const text = trustText(trust, trustLabel);
+  return html`<span class="tip-wrap"><span class=${'trust ' + (TRUST[trust] ? trust : 'community')} tabindex="0" aria-label=${text + '. ' + t.tip}>
+      <${Icon} name=${t.icon} />${label && text}</span>
+    <span class=${'tip ' + pos} role="tooltip">${t.tip}</span></span>`;
+}
+
+// A revoked release: Trac withdrew it. One line, the hub's reason as is.
+export function Revoked({ revocation, compact = false }) {
+  const reason = revocation?.reason;
+  return html`<div class=${'revoked' + (compact ? ' sm' : '')} role="note"><${Icon} name="alert" cls="ic-sm" />
+    <span><b>Revoked by Trac</b>${reason ? ': ' + reason : ''}</span></div>`;
 }
 
 export function Tip({ text, pos = '', label = 'More info', children }) {

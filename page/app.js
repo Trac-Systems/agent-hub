@@ -7,7 +7,7 @@ import { refreshState, refreshLibrary, refreshUpdates, refreshApprovals, refresh
 import { Sidebar } from './components/sidebar.js';
 import { Home } from './components/home.js';
 import { AppView } from './components/app.js';
-import { Library, AddSource } from './components/library.js';
+import { Library, AddSource, AddApp } from './components/library.js';
 import { Activity } from './components/activity.js';
 import { Keys, BackupSheet, RestoreSheet, RevealSheet, ShareSheet } from './components/keys.js';
 import { Agents, SettingsView } from './components/agents.js';
@@ -37,6 +37,7 @@ function Overlay() {
   if (o.type === 'keys-reveal') return html`<${RevealSheet} appId=${o.appId} keyId=${o.keyId} />`;
   if (o.type === 'keys-share') return html`<${ShareSheet} fromApp=${o.fromApp} fromKey=${o.fromKey} toApp=${o.toApp} toKey=${o.toKey} />`;
   if (o.type === 'source') return html`<div class="scrim" onClick=${closeOverlay}></div><${AddSource} onClose=${closeOverlay} />`;
+  if (o.type === 'add-app') return html`<div class="scrim" onClick=${closeOverlay}></div><${AddApp} onClose=${closeOverlay} />`;
   return null;
 }
 

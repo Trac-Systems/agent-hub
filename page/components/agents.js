@@ -1,10 +1,11 @@
 import { html, useEffect, useState } from '../lib/html.js';
 import { useStore, applyTheme, toast } from '../lib/store.js';
 import { api } from '../lib/api.js';
-import { refreshLibrary, refreshInbox, refreshConnect, pasteLine, removeRequest } from '../lib/actions.js';
+import { refreshInbox, refreshConnect, pasteLine, removeRequest } from '../lib/actions.js';
+import { hrefFor } from '../lib/router.js';
 import { useRequests } from './handoff.js';
 import { INBOX_LINE, visible, stateText, agentLabel, canPush } from '../lib/handoff.js';
-import { Icon, Copy, Seg, Trust, Tip, Toggle } from './ui.js';
+import { Icon, Copy, Seg, Tip, Toggle } from './ui.js';
 import { ago, plural } from '../lib/format.js';
 
 export function Agents() {
@@ -55,22 +56,15 @@ export function Agents() {
 export function SettingsView() {
   const hub = useStore((s) => s.hub);
   const theme = useStore((s) => s.theme);
-  const [sources, setSources] = useState([]);
-  const load = () => api.get('/api/sources').then(setSources).catch(() => {});
-  useEffect(() => { load(); }, []);
-  const remove = async (s) => { await api.del('/api/sources/' + s.id); toast(`Removed ${s.name}`); load(); refreshLibrary(); };
   return html`<section class="view" aria-labelledby="h-set">
     <header class="vh"><div><h1 id="h-set">Settings</h1></div></header>
     <div class="card set">
       <div class="set-row"><div><div class="l">Theme</div><div class="d">System follows your OS.</div></div>
         <div class="ctl"><${Seg} label="Theme" value=${theme} onChange=${applyTheme} options=${[{ value: 'system', label: 'System' }, { value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]} /></div></div>
     </div>
-    <div class="card">
-      <div class="card-h"><h2>Sources</h2><${Tip} text="Where the library comes from. Trac's registry is built in. Apps from other sources show as Community." /></div>
-      <div class="set">${sources.map((s) => html`<div class="set-row">
-        <div><div class="l">${s.name} <${Trust} trust=${s.trust} /></div><div class="d mono">${s.url}</div></div>
-        <div class="ctl">${s.builtIn ? html`<span class="faint" style="font-size:12.5px">Built in</span>` : html`<button class="btn sm ghost danger" onClick=${() => remove(s)}><${Icon} name="trash" cls="ic-sm" />Remove</button>`}</div>
-      </div>`)}</div>
+    <div class="card set">
+      <div class="set-row"><div><div class="l">Sources</div><div class="d">Where the library comes from. Trac's registry and the Reviewed by Trac list are built in.</div></div>
+        <div class="ctl"><a class="btn sm" href=${hrefFor.library('sources')}>Manage sources<${Icon} name="chev" cls="ic-sm" /></a></div></div>
     </div>
     ${hub?.hub?.counter !== undefined && html`<div class="card set">
       <div class="set-row"><div><div class="l">Count this install</div><div class="d">Once a day AgentHub sends a random install ID and its version, nothing else, so the menu can show how many hubs exist.</div></div>

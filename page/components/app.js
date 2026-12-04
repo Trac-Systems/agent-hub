@@ -3,7 +3,7 @@ import { useStore, toast } from '../lib/store.js';
 import { api } from '../lib/api.js';
 import { hrefFor, go } from '../lib/router.js';
 import { startApp, stopApp, answerApproval, openUpdate, openPalette, getPrompt } from '../lib/actions.js';
-import { Icon, Glyph, Trust, Tip, Toggle, Seg, Copy, Chip, Skeleton, copyText } from './ui.js';
+import { Icon, Glyph, Trust, Tip, Toggle, Seg, Copy, Chip, Skeleton, copyText, Revoked } from './ui.js';
 import { RequestButton } from './handoff.js';
 import { Panels } from './panels.js';
 import { fmtNum } from '../lib/format.js';
@@ -73,7 +73,7 @@ export function AppView({ id, tab }) {
         <h1 id="h-title">${h.name}<span class="v">${h.version}</span></h1>
         <div class="sub">
           <${StatusLine} h=${h} />
-          <span class="faint">·</span><${Trust} trust=${h.trust} />
+          <span class="faint">·</span><${Trust} trust=${h.trust} trustLabel=${h.trustLabel} />
         </div>
       </div>
       <div class="acts">
@@ -85,6 +85,11 @@ export function AppView({ id, tab }) {
       </div>
     </header>
 
+    ${h.revoked && html`<div class="strip bad revoked-strip" role="note">
+      <span class="si"><${Icon} name="alert" /></span>
+      <div class="txt"><b>Revoked by Trac${h.revocation?.reason ? ': ' + h.revocation.reason : ''}</b>
+        <span>Trac withdrew ${h.name} ${h.revocation?.version || h.version}. It keeps its files and keeps running until you stop it.${h.update ? ' An update is available.' : ''}</span></div>
+    </div>`}
     <div class="tabs" role="tablist" aria-label=${h.name + ' sections'} onKeyDown=${onTabKey}>
       ${tabs.map((t) => html`<a class="tab" role="tab" id=${'tab-' + t.id} href=${hrefFor.app(id, t.id)} aria-selected=${String(cur === t.id)} tabindex=${cur === t.id ? 0 : -1}>
         ${t.label}${t.id === 'overview' && approvals.length > 0 && html`<span class="count money">${approvals.length}</span>`}${t.count > 0 && html`<span class=${'count' + (t.tone ? ' ' + t.tone : '')}>${t.count}</span>`}</a>`)}
