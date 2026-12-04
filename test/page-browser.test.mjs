@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createRequire } from 'node:module';
 import { basename, join } from 'node:path';
-import { rm, writeFile } from 'node:fs/promises';
-import { activateFixture, call, echoId, echoPath, ok, post, stageFixture } from './helpers/page-fixture.mjs';
-import { connectAgent, eventually } from './support.mjs';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { activateFixture, call, echoId, echoPath, location, ok, post, stageFixture } from './helpers/page-fixture.mjs';
+import { archiveUrl, native, nativePath, releaseFixture, repo, reviewedAt, reviewedFixture } from './helpers/reviewed-fixture.mjs';
+import { connectAgent, eventually, temporary } from './support.mjs';
+import { startDaemon } from '../src/daemon/index.mjs';
+import { InstallService } from '../src/install/service.mjs';
+import { SourceStore } from '../src/sources/index.mjs';
+import { sha256 } from '../src/sources/signatures.mjs';
+import { StateStore } from '../src/state.mjs';
 
 const { PW_CORE, PW_CHROME } = process.env;
 const skip = !PW_CORE || !PW_CHROME ? 'Set PW_CORE and PW_CHROME to run the headless browser flows.' : false;
@@ -163,5 +169,148 @@ test('real daemon flows in Chrome Headless Shell', { skip, timeout: 45_000 }, as
   const locked = await (await browser.newContext()).newPage();
   await locked.goto(page.origin + '/');
   await locked.getByText('Open AgentHub from your terminal').waitFor();
+  assert.deepEqual(errors, []);
+});
+
+// Library › Sources, Add app and the trust tiers against a real daemon with a signed reviewed list (test/helpers).
+test('sources, add app, trust badges, icons and revocations in Chrome Headless Shell', { skip, timeout: 60_000 }, async t => {
+  assert.equal(basename(PW_CHROME), 'chrome-headless-shell');
+  const release = releaseFixture('1.0.0', { files: { [nativePath]: native } });
+  const urlRelease = releaseFixture('1.0.0', { id: 'sidecar-app', url: archiveUrl, overrides: { name: 'Sidecar' } });
+  const fixture = reviewedFixture({ releases: [release], urlRelease });
+  const reviewedEntry = { ...release.entry, nativeFiles: { [nativePath]: sha256(native) } };
+  fixture.setReviewed({ apps: [reviewedEntry] });
+  const { paths, cleanup } = await temporary(t);
+  const daemon = await startDaemon({ paths, keychain: { get: async () => undefined },
+    pageOptions: { defaultPort: 0, fetch: fixture.fetch },
+    installFactory: options => new InstallService({ ...options, offline: true, sources: new SourceStore({ ...options, ...fixture }) }),
+  });
+  cleanup.push(() => daemon.close());
+  const page = await location(paths);
+  const { chromium } = createRequire(import.meta.url)(PW_CORE);
+  const browser = await chromium.launch({ executablePath: PW_CHROME, headless: true });
+  cleanup.push(() => browser.close());
+  const tab = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();
+  tab.setDefaultTimeout(8000);
+  const errors = [];
+  tab.on('pageerror', error => errors.push(error.message));
+  await tab.goto(page.origin + '/#t=' + page.token);
+  await tab.waitForSelector('.side');
+  await tab.evaluate(() => { location.hash = '/library'; });
+
+  // The reviewed list introduces the app before its repository is a source.
+  const card = tab.locator('.lcard').filter({ hasText: 'Fixture' });
+  await card.locator('.trust.reviewed').getByText('Reviewed by Trac').waitFor();
+
+  // Sources: both built-ins are labeled and cannot be removed.
+  await tab.locator('#ltab-sources').click();
+  const rows = tab.locator('.srcs .src');
+  await rows.locator('.src-m b').nth(1).waitFor();
+  assert.deepEqual(await rows.locator('.src-m b').allInnerTexts(), ['Trac Systems', 'Reviewed by Trac']);
+  for (const name of ['Trac Systems', 'Reviewed by Trac']) {
+    const row = tab.locator(`.src[aria-label="${name}"]`);
+    await row.getByText('Built in').waitFor();
+    assert.equal(await row.getByRole('button', { name: 'Remove ' + name }).count(), 0);
+  }
+  await tab.getByText('No sources of your own yet.', { exact: false }).waitFor();
+
+  // Add sources through the dialog: an invalid one is refused in place, GitHub and archive links are listed.
+  const addSource = async (url) => {
+    await tab.locator('.vh').getByRole('button', { name: 'Add source' }).click();
+    await tab.locator('#src-url').fill(url);
+    await tab.locator('.dialog').getByRole('button', { name: 'Add source' }).click();
+  };
+  await addSource('invalid');
+  await tab.locator('.dialog .ferr').waitFor();
+  assert.equal(await tab.locator('#src-url').getAttribute('aria-invalid'), 'true');
+  await tab.locator('.dialog').getByRole('button', { name: 'Cancel' }).click();
+  await addSource(repo);
+  await tab.locator(`.src[aria-label="${repo}"]`).getByText('1 app').waitFor();
+  await addSource(archiveUrl);
+  await addSource('https://broken.fixture.invalid/release.tgz');
+  const broken = tab.locator('.src[aria-label="broken.fixture.invalid"]');
+  await broken.getByRole('button', { name: 'Refresh broken.fixture.invalid' }).click();
+  await broken.locator('.src-err').getByText(/HTTP 404/).waitFor();
+  const github = tab.locator(`.src[aria-label="${repo}"]`);
+  await github.getByRole('button', { name: 'Refresh ' + repo }).click();
+  await tab.locator('.toast').getByText(`${repo} is up to date`).waitFor();
+  // Remove asks first; Cancel keeps the source.
+  await broken.getByRole('button', { name: 'Remove broken.fixture.invalid' }).click();
+  await broken.getByRole('button', { name: 'Cancel' }).click();
+  await broken.getByRole('button', { name: 'Remove broken.fixture.invalid' }).click();
+  await broken.locator('[data-confirm]').click();
+  await broken.waitFor({ state: 'detached' });
+  assert.ok(!(await ok(page, '/api/sources')).some(source => source.name === 'broken.fixture.invalid'));
+
+  // Apps: each tier has its badge, and GitHub and archive apps show their own icons (by iconKey).
+  await tab.locator('#ltab-apps').click();
+  const sidecar = tab.locator('.lcard').filter({ hasText: 'Sidecar' });
+  await sidecar.locator('.trust.community').getByText('Community').waitFor();
+  await card.locator('.glyph.img img').waitFor();
+  await sidecar.locator('.glyph.img img').waitFor();
+  const library = await ok(page, '/api/library');
+  const icons = await ok(page, '/api/icons');
+  for (const [name, row] of [['Fixture', library.find(item => item.id === 'fixture-app')], ['Sidecar', library.find(item => item.id === 'sidecar-app')]]) {
+    assert.equal(await tab.locator('.lcard').filter({ hasText: name }).locator('.glyph img').getAttribute('src'), icons[row.iconKey]);
+  }
+  await tab.locator('.seg').getByRole('button', { name: 'Reviewed' }).click();
+  assert.deepEqual(await tab.locator('.lcard b').allInnerTexts(), ['Fixture']);
+  await tab.locator('.seg').getByRole('button', { name: 'All' }).click();
+
+  // Add app: an invalid link stays in the dialog with the hub's message.
+  await tab.locator('.vh').getByRole('button', { name: 'Add app' }).click();
+  await tab.locator('#add-url').fill('/a/local/path');
+  await tab.locator('.dialog').getByRole('button', { name: 'Continue' }).click();
+  await tab.locator('.dialog .ferr').waitFor();
+  // A repository link stages the reviewed release and continues into the install sheet.
+  await tab.locator('#add-url').fill(repo);
+  await tab.locator('.dialog').getByRole('button', { name: 'Continue' }).click();
+  const sheet = tab.locator('.sheet');
+  await sheet.getByRole('heading', { name: 'Install Fixture' }).waitFor();
+  await sheet.locator('.sheet-h .trust.reviewed').getByText('Reviewed by Trac').waitFor();
+  await sheet.getByText('Waits for your agent to run the hub scan.', { exact: false }).waitFor();
+  await tab.locator('.sheet-f').getByRole('button', { name: 'Ask agent to review' }).waitFor();
+  assert.equal(await tab.locator('.dialog').count(), 0);
+  const [staged] = (await ok(page, '/api/state')).installs;
+  assert.equal(staged.id, 'fixture-app');
+  const agent = await connectAgent(paths, 'Browser fixture');
+  cleanup.push(() => agent.close());
+  await review(agent, staged.stagingId);
+  const files = sheet.locator('.native');
+  await files.getByText('1 native file, pinned by hash').waitFor();
+  assert.equal(await files.locator('.p').innerText(), nativePath);
+  assert.equal(await files.locator('.h').innerText(), sha256(native).slice(0, 12));
+  await tab.locator('.sheet-f').getByRole('button', { name: 'Install Fixture' }).waitFor();
+  assert.equal(await tab.locator('.sheet-f').getByRole('button', { name: 'Install Fixture' }).isDisabled(), false);
+  await tab.locator('.sheet-f').getByRole('button', { name: 'Cancel install' }).click();
+  await eventually(async () => !(await ok(page, '/api/state')).installs.some(item => item.stagingId === staged.stagingId), 'The staged release was not cancelled.');
+  await tab.keyboard.press('Escape');
+
+  // Trac revokes the release: the card says why and cannot install it; an installed copy says so on its page.
+  fixture.setReviewed({ apps: [reviewedEntry], revoked: [{ id: 'fixture-app', version: '1.0.0', reason: 'Release withdrawn', at: reviewedAt }] });
+  await post(page, '/api/sources/trac/refresh', {});
+  await post(page, '/api/sources/trac/refresh', {});
+  await tab.reload();
+  await tab.evaluate(() => { location.hash = '/library'; });
+  await card.locator('.revoked').getByText('Release withdrawn', { exact: false }).waitFor();
+  assert.equal(await card.getByRole('button', { name: 'Revoked' }).isDisabled(), true);
+  await tab.evaluate(() => { location.hash = '/library?install=fixture-app'; });
+  await sheet.locator('.revoked').getByText('Revoked by Trac').waitFor();
+  assert.equal(await tab.locator('.sheet-f').count(), 0);
+  await tab.keyboard.press('Escape');
+
+  const app = join(paths.apps, 'fixture-app', '1.0.0');
+  await mkdir(app, { recursive: true });
+  await writeFile(join(app, 'index.mjs'), 'console.log(JSON.stringify({ running: false }));\n');
+  new StateStore(paths).write({ version: 1, apps: { 'fixture-app': {
+    manifest: release.manifest, app, data: join(paths.data, 'fixture-app'), version: '1.0.0', sourceId: 'trac-reviewed',
+    source: release.manifest.source, trust: 'reviewed', settings: { autostart: false, enabled: false },
+  } } });
+  await post(page, '/api/sources/trac/refresh', {});
+  await eventually(async () => (await ok(page, '/api/state')).apps[0]?.revoked, 'The installed release was not marked revoked.');
+  await tab.reload();
+  await tab.evaluate(() => { location.hash = '/app/fixture-app/overview'; });
+  await tab.locator('.hhead .trust.reviewed').getByText('Reviewed by Trac').waitFor();
+  await tab.locator('.revoked-strip').getByText('Revoked by Trac: Release withdrawn').waitFor();
   assert.deepEqual(errors, []);
 });

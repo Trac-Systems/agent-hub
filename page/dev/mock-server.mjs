@@ -628,5 +628,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`AgentHub mock${FRESH ? ' (fresh install)' : ''}: http://127.0.0.1:${PORT}/#t=${TOKEN}`);
+  console.log(`AgentHub mock${FRESH ? ' (fresh install)' : ''}: http://127.0.0.1:${server.address().port}/#t=${TOKEN}`);
 });

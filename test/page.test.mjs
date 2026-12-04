@@ -2,6 +2,8 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { request } from 'node:http';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { join } from 'node:path';
 import { readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -510,4 +512,50 @@ test('a required secret that is not set blocks the confirmation before anything 
   assert.deepEqual((await ok(page, route)).missingSecrets, []);
   const done = await call(agent, 'hub_confirm_install', { stagingId, userConfirmed: true, acceptWarnings: true });
   assert.equal(done.isError, undefined, done.content[0].text);
+});
+
+// The page's dev mock (page/dev) drives the screenshots and the mock browser flows; keep its library and sources
+// routes on the contract in page/API.md.
+test('the page mock follows the sources, add-app, trust and icon contract', async t => {
+  const mock = fileURLToPath(new URL('../page/dev/mock-server.mjs', import.meta.url));
+  const child = spawn(process.execPath, [mock, '--port', '0', '--token', 'tok', '--fast'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => child.kill());
+  const [line] = await once(child.stdout, 'data');
+  const base = /http:\/\/127\.0\.0\.1:\d+/.exec(String(line))[0];
+  const send = async (path, method = 'GET', body) => {
+    const res = await fetch(base + path, { method, headers: { 'X-Hub-Token': 'tok', 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    return { status: res.status, data: await res.json() };
+  };
+  const library = (await send('/api/library')).data;
+  assert.deepEqual([...new Set(library.map(row => row.trust))].sort(), ['community', 'reviewed', 'verified']);
+  for (const row of library) {
+    assert.equal(row.iconKey, row.sourceId + '/' + row.id);
+    assert.equal(typeof row.revoked, 'boolean');
+    if (row.trust === 'reviewed') assert.equal(row.trustLabel, 'Reviewed by Trac');
+    if (row.revoked) assert.equal(typeof row.revocation.reason, 'string');
+  }
+  const icons = (await send('/api/icons')).data;
+  assert.match(icons['trac-reviewed/kite-notes'], /^data:image\/svg\+xml;base64,/);
+
+  const sources = (await send('/api/sources')).data;
+  for (const source of sources) {
+    assert.deepEqual(Object.keys(source).filter(key => key !== 'repo').sort(), ['builtIn', 'count', 'id', 'lastError', 'name', 'trust', 'type', 'url']);
+  }
+  assert.deepEqual(sources.filter(source => source.builtIn).map(source => source.type), ['trac', 'reviewed']);
+  assert.equal((await send('/api/sources/trac-reviewed', 'DELETE')).status, 400);
+  assert.equal((await send('/api/sources', 'POST', { url: 'not a link' })).status, 400);
+  const { source } = (await send('/api/sources', 'POST', { url: 'https://github.com/owner-x/apps' })).data;
+  assert.deepEqual([source.type, source.repo, source.lastError], ['github', 'owner-x/apps', null]);
+  assert.equal((await send('/api/sources/' + source.id + '/refresh', 'POST', {})).data.source.id, source.id);
+  assert.equal((await send('/api/sources/example/refresh', 'POST', {})).status, 502);
+  assert.equal((await send('/api/sources/' + source.id, 'DELETE')).status, 200);
+
+  assert.equal((await send('/api/library/add-app', 'POST', { link: '/a/local/path' })).status, 400);
+  assert.match((await send('/api/library/add-app', 'POST', { link: 'relay-works/clip-relay' })).data.message, /revoked/);
+  const added = (await send('/api/library/add-app', 'POST', { link: 'https://github.com/kite-labs/kite-notes/releases/tag/v1.4.0' })).data;
+  assert.deepEqual([added.ok, added.install.id, added.install.step, added.install.scan, added.install.trustLabel],
+    [true, 'kite-notes', 'scan', null, 'Reviewed by Trac']);
+  assert.equal((await send('/api/state')).data.installs.at(-1).stagingId, added.stagingId);
+  const archive = (await send('/api/library/add-app', 'POST', { link: 'https://downloads.example.invalid/tide-chart-1.0.0.tar.gz' })).data;
+  assert.deepEqual([archive.install.id, archive.install.trust], ['tide-chart', 'community']);
 });
