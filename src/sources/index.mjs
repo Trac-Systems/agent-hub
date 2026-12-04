@@ -69,7 +69,9 @@ export class SourceStore {
 
   constructor({
     paths = hubPaths(), fetch = globalThis.fetch, activity,
-    registry = process.env.TRAC_INDEX_URL === 'off' ? null : process.env.TRAC_INDEX_URL || TRAC_INDEX_URL,
+    // Under node --test the live Trac list stays off unless a test names one (tests must never reach live services).
+    registry = process.env.TRAC_INDEX_URL === 'off' || (process.env.NODE_TEST_CONTEXT && !process.env.TRAC_INDEX_URL) ? null
+      : process.env.TRAC_INDEX_URL || TRAC_INDEX_URL,
     registryKey, reviewedKey = PINNED_REVIEWED_KEY, bundled = BUNDLED_REGISTRY,
   } = {}) {
     this.paths = paths;

@@ -4,7 +4,7 @@ import { request, responseBytes } from './http.mjs';
 import { verifySignature } from './signatures.mjs';
 
 // Release setup: replace this placeholder with the reviewed-list publisher's Ed25519 public key.
-export const PINNED_REVIEWED_KEY = 'ed25519:REPLACE_ME';
+export const PINNED_REVIEWED_KEY = 'ed25519:gBYODvfS8fkuv5Dl2OO6IRrmucRYdNfEHoZ/QA9CUXw=';
 export const REVIEWED_KEY_PLACEHOLDER = 'ed25519:REPLACE_ME';
 export const REVIEWED_LABEL = 'Reviewed by Trac';
 export const REVIEWED_LIMIT = 1024 * 1024;

@@ -393,6 +393,8 @@ function gitArchive(scripts = { postinstall: 'node marker.cjs', test: 'node neve
 test('a GitHub commit stages as a local tarball and runs its declared hooks after confirmation', async t => {
   const calls = [];
   const { directory, service } = await setup(t, { execute: run, fetch: async (url, options) => {
+    // A plan also reads the official list (reserved app IDs, revocations); this test is about the Git archive.
+    if (String(url).includes('/Trac-Systems/agent-hub-apps/')) return new Response(null, { status: 404 });
     calls.push(url);
     assert.equal(options.redirect, 'manual');
     return new Response(gitArchive());
@@ -498,7 +500,11 @@ test('a locked Git integrity mismatch repacks once, reports both digests and pre
   const downloads = [], digests = [], commands = [];
   let versions;
   const { directory, service } = await setup(t, {
-    fetch: async url => { downloads.push(url); return new Response(gitArchive()); },
+    fetch: async url => {
+      if (String(url).includes('/Trac-Systems/agent-hub-apps/')) return new Response(null, { status: 404 });
+      downloads.push(url);
+      return new Response(gitArchive());
+    },
     execute: async (argv, options) => {
       const command = argv.find(word => ['pack', 'version', 'ci'].includes(word));
       commands.push(command);
