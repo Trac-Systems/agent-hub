@@ -562,8 +562,11 @@ table.t th .tip-wrap { vertical-align: -4px; margin-left: 4px; }
 .ferr .ic { margin-top: 1px; flex: none; }
 .forms { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; }
 @media (max-width: 720px) {
-  .src { grid-template-columns: 34px minmax(0, 1fr) auto; row-gap: 10px; }
-  .src-a { grid-column: 2 / -1; justify-content: flex-start; }
+  .src { grid-template-columns: 34px minmax(0, 1fr) auto; row-gap: 8px; align-items: start; }
+  .src-n { padding-top: 2px; }
+  .src-m .d { flex-direction: column; gap: 1px; }
+  .src-m .d span + span::before { content: none; }
+  .src-a { grid-column: 2 / -1; justify-content: flex-start; margin-left: -10px; }
 }
 
 /* ---------- sheets, dialogs ---------- */
