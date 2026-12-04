@@ -4,6 +4,7 @@ import { requireManifest } from '../manifest/validate.mjs';
 import { download, METADATA_LIMIT, httpsUrl } from './http.mjs';
 import { verifyDigest, verifySignature } from './signatures.mjs';
 import { readKnownFindings } from '../security/known.mjs';
+import { remoteReviewedList } from './reviewed.mjs';
 
 export const PINNED_TRAC_KEY = 'ed25519:KEJIom45FwmC0ECIrX0u6IlYctwAmh9S0nvnE3f1mek=';
 // The signed app list is the latest release of Trac-Systems/agent-hub-apps (index.json + index.json.sig).
@@ -41,7 +42,7 @@ async function pinLatest(url, fetch) {
   return new URL(`/${match[1]}/${match[2]}/releases/download/${tag}/${match[3]}`, url);
 }
 
-export async function remoteRegistry(source, { fetch, publicKey = PINNED_TRAC_KEY }) {
+export async function remoteRegistry(source, { fetch, publicKey = PINNED_TRAC_KEY, reviewed = false, reviewedKey }) {
   if (!publicKey) throw new Error('The public key for the Trac registry has not been configured.');
   const indexUrl = await pinLatest(httpsUrl(source.url), fetch);
   const [bytes, signature] = await Promise.all([
@@ -49,7 +50,14 @@ export async function remoteRegistry(source, { fetch, publicKey = PINNED_TRAC_KE
     download(fetch, new URL(source.signatureUrl ?? 'index.json.sig', indexUrl), { maxBytes: 1024, timeoutMs: registryTimeout }),
   ]);
   const index = verifyRegistryIndex(bytes, signature, publicKey);
-  return readRegistry(index, source.id, fetch, indexUrl);
+  const registry = await readRegistry(index, source.id, fetch, indexUrl);
+  if (reviewed) {
+    try {
+      registry.reviewed = await remoteReviewedList(indexUrl, { fetch, publicKey: reviewedKey, timeoutMs: registryTimeout });
+      if (registry.reviewed) registry.reviewedUrl = new URL('reviewed.json', indexUrl).href;
+    } catch (error) { registry.reviewedError = error; }
+  }
+  return registry;
 }
 
 export async function bundledRegistry(directory) {
@@ -75,6 +83,7 @@ export async function bundledRegistry(directory) {
 // Signature, checksum and format failures still reject the whole list.
 async function readRegistry(index, sourceId, fetch, indexUrl) {
   const skipped = [];
+  const officialIds = new Set();
   const releases = (await Promise.all(index.apps.map(async entry => {
     let manifest = entry.manifest;
     if (typeof manifest === 'string') {
@@ -83,6 +92,7 @@ async function readRegistry(index, sourceId, fetch, indexUrl) {
       verifyDigest(bytes, entry.manifestSha256);
       manifest = JSON.parse(bytes.toString('utf8'));
     }
+    if (typeof manifest?.id === 'string' && /^[a-z0-9-]{2,40}$/.test(manifest.id)) officialIds.add(manifest.id);
     try { requireManifest(manifest); }
     catch (error) {
       if (!indexUrl) throw error;
@@ -100,7 +110,7 @@ async function readRegistry(index, sourceId, fetch, indexUrl) {
     };
   }))).filter(Boolean);
   const generatedAt = typeof index.generatedAt === 'string' ? Date.parse(index.generatedAt) : 0;
-  return { releases, skipped, generatedAt: Number.isFinite(generatedAt) ? generatedAt : 0 };
+  return { releases, skipped, officialIds, generatedAt: Number.isFinite(generatedAt) ? generatedAt : 0 };
 }
 
 function newestVersions(releases) {

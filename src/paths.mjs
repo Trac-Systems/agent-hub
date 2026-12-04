@@ -17,6 +17,7 @@ export function hubPaths(home = hubHome()) {
     socket: socketPath(home),
     pidFile: join(home, 'hub.pid'),
     state: join(home, 'state.json'),          // installed apps (see docs/ARCHITECTURE.md)
+    sourcePolicy: join(home, 'source-policy.json'), // last verified official IDs and reviewed revocations
     sources: join(home, 'sources.json'),      // added sources
     apps: join(home, 'apps'),                 // apps/<id>/<version>/
     staging: join(home, 'staging'),           // staging/<stagingId>/ before review

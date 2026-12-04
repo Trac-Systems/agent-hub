@@ -1,5 +1,6 @@
 import { requireManifest } from '../manifest/validate.mjs';
-import { jsonResponse, request, httpsUrl } from './http.mjs';
+import { jsonResponse, request, httpsUrl, responseBytes, METADATA_LIMIT } from './http.mjs';
+import { sha256 } from './signatures.mjs';
 
 export const REPO = /^[a-z\d][a-z\d-]*\/(?!\.{1,2}$)[a-z\d_.-]+$/i;
 
@@ -39,8 +40,27 @@ export class GitHubReleases {
     return { releases: releases.filter(release => !release.draft && typeof release.tag_name === 'string'), etag: response.headers.get('etag') };
   }
 
+  async atTag(repo, tag) {
+    if (!REPO.test(repo) || typeof tag !== 'string' || !tag || /^\.{1,2}$/.test(tag)) {
+      throw new Error('The GitHub release reference is invalid.');
+    }
+    const response = await request(this.fetch, 'https://api.github.com/repos/' + repo + '/releases/tags/' + encodeURIComponent(tag));
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return;
+    }
+    const release = await jsonResponse(response);
+    if (!release.draft && release.tag_name === tag) return release;
+  }
+
   async manifests(repo, sourceId, { tag, installedVersion, releases, all = false, includePrerelease = false } = {}) {
-    releases ??= await this.list(repo);
+    if (!releases) {
+      releases = await this.list(repo);
+      if (tag && !releases.some(release => release.tag_name === tag)) {
+        const release = await this.atTag(repo, tag);
+        if (release) releases = [release];
+      }
+    }
     const candidates = [];
     for (const release of releases) {
       if (tag ? release.tag_name !== tag : release.prerelease && !includePrerelease) continue;
@@ -48,12 +68,13 @@ export class GitHubReleases {
       const manifestAsset = assets.find(asset => asset.name === 'agenthub.json');
       if (!manifestAsset) continue;
       if (installedVersion && release.tag_name.replace(/^v/, '') === installedVersion) continue;
-      const manifest = requireManifest(await jsonResponse(await request(this.fetch, manifestAsset.browser_download_url)));
+      const bytes = await responseBytes(await request(this.fetch, manifestAsset.browser_download_url), METADATA_LIMIT);
+      const manifest = requireManifest(JSON.parse(bytes.toString('utf8')));
       if (manifest.source.type !== 'github' || manifest.source.repo.toLowerCase() !== repo.toLowerCase() ||
           manifest.source.tag !== release.tag_name) throw new Error('The manifest describes a different GitHub release.');
       const signature = assets.find(asset => asset.name === 'agenthub.sig');
       candidates.push({
-        manifest, sourceId, trust: 'community', releaseNotes: typeof release.body === 'string' ? release.body : '',
+        manifest, manifestSha256: sha256(bytes), sourceId, trust: 'community', releaseNotes: typeof release.body === 'string' ? release.body : '',
         security: release.security_advisory === true || !!release.security_advisory?.ghsa_id || release.security === true,
         ...(signature && { signatureUrl: httpsUrl(signature.browser_download_url).href }),
       });

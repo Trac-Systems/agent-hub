@@ -112,6 +112,7 @@ test('registry verification binds raw index bytes and detached manifest digest',
   let indexBytes = index;
   let detached = manifestBytes;
   const fetch = async url => {
+    if (url.endsWith('/reviewed.json')) return new Response(null, { status: 404 });
     const res = { '/index.json': indexBytes, '/index.json.sig': signature, '/manifest.json': detached }[new URL(url).pathname];
     assert.ok(res, url);
     return new Response(res);
@@ -178,7 +179,8 @@ test('the built-in source selects a newer signed remote and reports invalid remo
   let remote = signed([dex, gator]);
   const activity = createActivity(paths);
   const store = new SourceStore({ paths, registry: 'https://fixture.invalid/index.json', registryKey: publicKey,
-    fetch: async url => new Response(url.endsWith('.sig') ? remote.signature : remote.bytes), activity });
+    fetch: async url => url.endsWith('/reviewed.json') ? new Response(null, { status: 404 }) :
+      new Response(url.endsWith('.sig') ? remote.signature : remote.bytes), activity });
   const gatorVersion = async () => (await store.resolve('intercom-gator')).manifest.version;
   assert.equal(await gatorVersion(), bundledGator);
   remote = signed([dex, { ...gator, releaseNotes: 'Updated release notes.' }], later);

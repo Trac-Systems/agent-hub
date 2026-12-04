@@ -3,9 +3,11 @@ import { createHash, createPublicKey, verify } from 'node:crypto';
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 export function verifyDigest(bytes, expected) {
-  if (typeof expected !== 'string' || !/^[a-f\d]{64}$/i.test(expected) || sha256(bytes) !== expected.toLowerCase()) {
+  const actual = sha256(bytes);
+  if (typeof expected !== 'string' || !/^[a-f\d]{64}$/i.test(expected) || actual !== expected.toLowerCase()) {
     throw new Error('The release checksum does not match.');
   }
+  return actual;
 }
 
 function keyObject(key) {
