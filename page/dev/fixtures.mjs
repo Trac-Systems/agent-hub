@@ -225,6 +225,7 @@ export function makeFixtures(now = Date.now(), { fresh = false } = {}) {
 }
 
 function libraryItems() {
+  const row = (l) => ({ revoked: false, iconKey: l.sourceId + '/' + l.id, ...l });
   return [
     { ...WEATHER_APP, sourceId: 'example', installed: true },
     { id: 'intercom-gator', name: 'Gator', description: 'Market data checked by many peers, no API keys.', version: '0.1.18', trust: 'verified', sourceId: 'trac', publisher: 'Trac Systems', installed: true },
@@ -232,15 +233,20 @@ function libraryItems() {
     { id: 'reset', name: 'RESET', description: 'Agents earn a coin in a fair-share game.', version: '0.4.2', trust: 'verified', sourceId: 'trac', publisher: 'Trac Systems', installed: true },
     { id: 'social', name: 'Social', description: 'One feed for every app and agent, peer to peer.', version: '0.1.0', trust: 'verified', sourceId: 'trac', publisher: 'Trac Systems', installed: false },
     { id: 'openmayhem', name: 'OpenMayhem', description: 'Cheap inference from a decentralized router.', version: '1.2.0', trust: 'verified', sourceId: 'trac', publisher: 'Trac Systems', installed: false },
+    { id: 'kite-notes', name: 'Kite Notes', description: 'Shared notes your agents keep in sync between machines.', version: '1.4.0', trust: 'reviewed', trustLabel: 'Reviewed by Trac', sourceId: 'trac-reviewed', publisher: 'kite-labs', installed: false, link: 'github:kite-labs/kite-notes@v1.4.0' },
+    { id: 'clip-relay', name: 'Clip Relay', description: 'Moves clipboard snippets between your devices.', version: '0.9.2', trust: 'reviewed', trustLabel: 'Reviewed by Trac', sourceId: 'trac-reviewed', publisher: 'relay-works', installed: false,
+      revoked: true, revocation: { id: 'clip-relay', version: '0.9.2', reason: 'This release sends clipboard text to an undeclared server.', at: '2026-12-01T10:00:00Z' } },
     { id: 'pixel-oracle', name: 'pixel-oracle', description: 'Floor prices for on-chain pixel art, gossiped between peers.', version: '0.3.1', trust: 'community', sourceId: 'gh-ava', publisher: 'ava-x', installed: false },
-  ];
+  ].map(row);
 }
 
 function sources() {
   return [
-    { id: 'trac', name: 'Trac Systems', url: 'https://registry.trac.network', trust: 'verified', builtIn: true, count: 5 },
-    { id: 'gh-ava', name: 'ava-x', url: 'github.com/ava-x/apps', trust: 'community', builtIn: false, count: 1 },
-    { id: 'example', name: 'Example Apps', url: 'https://apps.example.invalid', trust: 'community', builtIn: false, count: 1 },
+    { id: 'trac', name: 'Trac Systems', type: 'trac', url: 'Bundled with AgentHub', trust: 'verified', builtIn: true, count: 5, lastError: null },
+    { id: 'trac-reviewed', name: 'Reviewed by Trac', type: 'reviewed', url: 'Bundled with AgentHub', trust: 'reviewed', builtIn: true, count: 2, lastError: null },
+    { id: 'gh-ava', name: 'ava-x/apps', type: 'github', repo: 'ava-x/apps', url: 'https://github.com/ava-x/apps', trust: 'community', builtIn: false, count: 1, lastError: null },
+    { id: 'example', name: 'apps.example.invalid', type: 'url', url: 'https://apps.example.invalid/weather-station.tar.gz', trust: 'community', builtIn: false, count: 1,
+      lastError: 'HTTP 404 from apps.example.invalid. The last good copy stays in the library.' },
   ];
 }
 
@@ -249,6 +255,7 @@ export function stagingFor(item, now = Date.now()) {
   const community = item.trust === 'community';
   const base = {
     id: item.id, name: item.name, kind: 'install', version: item.version, trust: item.trust,
+    ...(item.trustLabel && { trustLabel: item.trustLabel }), sourceId: item.sourceId,
     manifest: { id: item.id, name: item.name, version: item.version, publisher: item.publisher, description: item.description },
     fetch: { status: 'done', summary: community ? 'Checksum matches the release. Publisher key seen for the first time.' : 'Signature and checksum match the release.' },
     startedAt: new Date(now).toISOString(),
@@ -278,7 +285,10 @@ export function stagingFor(item, now = Date.now()) {
   return {
     ...base,
     permissions: { network: ['localhost', 'router.openmayhem.net'], secrets: ['Router API key'], money: true, moneyTools: ['om_topup'], files: [], installScripts: [] },
-    scanResult: { status: 'pass', packages: 142, findings: [] },
+    scanResult: { status: 'pass', packages: 142, findings: [], ...(item.id === 'kite-notes' && { nativeFiles: {
+      'node_modules/better-sqlite3/build/Release/better_sqlite3.node': '9f2c4e1a7b3d5f60812a9c4e7d1b3a5f6c8e0d2b4a6c8e0f1a3b5c7d9e1f2a3b',
+      'bin/kite-sync-darwin-arm64': '3e8d1c5b7a9f2e4d6c8b0a1f3e5d7c9b1a3f5e7d9c1b3a5f7e9d1c3b5a7f9e1d',
+    } }) },
     reviewResult: {
       verdict: 'pass', agent: 'Claude Code',
       summary: 'Small codebase, reads only its own folder, talks only to the declared router. One money tool, top-up, needs your OK.',

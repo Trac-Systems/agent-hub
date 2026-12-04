@@ -120,7 +120,7 @@ function startInstall(item, kind = 'install') {
   tick();
   setTimeout(() => { s.step = 'scan'; s.scan = { status: 'running', findings: [] }; tick(); }, STEP);
   setTimeout(() => {
-    s.scan = { status: s.scanResult.status, packages: s.scanResult.packages, findings: s.scanResult.findings };
+    s.scan = { status: s.scanResult.status, packages: s.scanResult.packages, nativeFiles: s.scanResult.nativeFiles, findings: s.scanResult.findings };
     s.step = 'review'; tick();
   }, STEP * 2);
   setTimeout(() => {
@@ -130,10 +130,25 @@ function startInstall(item, kind = 'install') {
   return s;
 }
 
+// The agent picks up a staged release (added from a link, or one it left after the scan): scan if needed, then review.
+function finishReview(s) {
+  const tick = () => { emit('install', stagingView(s)); pushState(); };
+  if (!s.scan) {
+    s.scan = { status: 'running', findings: [] }; s.step = 'scan'; tick();
+    setTimeout(() => {
+      s.scan = { status: s.scanResult.status, packages: s.scanResult.packages, nativeFiles: s.scanResult.nativeFiles, findings: s.scanResult.findings };
+      s.step = 'review'; tick();
+    }, STEP);
+  }
+  setTimeout(() => {
+    s.review = s.reviewResult; s.step = 'confirm'; s.ready = s.review.verdict !== 'fail' && s.scan.status !== 'fail'; tick();
+  }, s.scan?.status === 'running' ? STEP * 2 : STEP);
+}
+
 // An agent that staged and scanned but stopped before its review (the sheet waits at step 3).
 function stageScanned(item, kind = 'install') {
   const s = { ...stagingFor(item), stagingId: 'stg_' + randomUUID().slice(0, 8), kind, step: 'review', review: null, ready: false };
-  s.scan = { status: s.scanResult.status, packages: s.scanResult.packages, findings: s.scanResult.findings };
+  s.scan = { status: s.scanResult.status, packages: s.scanResult.packages, nativeFiles: s.scanResult.nativeFiles, findings: s.scanResult.findings };
   db.installs[s.stagingId] = s;
   emit('install', stagingView(s)); pushState();
   return s;
@@ -141,7 +156,7 @@ function stageScanned(item, kind = 'install') {
 
 function stageInstant(item, kind = 'install') {
   const s = { ...stagingFor(item), stagingId: 'stg_' + randomUUID().slice(0, 8), kind, step: 'confirm' };
-  s.scan = { status: s.scanResult.status, packages: s.scanResult.packages, findings: s.scanResult.findings };
+  s.scan = { status: s.scanResult.status, packages: s.scanResult.packages, nativeFiles: s.scanResult.nativeFiles, findings: s.scanResult.findings };
   s.review = s.reviewResult;
   s.ready = true;
   db.installs[s.stagingId] = s;
@@ -163,7 +178,8 @@ function finishInstall(s) {
       const item = db.library.find((l) => l.id === s.id);
       if (item) item.installed = true;
       db.apps.push({
-        id: s.id, name: s.name, version: s.version, trust: s.trust, running: true, phase: 'Starting', mcp: 'ok',
+        id: s.id, name: s.name, version: s.version, trust: s.trust, ...(s.trustLabel && { trustLabel: s.trustLabel }), sourceId: s.sourceId, revoked: false,
+        running: true, phase: 'Starting', mcp: 'ok',
         keyNumber: { label: 'Just installed', value: 0 }, trend: [],
       });
       db.details[s.id] = {
@@ -186,7 +202,9 @@ function agentPicksUp(req, now = false) {
     if (delivery.mode !== 'legacy') db.inboxHistory = [...db.inboxHistory, receipt({ ...req, delivery: 'seen', seenAt: new Date().toISOString() })].slice(-100);
     logActivity({ appId: req.appId || null, kind: 'agent', text: `Picked up your request: “${req.text}”`, agent: db.agents[0]?.name || 'Your agent' });
     const m = /^(install|update) (.+?) with AgentHub/i.exec(req.text);
-    if (m) {
+    const staged = /\(stagingId ([\w-]+)\)/.exec(req.text);
+    if (staged && db.installs[staged[1]]) finishReview(db.installs[staged[1]]);
+    else if (m) {
       const name = m[2].toLowerCase();
       if (m[1].toLowerCase() === 'install') {
         const item = db.library.find((l) => l.name.toLowerCase() === name || l.id === name);
@@ -212,7 +230,10 @@ async function api(req, res, url) {
   // Two apps with their own icon, the rest keep letter tiles.
   if (p === '/api/icons' && method === 'GET') {
     const icon = async (f) => 'data:image/svg+xml;base64,' + (await readFile(path.join(HERE_ICONS, f))).toString('base64');
-    return json(res, 200, { 'intercom-gator': await icon('gator.svg'), social: await icon('rocket.svg') });
+    // Installed apps by id, library rows by iconKey (source id + app id), as the hub sends them.
+    const kite = await icon('kite.svg');
+    return json(res, 200, { 'intercom-gator': await icon('gator.svg'), 'trac/intercom-gator': await icon('gator.svg'), social: await icon('rocket.svg'),
+      'trac/social': await icon('rocket.svg'), 'trac-reviewed/kite-notes': kite, 'kite-notes': kite });
   }
 
   // Agent loops (page/API.md "Agent loops"): Gator has one set up with a finished run, RESET offers one, the rest do not.
@@ -319,14 +340,59 @@ async function api(req, res, url) {
   if (p === '/api/sources' && method === 'POST') {
     const body = await readBody(req);
     const u = String(body.url || '').trim();
-    if (!/^(https:\/\/|github\.com\/|github:)/.test(u)) return json(res, 400, { ok: false, message: 'Use a GitHub repo or an https:// registry URL.' });
-    const src = { id: 'src-' + randomUUID().slice(0, 6), name: u.replace(/^(https:\/\/|github:)/, '').split('/').slice(0, 2).join('/'), url: u, trust: 'community', builtIn: false, count: 0 };
+    const gh = /^(?:https:\/\/)?(?:github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(u.replace(/^github:/, ''));
+    if (!gh && !/^https:\/\/[^\s/]+\/\S+$/.test(u)) return json(res, 400, { ok: false, message: 'Enter a GitHub owner/repo, a GitHub URL or an HTTPS link.' });
+    const src = gh
+      ? { id: 'gh-' + randomUUID().slice(0, 6), name: gh[1], type: 'github', repo: gh[1], url: 'https://github.com/' + gh[1], trust: 'community', builtIn: false, count: 0, lastError: null }
+      : { id: 'url-' + randomUUID().slice(0, 6), name: new URL(u).hostname, type: 'url', url: u, trust: 'community', builtIn: false, count: 0, lastError: null };
     db.sources.push(src);
-    logActivity({ appId: null, kind: 'security', text: `You added the source ${src.url}. Its apps show as Community.` });
+    logActivity({ appId: null, kind: 'security', text: `You added the source ${src.name}.` });
     return json(res, 200, { ok: true, source: src });
   }
   if ((r = m(/^\/api\/sources\/([\w-]+)$/)) && method === 'DELETE') {
-    db.sources = db.sources.filter((s) => s.id !== r[1] || s.builtIn);
+    const src = db.sources.find((s) => s.id === r[1]);
+    if (!src) return json(res, 404, { ok: false, message: 'That source could not be found.' });
+    if (src.builtIn) return json(res, 400, { ok: false, message: 'Built-in sources cannot be removed.' });
+    db.sources = db.sources.filter((s) => s.id !== r[1]);
+    db.library = db.library.filter((l) => l.sourceId !== r[1] || l.installed);
+    return json(res, 200, { ok: true });
+  }
+  if ((r = m(/^\/api\/sources\/([\w-]+)\/refresh$/)) && method === 'POST') {
+    const src = db.sources.find((s) => s.id === r[1]);
+    if (!src) return json(res, 404, { ok: false, message: 'That source could not be found.' });
+    await new Promise((done) => setTimeout(done, 300));
+    if (src.type === 'url' && src.lastError) return json(res, 502, { ok: false, message: src.lastError });
+    src.lastError = null;
+    return json(res, 200, { ok: true, source: src });
+  }
+  // Add an app from a link: stage it at once (no scan yet), as the hub does. "kite-labs/kite-notes" is a reviewed
+  // release; any other GitHub repo or https:// archive becomes a community app named after it.
+  if (p === '/api/library/add-app' && method === 'POST') {
+    const body = await readBody(req);
+    const link = String(body.link || '').trim();
+    const gh = /^(?:github:|https:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/releases\/tag\/([\w.+-]+)|@([\w.+-]+))?\/?$/.exec(link);
+    const archive = /^https:\/\/[^\s/]+\/(?:\S*\/)?([a-z][\w-]*?)(?:-v?\d[\w.]*)?\.(?:tar\.gz|tgz)$/i.exec(link);
+    if (!link) return json(res, 400, { ok: false, message: 'Enter a GitHub app or an HTTPS archive URL.' });
+    if (!gh && !archive) return json(res, 400, { ok: false, message: 'Use a GitHub owner/repo, a GitHub repository or release link, or an https:// link to a .tar.gz archive.' });
+    const appId = (gh ? gh[2] : archive[1]).toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 40);
+    const listed = db.library.find((l) => l.id === appId);
+    if (listed?.revoked) return json(res, 400, { ok: false, message: `Trac revoked ${listed.name} ${listed.version}: ${listed.revocation.reason}` });
+    if (findApp(appId)) return json(res, 400, { ok: false, message: `${listed?.name || appId} is already installed.` });
+    const item = listed || { id: appId, name: appId, version: (gh?.[3] || gh?.[4] || '1.0.0').replace(/^v/, ''), trust: 'community', sourceId: 'link',
+      publisher: gh ? gh[1] : new URL(link).hostname, description: 'Added from a link.' };
+    const s = { ...stagingFor(item), stagingId: 'stg_' + randomUUID().slice(0, 8), kind: 'install', step: 'scan', scan: null, review: null, ready: false };
+    db.installs[s.stagingId] = s;
+    emit('install', stagingView(s)); pushState();
+    return json(res, 200, { ok: true, stagingId: s.stagingId, install: stagingView(s) });
+  }
+  // { id, reason? } marks an installed app's release revoked (screenshots and tests); { id, clear: true } undoes it.
+  if (p === '/api/dev/revoke' && method === 'POST') {
+    const body = await readBody(req);
+    const h = findApp(body.id);
+    if (!h) return json(res, 404, { ok: false });
+    if (body.clear) { h.revoked = false; delete h.revocation; }
+    else { h.revoked = true; h.revocation = { id: h.id, version: h.version, reason: body.reason || 'A dependency in this release was compromised.', at: new Date().toISOString() }; }
+    pushState();
     return json(res, 200, { ok: true });
   }
 
