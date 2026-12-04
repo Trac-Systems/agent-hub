@@ -20,7 +20,7 @@ const KEY_LIMIT = 16 * 1024;
 const INDEX = 'index.json';
 const SIGNATURE = 'index.json.sig';
 
-async function readBounded(file, limit, { privateKey = false } = {}) {
+export async function readBounded(file, limit, { privateKey = false } = {}) {
   const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (privateKey ? constants.O_NOFOLLOW ?? 0 : 0);
   const handle = await open(file, flags);
   try {
@@ -40,7 +40,7 @@ async function readBounded(file, limit, { privateKey = false } = {}) {
   }
 }
 
-async function loadPrivateKey(keyFile) {
+export async function loadPrivateKey(keyFile) {
   const bytes = await readBounded(keyFile, KEY_LIMIT, { privateKey: true });
   try {
     const key = createPrivateKey(bytes);
@@ -63,24 +63,24 @@ async function existingOutput(path) {
   }
 }
 
-async function writeRegistry(outputDir, bytes, signature) {
+export async function writeSignedList(outputDir, bytes, signature, { indexName = INDEX, signatureName = SIGNATURE } = {}) {
   await mkdir(outputDir, { recursive: true });
   const temporary = await mkdtemp(join(outputDir, '.registry-build-'));
   try {
-    await writeFile(join(temporary, INDEX), bytes);
-    if (signature) await writeFile(join(temporary, SIGNATURE), signature);
+    await writeFile(join(temporary, indexName), bytes);
+    if (signature) await writeFile(join(temporary, signatureName), signature);
     const release = acquirePid({ home: outputDir, pidFile: join(outputDir, '.registry-build.lock') });
     if (!release) throw new Error('Another registry build is writing to this directory.');
     try {
-      const indexPath = join(outputDir, INDEX);
-      const signaturePath = join(outputDir, SIGNATURE);
+      const indexPath = join(outputDir, indexName);
+      const signaturePath = join(outputDir, signatureName);
       const previousSignature = join(temporary, 'previous.sig');
       await existingOutput(indexPath);
       const hadSignature = await existingOutput(signaturePath);
       if (hadSignature) await link(signaturePath, previousSignature);
-      if (signature) await rename(join(temporary, SIGNATURE), signaturePath);
+      if (signature) await rename(join(temporary, signatureName), signaturePath);
       else if (hadSignature) await rm(signaturePath);
-      try { await rename(join(temporary, INDEX), indexPath); }
+      try { await rename(join(temporary, indexName), indexPath); }
       catch (error) {
         if (hadSignature) await rename(previousSignature, signaturePath);
         else await rm(signaturePath, { force: true });
@@ -173,7 +173,7 @@ export async function buildRegistry({
   }
   const bytes = Buffer.from(JSON.stringify({ version: 1, ...(generatedAt && { generatedAt }), apps }, null, 2) + '\n');
   if (bytes.length > METADATA_LIMIT) throw new Error('The registry index exceeds the size limit.');
-  await writeRegistry(outputDir, bytes, key && sign(null, bytes, key));
+  await writeSignedList(outputDir, bytes, key && sign(null, bytes, key));
   return { releases: apps.length };
 }
 
