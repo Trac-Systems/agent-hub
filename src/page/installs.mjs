@@ -5,6 +5,7 @@ import { readJson, writeJsonAtomic } from '../state.mjs';
 import { inside } from '../install/tree.mjs';
 import { npmPackages, readLockfile } from '../security/lockfile.mjs';
 import { readReview, requireGate } from '../security/review.mjs';
+import { trustLabel } from '../sources/reviewed.mjs';
 import { HUB_ID, publisherChanged } from '../updates/index.mjs';
 import { requireHubApproval } from '../updates/hub.mjs';
 import { missingSecretsMessage } from '../secrets/keychain.mjs';
@@ -88,7 +89,7 @@ export function createPageInstalls({ paths, state, emit, mutate, redact, log, mi
     return {
       stagingId, id: manifest.id, name: manifest.name, kind: from ? 'update' : 'install', version: manifest.version,
       ...(manifest.kind === 'hub' && { hubRelease: true }),
-      from: from ?? undefined, trust, startedAt, ready: ready && step === undefined,
+      from: from ?? undefined, trust, ...trustLabel(trust), sourceId: stage.pending.sourceId, startedAt, ready: ready && step === undefined,
       step: step ?? (scanning ? 'scan' : failed ? 'failed' : ready ? 'confirm' : scan ? 'review' : 'scan'),
       manifest: { ...Object.fromEntries(summary.map(key => [key, manifest[key]])), publisher: manifest.publisher?.name },
       fetch: { status: 'done', summary: trust === 'verified' ? 'Signature and checksum verified.' : 'Release files staged for review.' },
@@ -99,7 +100,7 @@ export function createPageInstalls({ paths, state, emit, mutate, redact, log, mi
       },
       requiredSecrets: (manifest.secrets ?? []).filter(item => item.required).map(({ env, label }) => ({ env, label: label ?? env })),
       scan: scanning ? { status: 'running', findings: [] }
-        : scan ? { status: scan.status, packages: packages(stage), findings: (scan.findings ?? []).map(finding) } : undefined,
+        : scan ? { status: scan.status, packages: packages(stage), nativeFiles: scan.nativeFiles ?? {}, findings: (scan.findings ?? []).map(finding) } : undefined,
       review: review ? { verdict: review.verdict, agent: reviewer.get(stagingId) ?? 'Agent', summary: review.summary,
         findings: reviewFindings } : undefined,
       ...(failed && { message: warnings && trust === 'verified'

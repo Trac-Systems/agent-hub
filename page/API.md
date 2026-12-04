@@ -256,15 +256,24 @@ app's current release does not offer a start prompt.
 
 ## Library and sources
 
-- `GET /api/library` → `[{ id, name, description, version, trust, sourceId, publisher, installed }]` (`publisher` added)
-- `GET /api/sources` → `[{ id, name, url, trust, builtIn, count }]`
-- `POST /api/sources { url }` → `{ ok, source }`; `400 { message }` for an unusable URL
-- `DELETE /api/sources/:id` → `{ ok }` **(added)**; built-in sources cannot be removed
+`GET /api/library` returns `{ id, name, description, version, trust, sourceId, publisher, installed, revoked, iconKey }` per release. `trust` is `verified`, `reviewed`, or `community`. A reviewed release includes `trustLabel: "Reviewed by Trac"`. The signed reviewed list can introduce an app before its GitHub repository has been added as a source. The library combines duplicate copies of the same GitHub release. When present, `link` identifies the exact GitHub tag or HTTPS archive and can be passed to the add-app endpoint. A revoked release includes `revocation: { id, version, reason, at }` and its install or update is blocked. Releases from user sources that claim an official app ID are excluded.
+
+`GET /api/icons` returns PNG and SVG data URLs. Library rows use `iconKey`, which includes the source ID. Installed-app views can continue looking up icons by app ID. The hub resolves GitHub icons from their release tag and HTTPS icons relative to the archive URL.
+
+`GET /api/sources` returns `{ id, name, type, url, repo?, trust, builtIn, count, lastError }` for each source. `type` is `trac`, `reviewed`, `github`, `url`, or `local`. `count` is the number of distinct app IDs discovered at the source, including IDs reserved by the official list. `lastError` is a string or `null`. The reviewed source is `trac-reviewed` when a signed reviewed list is available. Its source trust describes the list signature. Each release has its own trust in the library.
+
+| Request | Response |
+| --- | --- |
+| `POST /api/sources` with `{ "url": "…" }` | `{ ok, source }`. Accepts GitHub `owner/repo`, GitHub URLs and the existing source formats. Returns 400 for an invalid source. |
+| `DELETE /api/sources/:id` | `{ ok }`. Built-in sources return 400. |
+| `POST /api/sources/:id/refresh` | `{ ok, source }` with current count and last error. Returns 404 for an unknown source and 502 if its feed cannot be read. The reviewed source can return partial results with `lastError`. |
+| `POST /api/library/add-app` with `{ "link": "…" }` | `{ ok, stagingId, install }`. Accepts GitHub `owner/repo`, a GitHub repository or release-tag URL, `github:owner/repo@tag`, or an HTTPS tar.gz archive with an `agenthub.json` sidecar. Returns 400 with a message for invalid, unavailable or blocked releases. |
+
+`GET /api/state` and `GET /api/app/:id` expose the installed release's `trust`, `sourceId`, `revoked` and optional `trustLabel` and `revocation`. The hub creates one Security activity entry for each installed version it discovers is revoked. The app keeps its current files and running state.
 
 ## Installs and updates
 
-The page never installs anything. The agent drives `hub_install_plan` → `hub_security_scan` → `hub_submit_review`;
-the page shows progress and sends the user's OK.
+Add-by-link stages a release for the usual scan, agent review, and explicit user approval. The page can display the stage immediately and follow its install events. The agent uses `hub_security_scan` and `hub_submit_review` against the returned `stagingId`. Reviewed apps use the community review and warning acceptance rules.
 
 ### `GET /api/installs/:stagingId`
 
@@ -273,11 +282,14 @@ the page shows progress and sends the user's OK.
   "stagingId": "stg_…", "id": "pixel-oracle", "name": "pixel-oracle", "kind": "install" | "update",
   "version": "0.3.1", "from": "0.1.17",                 // from: updates only
   "step": "fetch" | "scan" | "review" | "confirm" | "start" | "done" | "failed",   // (added)
-  "trust": "community",
+  "trust": "verified" | "reviewed" | "community",
+  "trustLabel": "Reviewed by Trac",                         // reviewed releases only
+  "sourceId": "trac-reviewed",
   "manifest": { "id", "name", "version", "publisher", "description" },
   "fetch": { "status": "done", "summary": "Checksum matches the release. Publisher key seen for the first time." },  // (added)
   "permissions": { "network": [], "secrets": ["labels"], "money": false, "moneyTools": [], "files": [], "installScripts": [] },
   "scan": { "status": "running" | "pass" | "warn" | "fail", "packages": 318,
+            "nativeFiles": { "relative/path.so": "SHA-256 hex" },
             "findings": [{ "severity": "info" | "warn" | "fail", "rule": "network.undeclared",
                            "title": "Talks to a server it does not declare: cdn.pxl-assets.io",   // (added) plain words
                            "file": "src/thumbs.js", "line": 41, "evidence": "…" }] },

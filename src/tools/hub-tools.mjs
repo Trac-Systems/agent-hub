@@ -1,6 +1,7 @@
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { reviewPrompt } from '../instructions.mjs';
+import { trustLabel } from '../sources/reviewed.mjs';
 import { markUserStopped } from '../state.mjs';
 import { scanSummaryText } from '../security/report.mjs';
 import { KeysError } from '../keys/error.mjs';
@@ -127,7 +128,8 @@ export function createHubTools({
       try { process = await (supervisor.observedStatus?.(entry) ?? supervisor.status(entry)); }
       catch (error) { process = { running: null, statusError: error.message }; }
       return {
-        id, version: entry.version ?? entry.manifest.version, trust: entry.trust,
+        id, version: entry.version ?? entry.manifest.version, trust: entry.trust ?? 'community', ...trustLabel(entry.trust),
+        ...(entry.sourceId && { sourceId: entry.sourceId }),
         ...process, ...gateway.status(id),
       };
     });
@@ -135,7 +137,10 @@ export function createHubTools({
       Promise.all(processes), updates(), readInbox(),
     ]);
     const items = Array.isArray(pending) ? pending : pending?.items ?? [];
+    const current = state.read().apps;
     for (const summary of apps) {
+      const revocation = current[summary.id]?.revocation;
+      if (revocation && summary.version === revocation.version) Object.assign(summary, { revoked: true, revocation });
       summary.pendingUpdates = items.filter(update => (update.id ?? update.appId) === summary.id);
     }
     const hubUpdate = items.find(update => update.kind === 'hub');
@@ -224,7 +229,7 @@ export function createHubTools({
         if (!id) throw new Error('Enter the source ID.');
         return sources.refresh(id);
       }
-      return sources.list();
+      return sources.catalogSources?.() ?? sources.list();
     },
     hub_hold: async ({ id, hold }) => (await service()).hold(id, hold),
     hub_skip: async ({ id, version }) => (await service()).skip(id, version),

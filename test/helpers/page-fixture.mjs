@@ -91,6 +91,7 @@ export async function activateFixture(t, { pageOptions = {}, newPublisher = fals
     switch (address.pathname) {
       case '/index.json': return new Response(index);
       case '/index.json.sig': return new Response(signature);
+      case '/reviewed.json': return new Response(null, { status: 404 });
       case '/echo.tgz': return new Response(archive);
       case '/panel': return Response.json({ peers: [{ label: 'Fixture peer', count: 4 }] });
       default: throw new Error('The fixture cannot fetch this URL.');

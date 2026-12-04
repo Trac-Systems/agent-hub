@@ -93,7 +93,7 @@ test('a fresh connector finds DEX and Gator in the bundled Trac source', async t
   }
   const page = await location(paths);
   assert.deepEqual(await ok(page, '/api/sources'), [{
-    id: 'trac', name: 'Trac Systems', url: 'Bundled with AgentHub', trust: 'verified', builtIn: true, count: bundled,
+    id: 'trac', type: 'trac', lastError: null, name: 'Trac Systems', url: 'Bundled with AgentHub', trust: 'verified', builtIn: true, count: bundled,
   }]);
 });
 

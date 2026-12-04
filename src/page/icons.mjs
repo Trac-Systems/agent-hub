@@ -1,10 +1,10 @@
 // App icons. An app names one file in its manifest (`"icon": "assets/icon.svg"`), kept in its GitHub repo at the
 // release tag. An installed app's icon comes from its installed folder, which the hub downloaded and checked against
 // the release digest. An app in the library that is not installed yet shows the same file read from GitHub at the
-// listed tag. The page gets icons as data URLs, so they draw only as images: an SVG never runs code there.
+// listed tag or from a sidecar next to an HTTPS archive. The page renders data URLs as images.
 import { readFile, realpath, lstat } from 'node:fs/promises';
 import { relative, resolve, sep } from 'node:path';
-import { request, responseBytes } from '../sources/http.mjs';
+import { httpsUrl, request, responseBytes } from '../sources/http.mjs';
 import { REPO } from '../sources/github.mjs';
 import { HUB_ID } from '../updates/index.mjs';
 
@@ -46,17 +46,24 @@ async function installedIcon(entry, path = entry.manifest.icon) {
 
 export function iconUrl(manifest) {
   const { icon, source } = manifest ?? {};
-  if (typeof icon !== 'string' || source?.type !== 'github' || !REPO.test(source.repo ?? '') || typeof source.tag !== 'string') return;
-  if (icon.split('/').some(part => !part || part === '.' || part === '..') || !/\.(svg|png)$/i.test(icon)) return;
-  return 'https://raw.githubusercontent.com/' + source.repo + '/' + encodeURIComponent(source.tag) + '/' +
-    icon.split('/').map(encodeURIComponent).join('/');
+  if (typeof icon !== 'string' || /[\\:\x00-\x1f]/.test(icon) || !/\.(svg|png)$/i.test(icon)) return;
+  const parts = icon.split('/');
+  if (parts.some(part => !part || part === '.' || part === '..')) return;
+  const path = parts.map(encodeURIComponent).join('/');
+  if (source?.type === 'github' && REPO.test(source.repo ?? '') && typeof source.tag === 'string' &&
+      source.tag && !/^\.{1,2}$/.test(source.tag)) {
+    return 'https://raw.githubusercontent.com/' + source.repo + '/refs/tags/' + encodeURIComponent(source.tag) + '/' + path;
+  }
+  if (source?.type === 'url') {
+    try { return new URL(path, httpsUrl(source.url)).href; } catch { return undefined; }
+  }
 }
 
 export function createIcons({ fetch = globalThis.fetch, now = Date.now } = {}) {
   const remote = new Map();   // url -> { at, url?: dataUrl }
   const RETRY_MS = 10 * 60_000;
 
-  async function fromGitHub(manifest) {
+  async function fromSource(manifest) {
     const url = iconUrl(manifest);
     if (!url) return;
     const cached = remote.get(url);
@@ -64,9 +71,9 @@ export function createIcons({ fetch = globalThis.fetch, now = Date.now } = {}) {
     if (cached && (cached.data || now() - cached.at < RETRY_MS)) return cached.data;
     const work = (async () => {
       try {
-        const ext = /\.(svg|png)$/i.exec(url)[1].toLowerCase();
+        const ext = /\.(svg|png)$/i.exec(manifest.icon)[1].toLowerCase();
         const bytes = await responseBytes(await request(fetch, url, { timeoutMs: 8000 }), ICON_LIMITS[ext]);
-        return iconDataUrl(bytes, url);
+        return iconDataUrl(bytes, manifest.icon);
       } catch { return undefined; }
     })();
     remote.set(url, { at: now(), work });
@@ -84,21 +91,33 @@ export function createIcons({ fetch = globalThis.fetch, now = Date.now } = {}) {
 
   return async function icons(installed, listed = []) {
     const out = {};
-    await Promise.all([
-      ownMark().then(data => { if (data) out[HUB_ID] = data; }),
-      ...installed.map(async entry => {
-        // An app installed before its list entry named an icon: the same release in the list says which file it is.
-        const same = listed.find(manifest => manifest.id === entry.manifest.id && manifest.version === entry.manifest.version);
-        const newest = listed.find(manifest => manifest.id === entry.manifest.id);
-        const data = await installedIcon(entry, entry.manifest.icon ?? same?.icon) ?? await fromGitHub(entry.manifest)
-          ?? (newest && await fromGitHub(newest));
-        if (data) out[entry.manifest.id] = data;
-      }),
-      ...listed.filter(manifest => manifest.id !== HUB_ID && !installed.some(entry => entry.manifest.id === manifest.id)).map(async manifest => {
-        const data = await fromGitHub(manifest);
-        if (data && !out[manifest.id]) out[manifest.id] = data;
-      }),
+    const releases = listed.map(item => item.manifest ? item : { manifest: item });
+    const installedById = new Map(installed.map(entry => [entry.manifest.id, entry]));
+    const [mark, installedIcons, listedIcons] = await Promise.all([
+      ownMark(),
+      Promise.all(installed.map(async entry => {
+        const candidates = releases.filter(({ manifest, sourceId }) => manifest.id === entry.manifest.id &&
+          (!sourceId || !entry.sourceId || sourceId === entry.sourceId));
+        const same = candidates.find(({ manifest }) => manifest.version === entry.manifest.version);
+        const data = await installedIcon(entry, entry.manifest.icon ?? same?.manifest.icon) ?? await fromSource(entry.manifest)
+          ?? (candidates[0] && await fromSource(candidates[0].manifest));
+        return [entry.manifest.id, data];
+      })),
+      Promise.all(releases.map(async ({ manifest, sourceId }) => {
+        if (manifest.id === HUB_ID) return { id: manifest.id, sourceId, data: await ownMark() };
+        const entry = installedById.get(manifest.id);
+        const matching = entry?.sourceId === sourceId && entry?.manifest.version === manifest.version;
+        const local = matching && entry && await installedIcon(entry, manifest.icon);
+        return { id: manifest.id, sourceId, data: local || await fromSource(manifest) };
+      })),
     ]);
+    if (mark) out[HUB_ID] = mark;
+    for (const [id, data] of installedIcons) if (data) out[id] = data;
+    for (const { id, sourceId, data } of listedIcons) {
+      if (!data) continue;
+      if (sourceId) out[sourceId + '/' + id] = data;
+      if (!out[id]) out[id] = data;
+    }
     return out;
   };
 }

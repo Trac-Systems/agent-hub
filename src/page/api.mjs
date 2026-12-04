@@ -7,6 +7,7 @@ import { markUserStopped } from '../state.mjs';
 import { hideCredentials } from '../secrets/public-data.mjs';
 import { missingSecrets, missingSecretsMessage } from '../secrets/keychain.mjs';
 import { connectionInstructions } from '../connector/connect.mjs';
+import { appLinkRef, REVIEWED_SOURCE_ID } from '../sources/index.mjs';
 import { BundledRegistryError } from '../sources/registry.mjs';
 import { HUB_ID } from '../updates/index.mjs';
 import { createDashboard } from './dashboard.mjs';
@@ -20,11 +21,13 @@ const appIdPattern = /^[a-z0-9-]{2,40}$/;
 const params = /^[\w-]+$/;
 const decimal = value => (typeof value === 'string' || typeof value === 'number') && /^\d+(?:\.\d+)?$/.test(String(value));
 
-function sourceView(source, count = 0) {
-  const builtIn = source.id === 'trac';
-  return { id: source.id, name: source.name ?? (builtIn ? 'Trac Systems' : source.repo ?? source.path ?? new URL(source.url).hostname),
+function sourceView(source, { count = 0, lastError = null } = {}) {
+  const reviewed = source.id === REVIEWED_SOURCE_ID;
+  const builtIn = source.id === 'trac' || reviewed;
+  const name = source.name ?? (reviewed ? 'Reviewed by Trac' : builtIn ? 'Trac Systems' : source.repo ?? source.path ?? new URL(source.url).hostname);
+  return { id: source.id, type: source.type, ...(source.repo && { repo: source.repo }), name,
     url: source.url ?? (builtIn ? 'Bundled with AgentHub' : source.repo ? 'https://github.com/' + source.repo : 'local:' + source.path),
-    trust: builtIn ? 'verified' : 'community', builtIn, count };
+    trust: reviewed ? 'reviewed' : builtIn ? 'verified' : 'community', builtIn, count, lastError };
 }
 
 function needBool(value, name) {
@@ -96,7 +99,12 @@ export function createPageApi({
     const connected = sessions.map(({ name, kind, connectedAt, canReceiveInboxPush }) => ({
       name, kind, tools: toolCount + hubToolNames.length, connectedAt, canReceiveInboxPush,
     }));
-    const apps = entries.map((entry, index) => summary(entry, processes[index], available.find(item => item.id === entry.manifest.id)));
+    const current = state.read().apps;
+    const apps = entries.map((entry, index) => {
+      const refreshed = current[entry.manifest.id];
+      return summary(refreshed?.manifest.version === entry.manifest.version ? refreshed : entry, processes[index],
+        available.find(item => item.id === entry.manifest.id));
+    });
     // One entry per app: the newest plan. Older plans for the same app stay reviewable by ID until they are pruned.
     const newest = new Map(installs.list().map(stage => [stage.id, stage]));
     const stages = [...newest.values()].map(({ stagingId, id, name, kind, step, requiresAgentHub, hubUpdate }) => ({
@@ -143,7 +151,8 @@ export function createPageApi({
         return { env, label, set };
       })),
     ]);
-    return { ...summary(entry, process, available.find(item => item.id === id)), description: description ?? '',
+    const current = state.read().apps[id];
+    return { ...summary(current?.manifest.version === entry.manifest.version ? current : entry, process, available.find(item => item.id === id)), description: description ?? '',
       publisher: publisher?.name ?? '', toolPrefix: manifest.toolPrefix ?? id.replaceAll('-', ''), tools, dataDir: data,
       settings: settingsView(entry), secrets, permissions: { network: networkView(entry), money: permissions?.money ?? false },
       status, panels, dashboardUrl: process.running && manifest.dashboard ? dashboard.navigationLink(entry, origin) : undefined, logsTail: logsView(logs), approvals: approvals.list().filter(item => item.appId === id) };
@@ -244,7 +253,7 @@ export function createPageApi({
           catch (error) { throw httpError(409, error.message); }
           events.changed();
           void start.then(() => activity.logActivity({ kind: 'user', appId: id, text: `You started ${manifest.name}.` }),
-            error => activity.logActivity({ kind: 'app', appId: id, text: error.message })).catch(error => log(error.message))
+            error => activity.logActivity({ kind: error.nativeIntegrity ? 'security' : 'app', appId: id, text: error.message })).catch(error => log(error.message))
             .finally(synchronize);
         }
         return { ok: true, message: `Starting ${manifest.name}…` };
@@ -266,30 +275,39 @@ export function createPageApi({
   }
 
   let catalogWork;
-  function catalog() {
+  function catalogSnapshot() {
     if (catalogWork) return catalogWork;
     const instance = service();
-    const request = (async () => {
-      const [rows, upstream, sources] = await Promise.all([
-        instance.search(), instance.sources.catalog?.() ?? [], instance.sources.list(),
-      ]);
-      const { apps } = state.read();
-      const items = rows.map(row => {
-        const release = upstream.find(({ manifest, sourceId }) => manifest.id === row.id && manifest.version === row.version && sourceId === row.sourceId);
-        return { ...row, publisher: release?.manifest.publisher?.name ?? row.publisher
-          ?? (Object.hasOwn(apps, row.id) ? apps[row.id].manifest.publisher?.name : undefined)
-          ?? sources.find(source => source.id === row.sourceId)?.repo?.split('/')[0] ?? '',
-        installed: row.kind === 'hub' || Object.hasOwn(apps, row.id) };
-      });
-      const listed = items.flatMap(item => upstream.find(({ manifest, sourceId }) =>
-        manifest.id === item.id && manifest.version === item.version && sourceId === item.sourceId)?.manifest ?? []);
-      return { items, listed, sources: sources.map(source => sourceView(source, items.filter(item => item.sourceId === source.id).length)) };
-    })().catch(error => {
+    const policy = instance.sources.policy?.();
+    const sources = instance.sources.catalogSources?.(policy) ?? instance.sources.list();
+    const request = Promise.all([sources, instance.sources.catalog?.({ includeBlocked: true, policy }),
+      instance.refreshRevocations?.(policy)]).then(([sources, upstream]) => ({
+      instance, sources, upstream: upstream ?? [],
+    })).catch(error => {
       if (error instanceof BundledRegistryError) throw httpError(503, error.message);
       throw error;
     }).finally(() => { if (catalogWork === request) catalogWork = undefined; });
     catalogWork = request;
     return request;
+  }
+
+  async function library({ verifyReviewed = true } = {}) {
+    const { instance, sources, upstream } = await catalogSnapshot();
+    const rows = await instance.search('', { catalog: upstream, includeRevoked: true, verifyReviewed });
+    const { apps } = state.read();
+    const releases = [];
+    const items = rows.map(row => {
+      const release = upstream.find(({ manifest, sourceId }) => manifest.id === row.id && manifest.version === row.version && sourceId === row.sourceId);
+      if (release) releases.push(release);
+      const origin = release?.manifest.source;
+      const link = origin?.type === 'github' ? 'github:' + origin.repo + '@' + origin.tag : origin?.url;
+      return { ...row, ...(link && { link }), revoked: row.revoked ?? false, iconKey: row.sourceId + '/' + row.id,
+        publisher: release?.manifest.publisher?.name ?? row.publisher
+          ?? (Object.hasOwn(apps, row.id) ? apps[row.id].manifest.publisher?.name : undefined)
+          ?? sources.find(source => source.id === row.sourceId)?.repo?.split('/')[0] ?? '',
+        installed: row.kind === 'hub' || Object.hasOwn(apps, row.id) };
+    });
+    return { items, releases };
   }
 
   async function route(req, res, url, origin) {
@@ -323,12 +341,16 @@ export function createPageApi({
       const filter = row => (!appId || row.appId === appId) && (!kinds || kinds.includes(activityView(row).kind));
       return (await activity.readActivity({ limit, filter })).map(activityView);
     }
-    if (get && path === '/api/library') return (await catalog()).items;
+    if (get && path === '/api/library') return (await library()).items;
     if (get && path === '/api/icons') {
-      const listed = await catalog().then(result => result.listed, () => []);
+      const listed = await library({ verifyReviewed: false }).then(result => result.releases, () => []);
       return appIcons(Object.values(state.read().apps), listed);
     }
-    if (get && path === '/api/sources') return (await catalog()).sources;
+    if (get && path === '/api/sources') {
+      const { instance, sources, upstream } = await catalogSnapshot();
+      return sources.map(source => sourceView(source, instance.sources.sourceStatus?.get(source.id) ??
+        { count: new Set(upstream.filter(item => item.sourceId === source.id).map(item => item.manifest.id)).size }));
+    }
     if (post && path === '/api/sources') {
       const { url } = await body(req);
       if (typeof url !== 'string' || !url.trim()) throw httpError(400, 'Enter a source URL.');
@@ -341,12 +363,36 @@ export function createPageApi({
       await activity.logActivity({ kind: 'security', text: `You added the source ${source.name}.` });
       return { ok: true, source };
     }
-    const source = /^\/api\/sources\/([\w-]+)$/.exec(path);
-    if (remove && source) {
+    const source = /^\/api\/sources\/([\w-]+)(\/refresh)?$/.exec(path);
+    if (post && source?.[2]) {
+      const instance = service();
+      const id = source[1];
+      const policy = instance.sources.policy?.();
+      const listed = await (instance.sources.catalogSources?.(policy) ?? instance.sources.list());
+      const selected = listed.find(item => item.id === id);
+      if (!selected) throw httpError(404, 'That source could not be found.');
+      try {
+        if (id === 'trac' || id === REVIEWED_SOURCE_ID) {
+          await Promise.all([instance.sources.refresh(id, { policy }), instance.refreshRevocations?.(policy)]);
+        } else await instance.sources.refresh(id, { policy });
+      } catch (error) { throw httpError(502, error.message); }
+      catalogWork = undefined;
+      return { ok: true, source: sourceView(selected, instance.sources.sourceStatus?.get(id)) };
+    }
+    if (remove && source && !source[2]) {
       try { await service().sources.remove(source[1]); }
       catch (error) { throw httpError(400, error.message); }
       catalogWork = undefined;
       return { ok: true };
+    }
+    if (post && path === '/api/library/add-app') {
+      const { link } = await body(req);
+      if (typeof link !== 'string' || !link.trim()) throw httpError(400, 'Enter a GitHub app or an HTTPS archive URL.');
+      try {
+        const ref = appLinkRef(link);
+        const { stagingId } = await installs.plan(() => service().plan(ref), { ref });
+        return { ok: true, stagingId, install: installs.get(stagingId) };
+      } catch (error) { throw httpError(400, error.message); }
     }
     const staged = /^\/api\/installs\/([\w-]+)(\/confirm)?$/.exec(path);
     if (staged && get && !staged[2]) {

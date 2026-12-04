@@ -1,3 +1,4 @@
+import { trustLabel } from '../sources/reviewed.mjs';
 import { getPath, expandString } from '../manifest/expand.mjs';
 import { runtimeVars } from '../supervisor/runtime.mjs';
 import { prefixedName } from '../gateway/index.mjs';
@@ -167,7 +168,8 @@ export function appSummary(entry, process, mcp, update, attention, starting) {
   const status = hideCredentials(process.details ?? {});
   const running = process.running === true;
   const result = {
-    id, name, version: entry.version ?? entry.manifest.version, trust: entry.trust ?? 'community', running,
+    id, name, version: entry.version ?? entry.manifest.version, trust: entry.trust ?? 'community', ...trustLabel(entry.trust), sourceId: entry.sourceId ?? null,
+    revoked: Boolean(entry.revocation), ...(entry.revocation && { revocation: entry.revocation }), running,
     ...(entry.manifest.dashboard && { dashboard: true }),
     phase: process.unresponsive ? 'Not answering' : running ? typeof status.phase === 'string' && status.phase || 'Running'
       : process.starting || starting ? 'Starting' : 'Stopped',

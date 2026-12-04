@@ -31,9 +31,10 @@ test('an icon is an SVG or a square PNG within the size limits', () => {
 });
 
 test('a listed app icon is read from GitHub at the release tag', () => {
-  assert.equal(iconUrl(manifest()), 'https://raw.githubusercontent.com/Example/demo-app/v1.2.0/assets/icon.svg');
+  assert.equal(iconUrl(manifest()), 'https://raw.githubusercontent.com/Example/demo-app/refs/tags/v1.2.0/assets/icon.svg');
   assert.equal(iconUrl(manifest({ icon: '../x.svg' })), undefined);
-  assert.equal(iconUrl(manifest({ source: { type: 'url', url: 'https://example.com/a.tgz' } })), undefined);
+  assert.equal(iconUrl(manifest({ source: { type: 'url', url: 'https://example.com/release/a.tgz?public=1' } })),
+    'https://example.com/release/assets/icon.svg');
   assert.equal(iconUrl({ id: 'x' }), undefined);
 });
 

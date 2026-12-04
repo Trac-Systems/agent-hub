@@ -11,6 +11,7 @@ const { startDaemon } = distribution
 const fetch = async url => {
   const match = /^https:\/\/fixture\.example\/([a-z0-9.-]+)$/.exec(String(url));
   if (!match) throw new Error('Unexpected test registry request.');
+  if (match[1] === 'reviewed.json') return new Response(null, { status: 404 });
   return new Response(await readFile(join(registry, match[1])));
 };
 await startDaemon({

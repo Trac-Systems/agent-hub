@@ -2,7 +2,7 @@ import { html, useState, useEffect, useRef } from '../lib/html.js';
 import { useStore, setState, toast } from '../lib/store.js';
 import { api } from '../lib/api.js';
 import { hrefFor } from '../lib/router.js';
-import { openInstall, openUpdate, refreshLibrary } from '../lib/actions.js';
+import { openInstall, openUpdate, refreshIcons, refreshLibrary } from '../lib/actions.js';
 import { Icon, Glyph, Trust, Seg, Chip } from './ui.js';
 import { RequestButton } from './handoff.js';
 
@@ -31,7 +31,7 @@ export function Library() {
       ${items.map((l) => {
         const inst = installing.get(l.id);
         return html`<article class="card lcard" aria-label=${l.name}>
-          <div class="t"><${Glyph} id=${l.id} name=${l.name} />
+          <div class="t"><${Glyph} id=${l.id} iconKey=${l.iconKey} name=${l.name} />
             <div><b>${l.name}</b><small><${Trust} trust=${l.trust} /><span>${l.publisher}</span></small></div></div>
           <p>${l.requiresAgentHub?.message ?? l.description}</p>
           <div class="f"><span class="mono faint" style="font-size:12px">${l.version}</span>
@@ -63,6 +63,7 @@ export function AddSource({ onClose }) {
       await api.post('/api/sources', { url });
       toast('Source added. Its apps show as Community.');
       refreshLibrary();
+      refreshIcons();
       onClose();
     } catch (x) { setErr(x.message); }
     setBusy(false);

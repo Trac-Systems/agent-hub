@@ -61,9 +61,9 @@ export function HubMark({ cls = '' }) {
   </svg>`;
 }
 
-export function Glyph({ id, name, size = '' }) {
+export function Glyph({ id, iconKey = id, name, size = '' }) {
   // Select the whole map: useStore keeps its first selector, and one Glyph is reused when the app page switches apps.
-  const icon = useStore((s) => s.icons)?.[id];
+  const icon = useStore((s) => s.icons)?.[iconKey];
   if (icon) return html`<span class=${'glyph img ' + size} aria-hidden="true"><img src=${icon} alt="" draggable="false" /></span>`;
   const g = glyphOf(id, name);
   return html`<span class=${'glyph ' + size} style=${`--g:${g.color}`} aria-hidden="true">${g.letters}</span>`;
