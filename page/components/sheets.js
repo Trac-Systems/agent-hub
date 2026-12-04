@@ -157,9 +157,9 @@ function Flow({ kind, item, staging, onDone, intro, footLeft }) {
   };
   // Staged and scanned, but no review yet (the agent stopped after the scan, or the plan came from elsewhere):
   // the sheet would otherwise wait at step 3 with nothing to press. Ask the agent to finish this staging.
+  const [asked, setAsked] = useState('');
   // Added from a link: staged, but no agent has scanned it yet. The same request covers the scan and the review.
   const needsReview = !failed && !s?.review && ((at === 3 && !!s?.scan && s.scan.status !== 'running') || (scanIdle && (!queued || asked === s?.stagingId)));
-  const [asked, setAsked] = useState('');
   const reviewText = s?.stagingId ? `Finish the AgentHub review of the staged ${kind} of ${item.id} (stagingId ${s.stagingId}): call hub_security_scan with that stagingId, read the flagged files, then hub_submit_review with file and line evidence. Do not stage it again.` : '';
   const askReview = async () => {
     if (await askAgent(reviewText, item.id, `Use AgentHub to review ${item.id}`, { inline: true, kind, target: item.id, name: item.name })) setAsked(s.stagingId);
