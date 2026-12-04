@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { windowsCommand } from './windows-command.mjs';
 
 const windows = process.platform === 'win32';
 let child, stopped;
@@ -34,8 +35,17 @@ process.on('message', ({ argv, cwd, env, stop: requestedStop }) => {
   if (requestedStop) { void stop(); return; }
   if (child || !process.connected) return;
   let launchError;
+  let command = argv;
+  if (windows) {
+    const found = windowsCommand(argv, env);
+    if (found.unsupported) {
+      send({ exitCode: null, launchError: 'EUNSUPPORTED', launcher: found.unsupported });
+      return;
+    }
+    command = found.argv;
+  }
   try {
-    child = spawn(argv[0], argv.slice(1), {
+    child = spawn(command[0], command.slice(1), {
       cwd, env, detached: !windows, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
     });
   } catch (error) {

@@ -109,6 +109,8 @@ read the app's saved state through its tools, and end on its own. You can also e
 existing manifest format is sufficient.
 
 The user chooses the app, a signed-in Claude Code or Codex CLI on AgentHub’s PATH, the interval and a time limit.
+On Windows, AgentHub finds the CLI in PATH and PATHEXT order. It starts an `.exe` directly, and runs an npm-installed
+CLI (`codex.cmd`, `claude.cmd`) the way its npm launcher would, without `cmd.exe`.
 Run `agent-hub loop` to see apps that offer a start prompt and `agent-hub loop <app-id>` to see its schedule.
 Use `agent-hub loop <app-id> --agent claude --every 4h --minutes 45` to opt in,
 `agent-hub loop <app-id> run` to run now, and `agent-hub loop <app-id> off` to turn off future runs.

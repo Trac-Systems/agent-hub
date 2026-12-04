@@ -60,6 +60,10 @@ export function runAgentCommand(argv, { cwd, env, file, token, redactor, signal,
       if (result?.launchError === 'ENOENT') {
         write?.(argv[0] + ' was not found on AgentHub’s PATH.\n');
         resolve({ exitCode: null, reason: 'missing-cli' });
+      } else if (result?.launchError === 'EUNSUPPORTED') {
+        write?.('Found ' + result.launcher + ', but AgentHub can start only .exe files and npm launchers. ' +
+          'Reinstall ' + argv[0] + ' with npm or its official installer.\n');
+        resolve({ exitCode: null, reason: 'could-not-start' });
       } else if (!result || result.launchError) {
         if (!signal.aborted) write?.('Could not launch ' + argv[0] + '.\n');
         resolve({ exitCode: null, reason: 'could-not-start' });
