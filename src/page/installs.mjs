@@ -6,6 +6,7 @@ import { inside } from '../install/tree.mjs';
 import { npmPackages, readLockfile } from '../security/lockfile.mjs';
 import { readReview, requireGate } from '../security/review.mjs';
 import { trustLabel } from '../sources/reviewed.mjs';
+import { dashboardAllow } from './views.mjs';
 import { HUB_ID, publisherChanged } from '../updates/index.mjs';
 import { requireHubApproval } from '../updates/hub.mjs';
 import { missingSecretsMessage } from '../secrets/keychain.mjs';
@@ -97,6 +98,7 @@ export function createPageInstalls({ paths, state, emit, mutate, redact, log, mi
         network: permissions.network ?? [], secrets: (manifest.secrets ?? []).map(({ label }) => label),
         money: permissions.money ?? false, moneyTools: permissions.moneyTools ?? [], files: permissions.files ?? [],
         installScripts: permissions.installScripts ?? [],
+        devices: dashboardAllow(manifest).filter(feature => ['microphone', 'camera', 'display-capture'].includes(feature)),
       },
       requiredSecrets: (manifest.secrets ?? []).filter(item => item.required).map(({ env, label }) => ({ env, label: label ?? env })),
       scan: scanning ? { status: 'running', findings: [] }

@@ -271,6 +271,11 @@ The hub shows the dashboard full width below its header; the page scrolls inside
 one tall page may opt in to being sized to its content by posting `{ type: 'agenthub:height', height }` to its parent
 (see `page/API.md`, "Dashboard height").
 
+- `dashboard.allow` (optional, AgentHub 0.2.38+): browser features the dashboard page may use inside the hub's frame,
+  any of `microphone`, `camera`, `display-capture`, `autoplay`, `fullscreen`. Without it the frame gets none of them.
+  The install and update sheets show "Its page can ask to use your microphone and camera", and the browser still asks
+  the user before the page uses a device. Older hubs ignore the field (the frame then has no device access).
+
 An app with a dashboard opens on it. The hub shows a spinner until the page loads, and a message with a Start button
 when the app is stopped.
 

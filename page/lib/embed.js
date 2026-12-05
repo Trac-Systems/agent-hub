@@ -26,3 +26,10 @@ export function acceptHeight(event, frameWindow, hubOrigin, pin = {}) {
   pin.origin = event.origin;
   return Math.round(Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, data.height)));
 }
+
+// Browser features for the frame (manifest dashboard.allow). The frame lands on the app's own origin after the hub's
+// sign-in redirect, so 'src' would not match it; '*' is limited to the features the app's manifest declares, and the
+// browser still asks the user before a page uses the microphone or camera.
+const FRAME_FEATURES = ['microphone', 'camera', 'display-capture', 'autoplay', 'fullscreen'];
+export const frameAllow = (features) => (Array.isArray(features) ? features : [])
+  .filter((f) => FRAME_FEATURES.includes(f)).map((f) => f + ' *').join('; ') || undefined;

@@ -539,6 +539,15 @@
         },
         "ticket": {
           "$ref": "#/$defs/argv"
+        },
+        "allow": {
+          "type": "array",
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["microphone", "camera", "display-capture", "autoplay", "fullscreen"]
+          }
         }
       }
     },

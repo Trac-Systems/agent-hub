@@ -7,7 +7,7 @@ import { Icon, Glyph, Trust, Tip, Toggle, Seg, Copy, Chip, Skeleton, copyText, R
 import { RequestButton } from './handoff.js';
 import { Panels } from './panels.js';
 import { fmtNum } from '../lib/format.js';
-import { acceptHeight } from '../lib/embed.js';
+import { acceptHeight, frameAllow } from '../lib/embed.js';
 import { KeysHint } from './keys.js';
 import { LoopCard } from './loop.js';
 
@@ -191,7 +191,7 @@ function Dashboard({ h, d }) {
       <div class="acts"><a class="btn" href=${hrefFor.app(h.id, 'logs')}><${Icon} name="file" cls="ic-sm" />Open logs</a></div>
     </div></div></div>`;
   }
-  return html`<${DashboardFrame} h=${h} url=${d.dashboardUrl} />`;
+  return html`<${DashboardFrame} h=${h} url=${d.dashboardUrl} allow=${d.dashboardAllow} />`;
 }
 
 function Loading({ name, slow = false, logs }) {
@@ -199,7 +199,7 @@ function Loading({ name, slow = false, logs }) {
     ${slow && html`<span class="faint">This takes longer than usual. ${logs && html`<a class="link" href=${logs}>Open logs</a>`}</span>`}</div>`;
 }
 
-function DashboardFrame({ h, url }) {
+function DashboardFrame({ h, url, allow }) {
   const frame = useRef(null);
   const [height, setHeight] = useState(null);
   const [drawn, setDrawn] = useState(false);
@@ -223,7 +223,7 @@ function DashboardFrame({ h, url }) {
     <div class=${'dash-frame' + (drawn ? ' drawn' : '')}>
       ${!drawn && html`<${Loading} name=${h.name} slow=${slow} logs=${hrefFor.app(h.id, 'logs')} />`}
       <iframe ref=${frame} src=${url} title=${h.name + ' dashboard'} style=${height ? `height:${height}px` : undefined}
-        onLoad=${() => setDrawn(true)}
+        onLoad=${() => setDrawn(true)} allow=${frameAllow(allow)}
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
     </div>
   </div>`;

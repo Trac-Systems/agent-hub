@@ -5,6 +5,13 @@ import { prefixedName } from '../gateway/index.mjs';
 import { hideCredentials, hidePrivateLinks } from '../secrets/public-data.mjs';
 import { object } from './server.mjs';
 
+// Browser features an app's own dashboard page may use inside the hub's frame (manifest dashboard.allow).
+const FRAME_FEATURES = ['microphone', 'camera', 'display-capture', 'autoplay', 'fullscreen'];
+export function dashboardAllow(manifest) {
+  const list = manifest?.dashboard?.allow;
+  return Array.isArray(list) ? FRAME_FEATURES.filter(feature => list.includes(feature)) : [];
+}
+
 export function activityView(row) {
   const kind = row.money === true ? 'money' : ({
     tool: row.agent ? 'agent' : 'app', install: 'app', 'install-failed': 'security',

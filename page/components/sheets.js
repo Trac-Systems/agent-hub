@@ -100,6 +100,8 @@ function NativeFiles({ files }) {
 }
 
 const HOST = { p2p: 'Trac peers', localhost: 'this computer' };
+const DEVICE = { microphone: 'microphone', camera: 'camera', 'display-capture': 'screen' };
+const DEVICE_WORDS = (list) => { const w = list.map((d) => DEVICE[d] || d); return w.length > 1 ? w.slice(0, -1).join(', ') + ' and ' + w.at(-1) : w[0]; };
 function Permissions({ p }) {
   if (!p) return null;
   return html`<div class="perm">
@@ -107,6 +109,7 @@ function Permissions({ p }) {
       ? `${p.network.some((n) => typeof n === 'string') ? ', and ' : ''}the endpoints listed in ${[...new Set(p.network.filter((n) => n && typeof n === 'object').map((n) => String(n.fromFile).split('/').pop()))].join(', ')}` : ''}</span></div>
     ${p.secrets?.length > 0 && html`<div><${Icon} name="key" cls="ic-sm" /><span>Uses ${p.secrets.join(', ')} from your keychain</span></div>`}
     <div><${Icon} name="coin" cls=${'ic-sm' + (p.money ? ' money' : '')} /><span class=${p.money ? 'money' : ''}>${p.money ? 'Can move funds. You approve each time.' : 'Cannot move funds'}</span></div>
+    ${p.devices?.length > 0 && html`<div><${Icon} name="globe" cls="ic-sm" /><span>Its page can ask to use your ${DEVICE_WORDS(p.devices)}</span></div>`}
     ${p.installScripts?.length > 0 && html`<div><${Icon} name="file" cls="ic-sm" /><span>Runs an install script for ${p.installScripts.join(', ')}</span></div>`}
     <div><${Icon} name="folder" cls="ic-sm" /><span>${p.files?.length ? 'Writes to ' + p.files.join(', ') : 'Writes only to its own data folder'}</span></div>
   </div>`;

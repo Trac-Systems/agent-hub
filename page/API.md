@@ -72,6 +72,7 @@ Everything in the state entry, plus:
   "tabs": [Tab],                              // (added, round 2) the app's own tabs; optional
   "panels": [Panel],
   "dashboardUrl": "http://127.0.0.1:4720/",   // optional; shown as the Dashboard tab (iframe + open in browser)
+  "dashboardAllow": ["microphone", "camera"],   // manifest dashboard.allow; becomes the iframe allow attribute
   "logsTail": [{ "t": "15:41:02", "level": "info" | "warn" | "error", "msg": "…" }],   // (added: structured lines)
   "approvals": [Approval]                     // (added) this app's waiting money actions
 }
@@ -287,7 +288,7 @@ Add-by-link stages a release for the usual scan, agent review, and explicit user
   "sourceId": "trac-reviewed",
   "manifest": { "id", "name", "version", "publisher", "description" },
   "fetch": { "status": "done", "summary": "Checksum matches the release. Publisher key seen for the first time." },  // (added)
-  "permissions": { "network": [], "secrets": ["labels"], "money": false, "moneyTools": [], "files": [], "installScripts": [] },
+  "permissions": { "network": [], "secrets": ["labels"], "money": false, "moneyTools": [], "files": [], "installScripts": [], "devices": ["microphone", "camera"] },
   "scan": { "status": "running" | "pass" | "warn" | "fail", "packages": 318,
             "nativeFiles": { "relative/path.so": "SHA-256 hex" },
             "findings": [{ "severity": "info" | "warn" | "fail", "rule": "network.undeclared",

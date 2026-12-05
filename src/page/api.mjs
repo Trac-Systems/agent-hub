@@ -15,7 +15,7 @@ import { createKeysApi } from './keys.mjs';
 import { createIcons } from './icons.mjs';
 import { releaseNetworkHosts } from '../security/network.mjs';
 import { body, httpError, json, object } from './server.mjs';
-import { activityView, appSummary, logsView, panelActions, panelViews, settingsView, toolData, updateView } from './views.mjs';
+import { activityView, appSummary, logsView, panelActions, panelViews, settingsView, toolData, updateView, dashboardAllow } from './views.mjs';
 
 const appIdPattern = /^[a-z0-9-]{2,40}$/;
 const params = /^[\w-]+$/;
@@ -147,7 +147,8 @@ export function createPageApi({
     return { ...summary(current?.manifest.version === entry.manifest.version ? current : entry, process, available.find(item => item.id === id)), description: description ?? '',
       publisher: publisher?.name ?? '', toolPrefix: manifest.toolPrefix ?? id.replaceAll('-', ''), tools, dataDir: data,
       settings: settingsView(entry), secrets, permissions: { network: networkView(entry), money: permissions?.money ?? false },
-      status, panels, dashboardUrl: process.running && manifest.dashboard ? dashboard.navigationLink(entry, origin) : undefined, logsTail: logsView(logs), approvals: approvals.list().filter(item => item.appId === id) };
+      status, panels, dashboardUrl: process.running && manifest.dashboard ? dashboard.navigationLink(entry, origin) : undefined,
+      dashboardAllow: dashboardAllow(manifest), logsTail: logsView(logs), approvals: approvals.list().filter(item => item.appId === id) };
   }
 
   async function settings(id, patch) {
