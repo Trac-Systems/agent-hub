@@ -2,13 +2,16 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { MAX_NATIVE_FILES, nativeRelativePath } from '../sources/reviewed.mjs';
+import { nativeRelativePath } from '../sources/reviewed.mjs';
 import { inside } from './tree.mjs';
 
 const EXTENSION = /\.(?:node|dylib|so|dll|exe)$/i;
 const MACH_O = new Set([0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe]);
 const FAT = new Set([0xcafebabe, 0xcafebabf, 0xbebafeca, 0xbfbafeca]);
 const MAX_ENTRIES = 150_000;
+// Every native file in the installed tree is recorded, dependency prebuilds for all platforms included (the Holepunch
+// stack alone ships 600-800). Reviewed by Trac entries pin only the app's own files and keep their smaller cap.
+export const MAX_RECORDED_NATIVE_FILES = 4096;
 const MAX_DEPTH = 64;
 const MAX_FILE_BYTES = 512 * 1024 * 1024;
 const MAX_HASH_BYTES = 2 * 1024 * 1024 * 1024;
@@ -39,7 +42,7 @@ async function inspect(file, path, budget, alwaysHash = false) {
     const stat = await handle.stat();
     if (!stat.isFile()) throw new Error('Expected a regular file.');
     if (!alwaysHash && !EXTENSION.test(path) && !(await hasNativeMagic(handle, stat.size))) return;
-    if (!nativeRelativePath(path) || stat.size > MAX_FILE_BYTES || ++budget.files > MAX_NATIVE_FILES) throw limitError();
+    if (!nativeRelativePath(path) || stat.size > MAX_FILE_BYTES || ++budget.files > MAX_RECORDED_NATIVE_FILES) throw limitError();
     const hash = createHash('sha256');
     let read = 0;
     for await (const chunk of handle.createReadStream({ start: 0, autoClose: false })) {
