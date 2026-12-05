@@ -153,3 +153,34 @@ test('only AGENT_HUB_GITHUB_TOKEN authorizes initial API requests', async t => {
     [archiveUrl, null], [archiveRedirect, null],
   ]);
 });
+
+test('a release whose agenthub.json was deleted after listing is skipped, and the list is fetched again next time', async t => {
+  const { paths } = await tempHub(t);
+  const releases = ['1.2.0', '1.1.0', '1.0.0'].map(version => releaseFixture(version));
+  const gone = new Set([releases[1].githubRelease.assets[0].browser_download_url]);
+  const apiCalls = [];
+  const fetch = async (url, { headers } = {}) => {
+    const asset = releases.find(release => release.githubRelease.assets[0].browser_download_url === url);
+    if (asset) return gone.has(url) ? new Response('Not Found', { status: 404 }) : new Response(asset.bytes);
+    assert.equal(url, listUrl);
+    apiCalls.push(headers['if-none-match']);
+    return Response.json(releases.map(release => release.githubRelease), { headers: { etag: '"fixture"' } });
+  };
+  const store = new SourceStore({ paths, registry: null, fetch });
+  const source = { type: 'github', id: 'github-fixture', repo };
+  const errors = [];
+  const listed = await store.releases(source, { all: true, onError: error => errors.push(error.message) });
+  // The update check used to throw on the missing manifest, so no update was offered at all.
+  assert.deepEqual(listed.map(release => release.manifest.version), ['1.2.0', '1.0.0']);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /v1\.1\.0: The server returned HTTP 404/);
+  assert.deepEqual(apiCalls, [undefined]);
+  // The cached list is stale now: the next check asks GitHub again instead of waiting an hour.
+  gone.clear();
+  const again = await store.releases(source, { all: true });
+  assert.deepEqual(again.map(release => release.manifest.version), ['1.2.0', '1.1.0', '1.0.0']);
+  assert.deepEqual(apiCalls, [undefined, '"fixture"']);
+  // An explicit tag still reports the real error.
+  gone.add(releases[0].githubRelease.assets[0].browser_download_url);
+  await assert.rejects(store.github.manifests(repo, source.id, { tag: 'v1.2.0' }), /HTTP 404/);
+});

@@ -186,7 +186,15 @@ export class GitHubReleases {
     return { ...candidate, sourceId };
   }
 
+  // The next list() asks GitHub again (with the saved ETag), but the saved releases stay usable if that fails.
+  #expireList(repo) {
+    const key = this.#listKey(repo);
+    const cached = this.#cachedList(key);
+    if (cached) this.#remember(key, { ...cached, fetchedAt: 0 });
+  }
+
   async manifests(repo, sourceId, { tag, installedVersion, releases, all = false, includePrerelease = false, onError } = {}) {
+    const listed = !releases && !tag;
     if (!releases) {
       if (tag) {
         const release = await this.atTag(repo, tag);
@@ -202,10 +210,22 @@ export class GitHubReleases {
       const manifestAsset = assets.find(asset => asset.name === 'agenthub.json');
       if (!manifestAsset) continue;
       if (installedVersion && release.tag_name.replace(/^v/, '') === installedVersion) continue;
-      const bytes = await responseBytes(await request(this.fetch, manifestAsset.browser_download_url), METADATA_LIMIT);
+      let manifest;
+      try {
+        const bytes = await responseBytes(await request(this.fetch, manifestAsset.browser_download_url), METADATA_LIMIT);
+        manifest = releaseManifest(bytes, repo, release.tag_name, sourceId);
+      } catch (error) {
+        if (!listed) throw error;
+        // A publisher can delete or replace a release's agenthub.json after GitHub listed it, or publish a broken
+        // one. Skip that release instead of failing the whole list (which hid every other update), and ask GitHub
+        // for a fresh list next time.
+        this.#expireList(repo);
+        onError?.(new Error(`${repo} ${release.tag_name}: ${error.message}`));
+        continue;
+      }
       const signature = assets.find(asset => asset.name === 'agenthub.sig');
       candidates.push({
-        ...releaseManifest(bytes, repo, release.tag_name, sourceId),
+        ...manifest,
         releaseNotes: typeof release.body === 'string' ? release.body : '',
         security: release.security_advisory === true || !!release.security_advisory?.ghsa_id || release.security === true,
         ...(signature && { signatureUrl: httpsUrl(signature.browser_download_url).href }),
