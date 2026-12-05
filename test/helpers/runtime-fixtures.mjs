@@ -22,7 +22,7 @@ export function externalRelease(overrides, files, asset, buildSource = manifest 
   const release = { manifest, trust: 'community', sourceId: 'test-runtime' };
   const calls = { asset: 0, source: 0, queries: [] };
   const fetch = async (url, options) => {
-    if (url === 'https://api.github.com/repos/' + repo + '/tarball/' + tag) {
+    if (url === 'https://codeload.github.com/' + repo + '/legacy.tar.gz/refs/tags/' + tag) {
       calls.source++;
       return new Response(archive);
     }

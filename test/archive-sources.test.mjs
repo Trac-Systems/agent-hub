@@ -197,12 +197,11 @@ test('the built-in source selects a newer signed remote and reports invalid remo
   assert.match(seen[0].text, /could not be loaded or verified/);
 });
 
-test('GitHub fetch uses a single conditional release list lookup and accepts explicit tags', async () => {
+test('GitHub fetch shares release list lookups and accepts explicit tags', async () => {
   const calls = [];
   const fetch = async (url, opts) => {
     calls.push([url, opts.headers?.['if-none-match']]);
     if (url.includes('/releases?')) {
-      if (opts.headers['if-none-match'] === '"releases"') return new Response(null, { status: 304 });
       return response([{ tag_name: 'v1.0.0', body: 'security fix', security_advisory: true,
         assets: [{ name: 'agenthub.json', browser_download_url: 'https://fixture.invalid/manifest' }] }],
       { headers: { etag: '"releases"' } });
@@ -214,8 +213,10 @@ test('GitHub fetch uses a single conditional release list lookup and accepts exp
   await Promise.all([github.list('trac/fixture'), github.list('TRAC/FIXTURE')]);
   assert.equal(calls.length, 1);
   const releases = await github.manifests('trac/fixture', 'fixture', { tag: 'v1.0.0' });
-  assert.equal(calls.length, 3);
-  assert.equal(calls[1][1], '"releases"');
+  assert.deepEqual(calls, [
+    ['https://api.github.com/repos/trac/fixture/releases?per_page=30', undefined],
+    ['https://fixture.invalid/manifest', undefined],
+  ]);
   assert.equal(releases[0].trust, 'community');
   assert.equal(releases[0].security, true);
   assert.match(githubArchive('trac/fixture', 'updates/v1.0.0'), /updates%2Fv1.0.0$/);

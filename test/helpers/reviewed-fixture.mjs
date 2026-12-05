@@ -59,9 +59,14 @@ export function reviewedFixture({ releases = [], urlRelease, official = [] } = {
       const release = releases.find(release => path.endsWith('/' + release.githubRelease.tag_name));
       if (release) return Response.json(release.githubRelease);
     }
+    const reviewed = releases.find(release => release.entry.source.type === 'github' &&
+      path === '/' + release.entry.source.repo + '/releases/download/' + encodeURIComponent(release.entry.source.tag) + '/agenthub.json');
+    if (reviewed && url.hostname === 'github.com') return new Response(reviewed.bytes);
     const hit = releases.find(release => path.endsWith('/' + release.githubRelease.tag_name));
     if (hit && url.hostname === 'assets.fixture.invalid') return new Response(hit.bytes);
-    if (hit && path.startsWith('/repos/' + repo + '/tarball/')) return new Response(hit.archive);
+    if (hit && url.hostname === 'codeload.github.com' && path.startsWith('/' + repo + '/legacy.tar.gz/refs/tags/')) {
+      return new Response(hit.archive);
+    }
     if (url.hostname === 'raw.githubusercontent.com' && path === '/' + repo + '/refs/tags/v1.0.0/assets/icon.svg') return new Response(icon);
     if (urlRelease && url.hostname === 'downloads.fixture.invalid') {
       if (value === urlRelease.manifest.source.url) return new Response(urlRelease.archive);

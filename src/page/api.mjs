@@ -270,7 +270,7 @@ export function createPageApi({
   function catalogSnapshot() {
     if (catalogWork) return catalogWork;
     const instance = service();
-    const policy = instance.sources.policy?.();
+    const policy = instance.sources.catalogPolicy?.() ?? instance.sources.policy?.();
     const sources = instance.sources.catalogSources?.(policy) ?? instance.sources.list();
     const request = Promise.all([sources, instance.sources.catalog?.({ includeBlocked: true, policy }),
       instance.refreshRevocations?.(policy)]).then(([sources, upstream]) => ({
@@ -283,9 +283,9 @@ export function createPageApi({
     return request;
   }
 
-  async function library({ verifyReviewed = true } = {}) {
+  async function library() {
     const { instance, sources, upstream } = await catalogSnapshot();
-    const rows = await instance.search('', { catalog: upstream, includeRevoked: true, verifyReviewed });
+    const rows = await instance.search('', { catalog: upstream, includeRevoked: true });
     const { apps } = state.read();
     const releases = [];
     const items = rows.map(row => {
@@ -335,7 +335,7 @@ export function createPageApi({
     }
     if (get && path === '/api/library') return (await library()).items;
     if (get && path === '/api/icons') {
-      const listed = await library({ verifyReviewed: false }).then(result => result.releases, () => []);
+      const listed = await library().then(result => result.releases, () => []);
       return appIcons(Object.values(state.read().apps), listed);
     }
     if (get && path === '/api/sources') {

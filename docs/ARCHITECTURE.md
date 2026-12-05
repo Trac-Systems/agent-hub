@@ -198,6 +198,12 @@ The maintainer builds and signs the list offline with `scripts/registry-build.mj
 wraps it and publishes the release). The signing key never goes to CI. `TRAC_INDEX_URL` overrides the address; `off`
 uses only the bundled copy.
 
+The Library reuses the latest verified registry policy for one minute. Install planning and confirmation check for a
+fresh policy. Reviewed manifests are downloaded as release assets and cached by SHA-256. GitHub source archives use
+codeload, and the install plan verifies their checksum. Community GitHub release lists are cached per repository for
+one hour and refreshed conditionally with their ETag. `AGENT_HUB_GITHUB_TOKEN` optionally authenticates release
+lookups to `https://api.github.com`. Redirects and downloads omit the token.
+
 ## Updating AgentHub
 
 AgentHub checks the signed app list for a newer release with ID `agent-hub` and kind `hub`. The update appears first

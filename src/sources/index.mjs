@@ -1,13 +1,12 @@
-import { createHash } from 'node:crypto';
 import { resolve, basename, isAbsolute, join } from 'node:path';
 import { lstat, realpath } from 'node:fs/promises';
 import { hubPaths } from '../paths.mjs';
 import { readJson, writeJsonAtomic } from '../state.mjs';
 import { compareVersions } from '../manifest/semver.mjs';
 import { requireManifest } from '../manifest/validate.mjs';
-import { githubArchive, GitHubReleases, REPO } from './github.mjs';
+import { GitHubReleases, REPO } from './github.mjs';
 import { BUNDLED_REGISTRY, bundledRegistry, newerRegistry, registryReleases, remoteRegistry, TRAC_INDEX_URL } from './registry.mjs';
-import { ARCHIVE_LIMIT, ARCHIVE_TIMEOUT, boundedResponseChunks, jsonResponse, request, httpsUrl, responseBytes, METADATA_LIMIT } from './http.mjs';
+import { jsonResponse, request, httpsUrl, responseBytes, METADATA_LIMIT } from './http.mjs';
 import { canonicalJson, sha256 } from './signatures.mjs';
 import { matchesReviewed, PINNED_REVIEWED_KEY, REVIEWED_KEY_PLACEHOLDER, REVIEWED_LABEL, releaseRef, validRevocation } from './reviewed.mjs';
 
@@ -16,6 +15,7 @@ export const OFFICIAL_ID_MESSAGE = 'This ID belongs to an official app.';
 export const revokedMessage = ({ id, version, reason }) => `${id} ${version} has been revoked: ${reason}`;
 
 const idFor = (type, value) => type + '-' + sha256(value).slice(0, 16);
+const CATALOG_POLICY_MAX_AGE_MS = 60_000;
 const descending = (a, b) => compareVersions(b.manifest.version, a.manifest.version);
 const githubId = repo => idFor('github', repo.toLowerCase());
 const githubReleaseKey = ({ manifest: { source }, manifestSha256 }) =>
@@ -62,10 +62,10 @@ export function parseSource(input) {
 export class SourceStore {
   #checkingRegistry;
   #lastPolicy;
+  #checkedPolicyAt = 0;
   #warned = new Set();
   #reviewedLanes = Array.from({ length: 4 }, () => Promise.resolve());
   #nextReviewedLane = 0;
-  #checkingArchives = new Map();
 
   constructor({
     paths = hubPaths(), fetch = globalThis.fetch, activity,
@@ -82,7 +82,7 @@ export class SourceStore {
     this.registryKey = registryKey;
     this.reviewedKey = reviewedKey;
     this.bundled = bundled;
-    this.github = new GitHubReleases(fetch);
+    this.github = new GitHubReleases(fetch, { cacheDir: join(paths.home, 'github-cache') });
     this.errors = [];
     this.sourceStatus = new Map();
   }
@@ -186,11 +186,22 @@ export class SourceStore {
   }
 
   policy() {
+    if (!this.#checkingRegistry) this.#checkedPolicyAt = 0;
     this.#checkingRegistry ??= this.#readRegistry().then(policy => {
       this.#lastPolicy = policy;
+      this.#checkedPolicyAt = Date.now();
       return policy;
     }).finally(() => { this.#checkingRegistry = undefined; });
     return this.#checkingRegistry;
+  }
+
+  catalogPolicy() {
+    if (this.#checkingRegistry) return this.#checkingRegistry;
+    const age = Date.now() - this.#checkedPolicyAt;
+    if (this.registry.url && !this.registryError && this.#lastPolicy && age >= 0 && age < CATALOG_POLICY_MAX_AGE_MS) {
+      return this.#lastPolicy;
+    }
+    return this.policy();
   }
 
   blockedReason(release, policy = this.#lastPolicy) {
@@ -223,25 +234,9 @@ export class SourceStore {
     }
   }
 
-  // A list entry only attests the exact bytes. Installation verifies its own download again.
-  async catalogTrust(release, { maxBytes = ARCHIVE_LIMIT, timeoutMs = ARCHIVE_TIMEOUT } = {}) {
-    if (!release.reviewed) return release.trust;
-    const { archiveSha256, source: { repo, tag } } = release.reviewed;
-    const url = githubArchive(repo, tag);
-    const key = url + '#' + archiveSha256 + ':' + maxBytes + ':' + timeoutMs;
-    if (!this.#checkingArchives.has(key)) {
-      const work = this.#queueReviewed(async () => {
-        try {
-          const hash = createHash('sha256');
-          const response = await request(this.fetch, url, { timeoutMs });
-          for await (const chunk of boundedResponseChunks(response, maxBytes)) hash.update(chunk);
-          return hash.digest('hex') === archiveSha256;
-        } catch { return false; }
-      });
-      this.#checkingArchives.set(key, work);
-      void work.finally(() => this.#checkingArchives.delete(key));
-    }
-    return await this.#checkingArchives.get(key) ? 'reviewed' : release.trust;
+  // The catalog uses the pinned manifest. The install plan checks the downloaded archive.
+  catalogTrust(release) {
+    return release.reviewed ? 'reviewed' : release.trust;
   }
 
   #queueReviewed(run) {
@@ -256,8 +251,8 @@ export class SourceStore {
     const entries = [...policy.reviewed.values()].filter(entry => !id || entry.id === id);
     const results = await Promise.allSettled(entries.map(entry => this.#queueReviewed(async () => {
       const { repo, tag } = entry.source;
-      const [release] = await this.github.manifests(repo, REVIEWED_SOURCE_ID, { tag });
-      if (!release || !matchesReviewed(release, entry)) throw new Error('The manifest no longer matches ' + releaseRef(entry) + '.');
+      const release = await this.github.reviewedManifest(repo, tag, entry.manifestSha256, REVIEWED_SOURCE_ID);
+      if (!matchesReviewed(release, entry)) throw new Error('The manifest no longer matches ' + releaseRef(entry) + '.');
       return release;
     })));
     const errors = results.filter(result => result.status === 'rejected');
@@ -317,9 +312,10 @@ export class SourceStore {
 
   async #loadSource(source, options = {}) {
     try {
-      const releases = await this.releases(source, { ...options, includeBlocked: true });
+      let refreshError;
+      const releases = await this.releases(source, { ...options, includeBlocked: true, onError: error => { refreshError = error; } });
       const count = new Set(releases.map(release => release.manifest.id)).size;
-      const lastError = (source.id === 'trac' && this.registryError) ||
+      const lastError = refreshError?.message || (source.id === 'trac' && this.registryError) ||
         releases.find(release => release.blocked === OFFICIAL_ID_MESSAGE)?.blocked || null;
       if (source.type !== 'reviewed') this.sourceStatus.set(source.id, { count, lastError });
       return releases;
@@ -330,7 +326,7 @@ export class SourceStore {
   }
 
   async catalog(options = {}) {
-    const policy = options.policy ?? this.policy();
+    const policy = options.policy ?? this.catalogPolicy();
     const sources = await this.catalogSources(policy);
     const results = await Promise.allSettled(sources.map(source => this.#loadSource(source, { ...options, policy })));
     this.errors = results.flatMap((result, i) => result.status === 'rejected' ? [{ sourceId: sources[i].id, error: result.reason }] : []);
@@ -356,7 +352,8 @@ export class SourceStore {
     } else {
       const [id, version, extra] = ref.split('@');
       if (!/^[a-z0-9-]{2,40}$/.test(id) || extra !== undefined || version === '') throw new Error('Use an app ID or id@version.');
-      candidates = (await this.catalog({ id, all: version !== undefined, includePrerelease: version !== undefined, includeBlocked: true })).filter(item =>
+      candidates = (await this.catalog({ id, policy: this.policy(), all: version !== undefined,
+        includePrerelease: version !== undefined, includeBlocked: true })).filter(item =>
         item.manifest.id === id && (version === undefined || item.manifest.version === version) &&
         (!preferredSourceId || item.sourceId === preferredSourceId));
       if (!candidates.length && this.errors.length) throw new Error('App release not found. Some sources could not be checked.');

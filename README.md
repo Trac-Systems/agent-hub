@@ -84,6 +84,9 @@ loop [<app-id>] | secret set <id> <ENV> | secret remove <id> <ENV> | doctor | ve
 Data lives in `~/.agent-hub` (`AGENT_HUB_HOME` overrides it). Enter secrets in your terminal, never in chat.
 macOS and Linux use the system keychain. Windows uses DPAPI to encrypt each secret for your Windows account and stores it in the hub home under `secrets/`.
 
+Set `AGENT_HUB_GITHUB_TOKEN` in the environment that starts AgentHub if you want authenticated GitHub release lookups
+and a higher API rate limit. AgentHub sends it only to `https://api.github.com` on the initial request.
+
 ## For app developers
 
 Each app declares its runtime in `agenthub.json`:

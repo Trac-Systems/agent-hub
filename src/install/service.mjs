@@ -234,7 +234,7 @@ export class InstallService {
     return { ...pending, root, dir };
   }
 
-  async search(query = '', { catalog, includeRevoked = false, verifyReviewed = true } = {}) {
+  async search(query = '', { catalog, includeRevoked = false } = {}) {
     const text = String(query).trim().toLowerCase();
     catalog ??= await this.sources.catalog({ includeBlocked: includeRevoked });
     const hubCandidate = selectHubUpdate(catalog.filter(release => !release.blocked), this.hubVersion);
@@ -259,11 +259,10 @@ export class InstallService {
         ...(requiresAgentHub && { requiresAgentHub, hubUpdate }),
       });
     }
-    const rows = await Promise.all([...matches.values()].map(async ({ release, ...row }) => {
-      const trust = verifyReviewed && this.sources.catalogTrust
-        ? await this.sources.catalogTrust(release, this.archiveLimits) : release.trust;
+    const rows = [...matches.values()].map(({ release, ...row }) => {
+      const trust = this.sources.catalogTrust?.(release) ?? release.trust;
       return { ...row, trust, ...trustLabel(trust) };
-    }));
+    });
     return rows.sort((a, b) => Number(b.trust === 'verified') - Number(a.trust === 'verified') ||
       a.id.localeCompare(b.id, 'en') || a.sourceId.localeCompare(b.sourceId, 'en'));
   }

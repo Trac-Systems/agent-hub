@@ -94,7 +94,7 @@ test('both lists use the pinned tag, and legacy releases without reviewed assets
   assert.ok(fixture.requests.some(url => url.endsWith('/download/list-1/reviewed.json.sig')));
 });
 
-test('matching releases are labeled only after verifying the archive and keep the normal review flow', async t => {
+test('matching releases are labeled in the catalog and keep the normal archive verification and review flow', async t => {
   const release = releaseFixture('1.0.0', { files: { [nativePath]: native } });
   const fixture = reviewedFixture({ releases: [release] });
   fixture.setReviewed({ apps: [{ ...release.entry, nativeFiles }] });
@@ -102,8 +102,11 @@ test('matching releases are labeled only after verifying the archive and keep th
   const [discovered] = await service.search('fixture-app');
   assert.equal(discovered.sourceId, 'trac-reviewed');
   assert.equal(discovered.trust, 'reviewed');
+  fixture.requests.length = 0;
   const curatedPlan = await service.plan('fixture-app');
   assert.equal(curatedPlan.sourceId, 'trac-reviewed');
+  assert.deepEqual(fixture.requests.filter(url => ['api.github.com', 'codeload.github.com'].includes(new URL(url).hostname)),
+    ['https://codeload.github.com/' + repo + '/legacy.tar.gz/refs/tags/v1.0.0']);
   await service.discardStaging(curatedPlan.stagingId);
   sources.add(repo);
   const [result] = await service.search('fixture-app');
@@ -139,10 +142,11 @@ test('any reviewed identity or detached manifest mismatch leaves the release com
   }
   fixture.setReviewed({ apps: [release.entry] });
   release.bytes = Buffer.concat([release.bytes, Buffer.from('\n')]);
+  await sources.policy();
   assert.equal((await service.search('fixture-app'))[0].trust, 'community');
 });
 
-test('an archive that changed since review loses its library badge and keeps the existing install checksum gate', async t => {
+test('an archive that changed since review keeps its library badge and fails the install checksum gate', async t => {
   const release = releaseFixture();
   const fixture = reviewedFixture({ releases: [release] });
   fixture.setReviewed({ apps: [release.entry] });
@@ -150,11 +154,47 @@ test('an archive that changed since review loses its library badge and keeps the
   sources.add(repo);
   assert.equal((await service.search('fixture-app'))[0].trust, 'reviewed');
   release.archive = Buffer.concat([release.archive, Buffer.from('changed')]);
-  assert.equal((await service.search('fixture-app'))[0].trust, 'community');
+  assert.equal((await service.search('fixture-app'))[0].trust, 'reviewed');
   await assert.rejects(service.plan(versionRef()), /checksum does not match/);
   const replacement = releaseFixture('1.0.0', { files: { 'new.txt': 'Updated release' } });
   Object.assign(release, { archive: replacement.archive, bytes: replacement.bytes });
   assert.equal((await service.plan(versionRef())).trust, 'community');
+});
+
+test('the Library downloads each pinned reviewed manifest once without using the REST API or archives', async t => {
+  const releases = Array.from({ length: 5 }, (_, i) => releaseFixture('1.0.' + i, { id: 'reviewed-app-' + i }));
+  const fixture = reviewedFixture({ releases });
+  fixture.setReviewed({ apps: releases.map(release => release.entry) });
+  const { service, create } = await installer(t, fixture);
+  const isRegistryCall = url => new URL(url).pathname.startsWith('/fixture-owner/apps/');
+  const manifestUrls = releases.map(({ entry: { source: { repo, tag } } }) =>
+    'https://github.com/' + repo + '/releases/download/' + tag + '/agenthub.json');
+
+  const catalog = await service.search('reviewed-app-');
+  assert.deepEqual(catalog.map(row => [row.id, row.trust]), releases.map(({ entry }) => [entry.id, 'reviewed']));
+  assert.ok(fixture.requests.every(url => new URL(url).hostname === 'github.com'));
+  assert.deepEqual(fixture.requests.filter(url => !isRegistryCall(url)).sort(), manifestUrls.sort());
+
+  fixture.requests.length = 0;
+  assert.deepEqual(await service.search('reviewed-app-'), catalog);
+  assert.deepEqual(fixture.requests, []);
+
+  assert.deepEqual(await create().service.search('reviewed-app-'), catalog);
+  assert.ok(fixture.requests.length > 0);
+  assert.ok(fixture.requests.every(isRegistryCall));
+});
+
+test('a reviewed manifest with different bytes is dropped and reported on the source', async t => {
+  const bad = releaseFixture('1.0.0', { id: 'reviewed-app-bad' });
+  const good = releaseFixture('1.0.1', { id: 'reviewed-app-good' });
+  const fixture = reviewedFixture({ releases: [bad, good] });
+  fixture.setReviewed({ apps: [bad.entry, good.entry] });
+  bad.bytes = Buffer.concat([bad.bytes, Buffer.from('\n')]);
+  const { service, sources } = await installer(t, fixture);
+  assert.deepEqual((await service.search('reviewed-app-')).map(row => row.id), [good.entry.id]);
+  const status = sources.sourceStatus.get('trac-reviewed');
+  assert.equal(status.count, 1);
+  assert.match(status.lastError, /manifest checksum does not match/i);
 });
 
 test('official IDs are reserved even when only bundled or skipped by this hub', async t => {

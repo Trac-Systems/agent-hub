@@ -5,11 +5,13 @@ export function httpsUrl(value) {
   return url;
 }
 
-export async function request(fetch, value, { timeoutMs = 30_000, ...options } = {}) {
+export async function request(fetch, value, { timeoutMs = 30_000, initialHeaders, ...options } = {}) {
   let url = httpsUrl(value);
   const signal = AbortSignal.timeout(timeoutMs);
   for (let i = 0; i < 6; i++) {
-    const response = await fetch(url.href, { ...options, signal, redirect: 'manual' });
+    const response = await fetch(url.href, { ...options, signal, redirect: 'manual',
+      ...(i === 0 && initialHeaders && { headers: { ...options.headers, ...initialHeaders } }),
+    });
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
     await response.body?.cancel();
     const destination = response.headers.get('location');
