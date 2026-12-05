@@ -1,5 +1,5 @@
 import { basename, extname } from 'node:path';
-import { networkHost } from '../manifest/network.mjs';
+import { PUBLIC_WEB, networkHost, publicWebHost } from '../manifest/network.mjs';
 
 const SOURCE = /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|py|rb|pl|json|html|vue|svelte)$/i;
 const JAVASCRIPT = /\.(?:[cm]?[jt]sx?|html|vue|svelte)$/i;
@@ -34,6 +34,7 @@ export function hostAllowed(host, permissions = []) {
   const value = networkHost(host);
   if (!value) return false;
   return permissions.some(item => {
+    if (item === PUBLIC_WEB) return publicWebHost(value);
     const allowed = networkHost(item, { glob: true });
     if (allowed === 'localhost') return ['localhost', '[::1]', '0.0.0.0'].includes(value) || /^127(?:\.\d{1,3}){3}$/.test(value);
     return allowed !== 'p2p' && (value === allowed || allowed?.startsWith('*.') && value.endsWith(allowed.slice(1)));

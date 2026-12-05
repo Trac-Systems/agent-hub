@@ -99,7 +99,7 @@ function NativeFiles({ files }) {
   </div>`;
 }
 
-const HOST = { p2p: 'Trac peers', localhost: 'this computer' };
+const HOST = { p2p: 'Trac peers', localhost: 'this computer', web: 'public websites it is given (for example link previews)' };
 const DEVICE = { microphone: 'microphone', camera: 'camera', 'display-capture': 'screen' };
 const DEVICE_WORDS = (list) => { const w = list.map((d) => DEVICE[d] || d); return w.length > 1 ? w.slice(0, -1).join(', ') + ' and ' + w.at(-1) : w[0]; };
 function Permissions({ p }) {

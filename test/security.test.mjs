@@ -304,3 +304,22 @@ test('the reachability time budget tolerates a busy machine (a timed-out trace k
   assert.equal(TRAVERSAL_LIMITS.maxFiles, 10_000);
   assert.ok(Object.isFrozen(TRAVERSAL_LIMITS));
 });
+
+test('the web network permission covers public hosts only; older hubs read it as a plain host', async t => {
+  const { publicWebHost, PUBLIC_WEB } = await import('../src/manifest/network.mjs');
+  const { hostAllowed } = await import('../src/security/code.mjs');
+  const { validateManifest } = await import('../src/manifest/validate.mjs');
+  for (const host of ['example.com', 'www.youtube.com', '8.8.8.8', '2606:4700::1']) assert.ok(hostAllowed(host, [PUBLIC_WEB]), host);
+  for (const host of ['localhost', '127.0.0.1', '10.0.0.5', '172.16.4.1', '192.168.1.1', '169.254.1.1', '[::1]', 'fd00::1',
+    'printer.local', 'router.lan', 'p2p']) assert.equal(hostAllowed(host, [PUBLIC_WEB]), false, host);
+  assert.equal(publicWebHost('web'), false);
+  // A literal public host in code is declared by web; a private one still needs its own entry.
+  const declared = await scannedFixture(t, { code: "await fetch('https://news.example.com/article');",
+    edit: manifest => { manifest.permissions = { ...manifest.permissions, network: ['web'] }; } });
+  assert.equal(declared.findings.filter(item => item.rule === 'SEC-NETWORK').length, 0);
+  const local = await scannedFixture(t, { code: "await fetch('http://192.168.1.20/admin');",
+    edit: manifest => { manifest.permissions = { ...manifest.permissions, network: ['web'] }; } });
+  assert.ok(local.findings.some(item => item.rule === 'SEC-NETWORK'));
+  const valid = validateManifest({ ...fixtureManifest({ type: 'local', path: '/x' }), permissions: { network: ['p2p', 'web'] } });
+  assert.ok(!valid.errors.some(error => error.includes('permissions.network')), valid.errors.join('; '));
+});

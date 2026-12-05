@@ -1,3 +1,4 @@
+import { PUBLIC_WEB, PUBLIC_WEB_NOTE } from '../manifest/network.mjs';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -358,6 +359,7 @@ export class InstallService {
         ...(hub ? { kind: 'hub', verified: true, message: 'Verified the signed AgentHub release. Ask the user to confirm the update.' }
           : { reviewChecklist: [CHECKLIST[0], ...runtimeReview[type], ...CHECKLIST.slice(1)] }),
         permissions: manifest.permissions ?? {}, publisherKeyChanged, gitDependencies,
+        ...(manifest.permissions?.network?.includes(PUBLIC_WEB) && { networkNotes: [PUBLIC_WEB_NOTE] }),
         ...(plannedVars && { dataFolder: plannedVars.data }),
         ...(runtimeNotes.length && { runtimeNotes }),
         ...setupView(manifest),

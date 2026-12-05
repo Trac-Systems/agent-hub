@@ -258,7 +258,7 @@ function NetworkRow({ net }) {
   const listed = Array.isArray(net) ? [] : net?.listed || [];
   const files = Array.isArray(net) ? [] : net?.files || [];
   return html`<div class="set-row"><div><div class="l">Network</div>
-    <div class="d net">${named.join(' · ')}${listed.length > 0 && html`${named.length ? ' · ' : ''}<button class="link" onClick=${() => setOpen(!open)} aria-expanded=${open}>
+    <div class="d net">${named.map((n) => (n === 'web' ? 'public websites (link previews)' : n)).join(' · ')}${listed.length > 0 && html`${named.length ? ' · ' : ''}<button class="link" onClick=${() => setOpen(!open)} aria-expanded=${open}>
       plus ${listed.length} ${listed.length === 1 ? 'host' : 'hosts'} listed in ${files.join(', ')}</button>`}</div>
     ${open && html`<div class="d mono net-all">${listed.join(' · ')}</div>`}</div><div class="ctl"></div></div>`;
 }
