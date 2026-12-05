@@ -295,3 +295,12 @@ test('scan summaries cap the size of the tool response and include every rule gr
   assert.equal(Object.values(summary.counts).reduce((a, b) => a + b), findings.length);
   assert.ok(summary.groups.every(group => group.examples.length <= 5));
 });
+
+test('the reachability time budget tolerates a busy machine (a timed-out trace keeps every dependency finding at full severity)', async () => {
+  const { TRAVERSAL_LIMITS } = await import('../src/security/reachability.mjs');
+  // DEX 0.1.80 traces 2,661 runtime files in ~1.5 s; a user's busy Mac exceeded the old 12 s budget and SEC-SHELL in
+  // esprima's test runner and node-gyp-build's CLI became install stops.
+  assert.ok(TRAVERSAL_LIMITS.timeoutMs >= 60_000);
+  assert.equal(TRAVERSAL_LIMITS.maxFiles, 10_000);
+  assert.ok(Object.isFrozen(TRAVERSAL_LIMITS));
+});

@@ -6,7 +6,10 @@ import { workspacePatterns } from '../install/npm.mjs';
 import { inside } from '../install/tree.mjs';
 import { moduleEdges } from './module-edges.mjs';
 
-const TRAVERSAL_LIMITS = { maxDepth: 64, maxFiles: 10_000, timeoutMs: 12_000 };
+// The time budget is a safety stop, not a speed requirement: a trace that runs out of time keeps every dependency
+// finding at full severity, so a busy or slow machine turned unreachable test and CLI files into install stops
+// (DEX 0.1.80 traces in ~1.5 s; a user hit the old 12 s limit). File and depth caps bound the work.
+export const TRAVERSAL_LIMITS = Object.freeze({ maxDepth: 64, maxFiles: 10_000, timeoutMs: 120_000 });
 const SCRIPT_EXT = /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|py|rb|pl)$/i;
 const PROBE_EXTENSIONS = ['', '.js', '.mjs', '.cjs', '.json', '.node', '.ts',
   '/index.js', '/index.mjs', '/index.cjs', '/index.json', '/index.node', '/index.html'];
