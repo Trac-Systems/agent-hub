@@ -15,7 +15,8 @@ import { createKeysApi } from './keys.mjs';
 import { createIcons } from './icons.mjs';
 import { releaseNetworkHosts } from '../security/network.mjs';
 import { body, httpError, json, object } from './server.mjs';
-import { activityView, appSummary, logsView, panelActions, panelViews, settingsView, toolData, updateView, dashboardAllow } from './views.mjs';
+import { activityView, appSummary, logsView, panelActions, panelViews, settingsView, toolData, updateView, dashboardAllow, homeNumberPanel,
+  toolNumber } from './views.mjs';
 
 const appIdPattern = /^[a-z0-9-]{2,40}$/;
 const params = /^[\w-]+$/;
@@ -75,11 +76,35 @@ export function createPageApi({
     }
   }
 
+  // Tool-sourced Home numbers (for example Gib Job's peer count from its panel tool): asked in the background at
+  // most once a minute per running app with a ready MCP connection; the Home card shows the last answer.
+  const homeNumbers = new Map();
+  const HOME_NUMBER_MS = 60_000;
+  function homeNumber(entry, running, mcp) {
+    const id = entry.manifest.id;
+    const panel = homeNumberPanel(entry.manifest);
+    if (!panel?.source.tool) return undefined;
+    const cached = homeNumbers.get(id);
+    const now = Date.now();
+    if (running && mcp === 'ready' && !cached?.loading && !(cached && now - cached.at < HOME_NUMBER_MS)) {
+      const next = { ...cached, loading: true };
+      homeNumbers.set(id, next);
+      toolNumber(entry, panel, { gateway }).then(data => {
+        const changed = JSON.stringify(data) !== JSON.stringify(cached?.data);
+        homeNumbers.set(id, { at: Date.now(), data });
+        if (changed) events.emit('update', {});
+      }).catch(() => homeNumbers.set(id, { at: Date.now(), data: cached?.data }));
+    }
+    return running ? cached?.data : undefined;
+  }
+
   function summary(entry, process, update) {
     const id = entry.manifest.id;
     const attention = approvals.list().filter(item => item.appId === id)
       .map(item => ({ kind: 'money', text: item.summary, action: 'review' }));
-    return appSummary(entry, process, gateway.status(id).mcp, update, attention, supervisor.isStarting(id));
+    const mcp = gateway.status(id).mcp;
+    return appSummary(entry, process, mcp, update, attention, supervisor.isStarting(id),
+      homeNumber(entry, process.running === true, mcp));
   }
 
   async function readState() {

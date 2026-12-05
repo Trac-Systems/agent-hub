@@ -170,7 +170,29 @@ export function panelActions(panels) {
   }).filter(action => object(action) && typeof action.tool === 'string');
 }
 
-export function appSummary(entry, process, mcp, update, attention, starting) {
+// The Home card's key number: the first number panel. A status-sourced one is read from the status output; a
+// tool-sourced one (an app's own panel tool) comes from the page API's background cache (homeNumber below).
+// Without a number panel, the lead value of the first tool-sourced kv panel stands in (Agent Credit's status card).
+export function homeNumberPanel(manifest) {
+  const panels = manifest.panels ?? [];
+  return panels.find(panel => panel.type === 'number' && (panel.source?.status || panel.source?.tool)) ??
+    panels.find(panel => panel.type === 'kv' && panel.source?.tool);
+}
+
+export async function toolNumber(entry, panel, { gateway }) {
+  const result = await gateway.callTool({ name: prefixedName(entry.manifest, panel.source.tool), arguments: panel.source.args ?? {} },
+    { panel: true, appId: entry.manifest.id, signal: AbortSignal.timeout(3000) });
+  if (result.isError) return undefined;
+  let value = hideCredentials(toolData(result));
+  if (panel.source.path) value = getPath(value, panel.source.path);
+  if (panel.type === 'kv') {
+    const lead = object(value) && object(value.lead) ? value.lead : undefined;
+    return lead && scalar(lead.value) ? { value: lead.value, ...(typeof lead.caption === 'string' && { label: lead.caption }) } : undefined;
+  }
+  return normalizeData('number', value) ?? undefined;
+}
+
+export function appSummary(entry, process, mcp, update, attention, starting, cachedNumber) {
   const { id, name, panels = [], tabs } = entry.manifest;
   const status = hideCredentials(process.details ?? {});
   const running = process.running === true;
@@ -191,9 +213,8 @@ export function appSummary(entry, process, mcp, update, attention, starting) {
   if (panels.some(({ tab, wide }) => tab !== undefined || wide !== undefined)) {
     result.panels = panels.map(({ type, title, tab, wide }) => ({ type, title, tab, wide }));
   }
-  const number = panels.find(panel => panel.type === 'number' && panel.source.status);
-  const raw = number && getPath(status, number.source.status);
-  const data = normalizeData('number', raw);
+  const number = homeNumberPanel(entry.manifest);
+  const data = number?.source.status ? normalizeData('number', getPath(status, number.source.status)) : number && cachedNumber;
   if (running && data) {
     result.keyNumber = { label: data.label ?? number.title, value: data.value, unit: data.unit };
     if (Array.isArray(data.trend)) result.trend = data.trend.slice(-24);

@@ -94,7 +94,7 @@ function HCard({ h }) {
     ${h.running && k.segments?.length ? html`<${Segments} items=${k.segments} />`
       : h.running && h.trend?.length > 1
       ? html`<${Sparkline} values=${h.trend} />`
-      : html`<div class="spark-empty">${h.running ? 'Collecting data…' : 'Open to start it'}</div>`}
+      : html`<div class="spark-empty">${h.running ? (h.keyNumber ? 'Collecting data…' : 'Running') : 'Open to start it'}</div>`}
   </a>`;
 }
 
