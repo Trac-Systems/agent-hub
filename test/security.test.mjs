@@ -313,6 +313,12 @@ test('the web network permission covers public hosts only; older hubs read it as
   for (const host of ['localhost', '127.0.0.1', '10.0.0.5', '172.16.4.1', '192.168.1.1', '169.254.1.1', '[::1]', 'fd00::1',
     'printer.local', 'router.lan', 'p2p']) assert.equal(hostAllowed(host, [PUBLIC_WEB]), false, host);
   assert.equal(publicWebHost('web'), false);
+  // Names that spell out or resolve to a private address are not public web hosts.
+  for (const host of ['127.0.0.1.sslip.io', '127-0-0-1.sslip.io', 'app.10.0.0.5.nip.io', '192-168-1-1.nip.io',
+    '7f000001.nip.io', 'a.0a000001.sslip.io', 'localtest.me', 'api.lvh.me', 'x.vcap.me', '::ffff:127.0.0.1',
+    '[::ffff:7f00:1]']) assert.equal(hostAllowed(host, [PUBLIC_WEB]), false, host);
+  for (const host of ['8.8.8.8.nip.io', 'deadbeef.example.com', 'v1.2.3.example.com', 'cdn-1-2.example.com'])
+    assert.ok(hostAllowed(host, [PUBLIC_WEB]), host);
   // A literal public host in code is declared by web; a private one still needs its own entry.
   const declared = await scannedFixture(t, { code: "await fetch('https://news.example.com/article');",
     edit: manifest => { manifest.permissions = { ...manifest.permissions, network: ['web'] }; } });
