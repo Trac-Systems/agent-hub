@@ -7,8 +7,8 @@ const timestamp = () => new Date().toISOString();
 const deliveryView = ({ remindedAt, ...item }) => ({ delivery: 'queued', ...item });
 // The inbox file keeps the (already redacted) request text in history, so a removed or lost request can be recovered
 // locally. Page and event views stay text-free (`view`).
-const receipt = ({ id, at, appId, text, delivery, pushedTo, pushedAt, seenAt, handledAt, removedAt }) => ({
-  id, at, appId, text, delivery, pushedTo, pushedAt, seenAt, handledAt, removedAt,
+const receipt = ({ id, at, appId, source, text, delivery, pushedTo, pushedAt, seenAt, handledAt, removedAt }) => ({
+  id, at, appId, source, text, delivery, pushedTo, pushedAt, seenAt, handledAt, removedAt,
 });
 const view = ({ text, ...item }) => item;
 
@@ -53,9 +53,9 @@ export function createInbox(paths, changed) {
       const { items, history } = load();
       return { pending: items.length, items: [...items.map(item => view(receipt(deliveryView(item)))), ...history.map(view)] };
     },
-    enqueue({ text, appId }) {
+    enqueue({ text, appId, source }) {
       const state = load();
-      const item = { id: randomUUID(), at: timestamp(), appId: appId ?? null, text, delivery: 'queued' };
+      const item = { id: randomUUID(), at: timestamp(), appId: appId ?? null, ...(source === 'app' ? { source } : {}), text, delivery: 'queued' };
       state.items.push(item);
       write(state);
       return item;

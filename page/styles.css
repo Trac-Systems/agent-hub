@@ -1162,3 +1162,14 @@ body:has(.dock) .view:not(.fill) { padding-bottom: 96px; }
 .loop-log { border-top: 1px solid var(--line-soft); max-height: 40vh; }
 .loop-log .logline { grid-template-columns: minmax(0, 1fr); white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .loop-opts { grid-template-columns: minmax(0, 1fr); } .loop-opts .ctl { justify-content: flex-start; } }
+
+/* 0.2.43: alerts, Telegram pairing, computers */
+.alerts .alert-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.alerts .alert-row .t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.alerts .alert-row .t small { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alerts .dot.bad { background: var(--bad); } .alerts .dot.warn { background: var(--warn); }
+.tg-pair .qr svg { width: 132px; height: 132px; border-radius: 6px; }
+.steps { margin: 0 0 12px; padding: 0 16px 0 34px; line-height: 2; }
+.pair-code { display: flex; align-items: center; gap: 12px; margin: 0 16px 14px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 8px; }
+.pair-code .big { font-size: 22px; letter-spacing: 2px; }
+.pair-code small { color: var(--faint); flex: 1; }

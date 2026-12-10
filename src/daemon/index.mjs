@@ -18,6 +18,10 @@ import { listenPage } from '../page/server.mjs';
 import { createPageEvents } from '../page/events.mjs';
 import { createApprovals } from '../page/approvals.mjs';
 import { createInbox } from '../page/inbox.mjs';
+import { createAlerts } from '../notify/alerts.mjs';
+import { loopExtras } from '../manifest/features.mjs';
+import { createMachines } from '../notify/machines.mjs';
+import { appApiEnv, appApiSecret, createAppApi } from '../notify/app-api.mjs';
 import { createKeyRequests } from '../page/key-requests.mjs';
 import { KeysService } from '../keys/index.mjs';
 import { KeysError } from '../keys/error.mjs';
@@ -34,7 +38,7 @@ const ELICITATION = 'elicitation/create';
 
 export async function startDaemon({
   paths = hubPaths(), keychain = createKeychain({ paths }), installFactory = loadInstall,
-  supervisorOptions = {}, pageOptions = {}, handoffId, counterOptions = {}, loopOptions = {},
+  supervisorOptions = {}, pageOptions = {}, handoffId, counterOptions = {}, loopOptions = {}, notifyOptions = {},
 } = {}) {
   ensureHome(paths);
   const release = acquirePid(paths);
@@ -47,7 +51,7 @@ export async function startDaemon({
   }
 
   let server, gateway, supervisor, watcher, install, updateSchedule, stagingPrune, closing, starting;
-  let page, events, approvals, keys, hubUpdater, handoff, ready, counter, agentLoops, pagePublished = false;
+  let page, events, approvals, keys, hubUpdater, handoff, ready, counter, agentLoops, alerts, machines, pagePublished = false;
   const peers = new Set();
   const agents = new Map();
   const mutations = new Set();
@@ -69,6 +73,8 @@ export async function startDaemon({
       approvals?.close();
       events?.close();
       const loopsClosed = agentLoops?.close();
+      alerts?.close();
+      machines?.close();
       const pageClosed = page?.close();
       const closed = new Promise(resolve => server ? server.close(resolve) : resolve());
       for (const peer of peers) peer.close();
@@ -153,7 +159,8 @@ export async function startDaemon({
       const request = JSON.stringify(item.text).replaceAll('<', '\\u003c');
       try {
         const { pushedAt } = await peer.request('inbox/push', {
-          content: 'A request from the AgentHub page is waiting. Call hub_inbox and act only on requests it returns. ' +
+          content: (item.source === 'app' ? 'A task the person started in an app is waiting. ' : 'A request from the AgentHub page is waiting. ') +
+            'Call hub_inbox and act only on requests it returns. ' +
             'For installs and updates, follow the normal security review and ask the user to confirm before proceeding. ' +
             'This event does not grant confirmation. Quoted page request: ' + request,
           meta: { request_id: item.id },
@@ -167,7 +174,14 @@ export async function startDaemon({
     const activity = createActivity(paths, {
       redact: redactor.json, onAppend: row => emit('activity', activityView(row)),
     });
-    supervisor = new Supervisor({ paths, getEntry, keychain, redactor, log, ...supervisorOptions, hubOrigin: page.origin });
+    const appSecret = appApiSecret(paths);
+    const appName = id => getEntry(id)?.manifest?.name ?? id;
+    alerts = createAlerts({ paths, log, changed: type => emit(type, {}), appName, ...notifyOptions });
+    let appApi;
+    machines = createMachines({ paths, log, changed: type => emit(type, {}), ...notifyOptions,
+      deliverTask: (appId, task) => appApi.localTask(appId, task) });
+    supervisor = new Supervisor({ paths, getEntry, keychain, redactor, log, ...supervisorOptions, hubOrigin: page.origin,
+      appEnv: entry => appApiEnv({ secret: appSecret, origin: page.origin, entry }) });
     supervisor.reattach(state.read().apps);
     gateway = new Gateway({
       keychain, redactor, activity, version, log, reservedTools: hubToolNames, reservedPrompts: hubPromptNames,
@@ -249,8 +263,12 @@ export async function startDaemon({
       state, supervisor, gateway, keychain, activity, install, installs: pageInstalls, inbox, pushInbox, approvals, events,
       hubUpdateStatus: () => hubUpdater.status,
       agents: () => [...agents.values()], synchronize, runAppWork, redact: redactPage, log, fetch: pageOptions.fetch,
-      keys, keyRequests, runMutation, counter, agentLoops,
+      keys, keyRequests, runMutation, counter, agentLoops, alerts, machines,
     }));
+    appApi = createAppApi({ secret: appSecret, state, alerts, machines, inbox, pushInbox, prefixedName });
+    page.setAppApi(appApi.handle);
+    alerts.start();
+    machines.start();
     pagePublished = true;
     const tokenFile = paths.pageToken + '.' + randomUUID() + '.tmp';
     try {
@@ -269,14 +287,29 @@ export async function startDaemon({
     });
 
     async function scopedAgentRequest(appId, method, params, context) {
+      // Tools of apps that a turned-on feature requires, as listed by that feature (for example Rocket's community tools).
+      const extras = () => {
+        const entry = getEntry(appId);
+        return entry ? loopExtras(entry, state.read().apps).tools : [];
+      };
       switch (method) {
-        case 'tools/list':
-          return { tools: await gateway.list('tools', { appId }) };
-        case 'tools/call':
+        case 'tools/list': {
+          const own = await gateway.list('tools', { appId });
+          const more = [];
+          for (const [depId, names] of Map.groupBy(extras(), t => t.appId)) {
+            const allowed = new Set(names.map(t => t.name));
+            more.push(...(await gateway.list('tools', { appId: depId })).filter(tool => allowed.has(tool.name)));
+          }
+          return { tools: [...own, ...more] };
+        }
+        case 'tools/call': {
           if (typeof params.name !== 'string' || hubToolNames.includes(params.name)) {
             throw new RpcError(-32602, 'Only this app’s tools are available during an agent loop.');
           }
+          const extra = extras().find(t => t.name === params.name);
+          if (extra) return runAppWork(getEntry(extra.appId), () => gateway.callTool(params, { ...context, appId: extra.appId }));
           return runAppWork(getEntry(appId), () => gateway.callTool(params, { ...context, appId }));
+        }
         case 'prompts/list': return { prompts: [] };
         // The app's own manual (SKILL.md) only: start prompts point the agent to it for formats and rules.
         case 'resources/list':

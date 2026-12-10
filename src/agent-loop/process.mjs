@@ -7,11 +7,14 @@ export const loopTokenVariable = 'AGENT_HUB_LOOP_TOKEN';
 const windows = process.platform === 'win32';
 const guard = fileURLToPath(new URL('./process-guard.mjs', import.meta.url));
 
-export function agentCommand(agent, { prompt, prefix, server, configFile }) {
+export function agentCommand(agent, { prompt, prefix, server, configFile, extraTools = [], web = false }) {
   if (agent === 'claude') return [
     'claude', '-p', '--mcp-config', configFile, '--strict-mcp-config',
-    // Only the read-only MCP resource tools, so the agent can read the app's manual; no shell, files or web.
-    '--allowedTools', 'mcp__agent-hub__' + prefix + '_*', '--tools', 'ListMcpResourcesTool,ReadMcpResourceTool',
+    // Only the read-only MCP resource tools, so the agent can read the app's manual; no shell or files. Web search and
+    // fetch only when a feature the person turned on declares it; tools of required apps only as listed by the feature.
+    '--allowedTools', ['mcp__agent-hub__' + prefix + '_*', ...extraTools.map(name => 'mcp__agent-hub__' + name),
+      ...(web ? ['WebSearch', 'WebFetch'] : [])].join(','),
+    '--tools', ['ListMcpResourcesTool', 'ReadMcpResourceTool', ...(web ? ['WebSearch', 'WebFetch'] : [])].join(','),
     '--setting-sources', '', '--disable-slash-commands', '--no-chrome', '--no-session-persistence',
     '--output-format', 'text', '--', prompt,
   ];
@@ -23,7 +26,7 @@ export function agentCommand(agent, { prompt, prefix, server, configFile }) {
     'codex', '-a', 'never', 'exec', '--ignore-user-config', '--ignore-rules', '--sandbox', 'read-only',
     '--skip-git-repo-check', '--ephemeral', '-c', config,
     '-c', 'features={ apps = false, shell_tool = false, unified_exec = false, multi_agent = false, multi_agent_v2 = false, code_mode = false, hooks = false }',
-    '-c', 'web_search="disabled"', '--', prompt,
+    '-c', web ? 'web_search="live"' : 'web_search="disabled"', '--', prompt,
   ];
 }
 

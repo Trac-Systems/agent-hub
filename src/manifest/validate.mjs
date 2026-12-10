@@ -177,6 +177,17 @@ export function validateManifest(manifest, options = {}) {
       }
       if (manifest.permissions.money === true) errors.push('manifest.permissions.inspect cannot be combined with money.');
     }
+    if (Array.isArray(manifest.features)) {
+      const ids = new Set();
+      for (const feature of manifest.features) {
+        if (!isObject(feature)) continue;
+        if (ids.has(feature.id)) errors.push(`manifest.features has "${feature.id}" twice.`);
+        ids.add(feature.id);
+        for (const need of feature.requires ?? []) {
+          if (isObject(need) && need.app === manifest.id) errors.push(`manifest.features.${feature.id} cannot require the app itself.`);
+        }
+      }
+    }
     const tabs = new Set(['overview']);
     if (Array.isArray(manifest.tabs)) for (const [index, tab] of manifest.tabs.entries()) {
       if (typeof tab?.id !== 'string') continue;

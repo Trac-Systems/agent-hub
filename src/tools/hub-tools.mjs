@@ -1,3 +1,4 @@
+import { featureViews, setFeature } from '../manifest/features.mjs';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { reviewPrompt } from '../instructions.mjs';
@@ -35,6 +36,10 @@ const tools = [
     id, enabled: bool, agent: choice(...loopAgents), everyHours: { type: 'integer', enum: loopIntervals }, maxMinutes: integer(10, 120),
     userConfirmed: { ...bool, description: 'Set to true only after the user explicitly agrees to these agent loop settings.' },
   }],
+  ['feature', 'List an app’s optional features, or turn one on or off after the user explicitly agrees. A feature that needs another app answers with the app to install first (use hub_install_plan for it).', {
+    id, feature: { type: 'string', pattern: '^[a-z0-9-]{2,30}$' }, enabled: bool,
+    userConfirmed: { ...bool, description: 'Set to true only after the user explicitly agrees to turn this feature on or off.' },
+  }, ['id']],
   ['search', 'Search the configured sources for apps. Leave the query empty to list every app.', {
     query: { type: 'string', description: 'Words to match in the id, name or description. Empty lists all.' },
   }],
@@ -192,6 +197,14 @@ export function createHubTools({
       if (userConfirmed !== true) throw new Error('The user must explicitly confirm changes to the agent loop.');
       if (!id) throw new Error('Enter the app ID for the agent loop.');
       return agentLoops.set(id, schedule);
+    },
+    hub_feature: async ({ id, feature, enabled, userConfirmed }) => {
+      const { apps } = state.read();
+      if (!Object.hasOwn(apps, id)) throw new Error('This app is not installed.');
+      if (feature === undefined || enabled === undefined) return { id, features: featureViews(apps[id], apps) };
+      if (userConfirmed !== true) throw new Error('The user must explicitly agree to turn this feature on or off.');
+      try { return await change(() => setFeature({ state, supervisor, runAppWork, activity }, id, feature, enabled)); }
+      catch (error) { if (error.fields?.needs) error.message += ' Needed apps: ' + error.fields.needs.join(', ') + '.'; throw error; }
     },
     hub_search: async ({ query = '' }) => (await service()).search(query),
     hub_install_plan: ({ ref }) => plan(() => service().then(installer => installer.plan(ref)), { ref }),

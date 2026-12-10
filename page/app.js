@@ -11,6 +11,7 @@ import { Library, AddSource, AddApp } from './components/library.js';
 import { Activity } from './components/activity.js';
 import { Keys, BackupSheet, RestoreSheet, RevealSheet, ShareSheet } from './components/keys.js';
 import { Agents, SettingsView } from './components/agents.js';
+import { ComputersView } from './components/notify.js';
 import { Palette } from './components/palette.js';
 import { InstallSheet, UpdateSheet } from './components/sheets.js';
 import { NoAgentSheet, HandoffDock } from './components/handoff.js';
@@ -50,6 +51,7 @@ function View() {
     case 'keys': return html`<${Keys} />`;
     case 'agents': return html`<${Agents} />`;
     case 'settings': return html`<${SettingsView} />`;
+    case 'computers': return html`<${ComputersView} />`;
     default: return html`<${Home} />`;
   }
 }
@@ -116,6 +118,9 @@ async function boot() {
     approval: () => refreshApprovals(),
     keys: () => refreshKeys(),
     loop: () => setState((st) => ({ loopTick: st.loopTick + 1 })),
+    alerts: () => setState((st) => ({ tick: { ...st.tick, alerts: (st.tick?.alerts || 0) + 1 } })),
+    telegram: () => setState((st) => ({ tick: { ...st.tick, telegram: (st.tick?.telegram || 0) + 1 } })),
+    machines: () => setState((st) => ({ tick: { ...st.tick, machines: (st.tick?.machines || 0) + 1 } })),
   }, (ok) => {
     setState({ online: ok });
     if (ok) { refreshUpdates(); refreshApprovals(); refreshKeys(); }

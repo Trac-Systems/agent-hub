@@ -66,7 +66,7 @@ async function serveAsset(req, res, pathname) {
 export async function listenPage({ defaultPort = 4317, token: previousToken, log = () => {} } = {}) {
   const token = /^[A-Za-z0-9_-]{43}$/.test(previousToken) ? previousToken : randomBytes(32).toString('base64url');
   const expected = Buffer.from(token);
-  let handler, port;
+  let handler, appApi, port;
   const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, (req, res) => {
     void handle(req, res).catch(error => {
       if (res.headersSent || res.destroyed) return res.destroy();
@@ -90,6 +90,17 @@ export async function listenPage({ defaultPort = 4317, token: previousToken, log
     }
     const origin = 'http://' + host;
     const url = new URL(req.url, origin);
+    // Running apps call the app API from their own process (no browser, no Origin); each request carries the app's token.
+    if (url.pathname.startsWith('/app-api/v1/')) {
+      if (req.headers.origin) throw httpError(403, 'The app API is not for pages.');
+      if (!appApi) throw httpError(503, 'AgentHub is starting.');
+      try {
+        return json(res, await appApi(req, url, () => readBody(req)));
+      } catch (error) {
+        if (error.status) return json(res, { ok: false, error: { message: error.message } }, error.status);
+        throw error;
+      }
+    }
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       const header = req.headers['x-hub-token'];
       const query = req.method === 'GET' && url.pathname === '/api/events' ? url.searchParams.get('token') : null;
@@ -136,6 +147,7 @@ export async function listenPage({ defaultPort = 4317, token: previousToken, log
   return {
     port, token, origin: `http://127.0.0.1:${port}`,
     setHandler: fn => { handler = fn; },
+    setAppApi: fn => { appApi = fn; },
     close() {
       return new Promise(resolve => {
         server.close(resolve);
@@ -143,4 +155,17 @@ export async function listenPage({ defaultPort = 4317, token: previousToken, log
       });
     },
   };
+}
+
+async function readBody(req, max = 16 * 1024) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > max) throw httpError(413, 'Request too large.');
+    chunks.push(chunk);
+  }
+  if (!size) return {};
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw httpError(400, 'Send JSON.'); }
 }

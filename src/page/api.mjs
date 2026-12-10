@@ -15,6 +15,7 @@ import { createKeysApi } from './keys.mjs';
 import { createIcons } from './icons.mjs';
 import { releaseNetworkHosts } from '../security/network.mjs';
 import { body, httpError, json, object } from './server.mjs';
+import { featureViews, setFeature } from '../manifest/features.mjs';
 import { activityView, appSummary, logsView, panelActions, panelViews, settingsView, toolData, updateView, dashboardAllow, homeNumberPanel,
   toolNumber } from './views.mjs';
 
@@ -30,7 +31,7 @@ function needBool(value, name) {
 export function createPageApi({
   state, supervisor, gateway, keychain, activity, install, installs, inbox, pushInbox, approvals, events, agents, synchronize,
   redact, log, hubUpdateStatus = () => undefined, runAppWork = (_entry, run) => run(), fetch = globalThis.fetch,
-  keys, keyRequests, runMutation = run => run(), counter, agentLoops,
+  keys, keyRequests, runMutation = run => run(), counter, agentLoops, alerts, machines,
 }) {
   function entryFor(id) {
     const { apps } = state.read();
@@ -103,8 +104,10 @@ export function createPageApi({
     const attention = approvals.list().filter(item => item.appId === id)
       .map(item => ({ kind: 'money', text: item.summary, action: 'review' }));
     const mcp = gateway.status(id).mcp;
-    return appSummary(entry, process, mcp, update, attention, supervisor.isStarting(id),
+    const view = appSummary(entry, process, mcp, update, attention, supervisor.isStarting(id),
       homeNumber(entry, process.running === true, mcp));
+    const features = featureViews(entry, state.read().apps);
+    return features.length ? { ...view, features } : view;
   }
 
   async function readState() {
@@ -482,6 +485,31 @@ export function createPageApi({
       counter.setEnabled(enabled);
       events.changed();
       return { ok: true };
+    }
+    // Alerts from apps, Telegram delivery, paired computers and optional app features (AgentHub 0.2.43).
+    const wrap = async work => {
+      try { return await work(); }
+      catch (error) { if (error.status) throw httpError(error.status, error.message, error.fields); throw error; }
+    };
+    if (alerts && get && path === '/api/alerts') return { alerts: alerts.list({ open: query.get('all') !== '1' }) };
+    const alertAction = /^\/api\/alerts\/([0-9a-f]{16})\/dismiss$/.exec(path);
+    if (alerts && post && alertAction) return wrap(() => alerts.dismiss(alertAction[1]));
+    if (alerts && get && path === '/api/telegram') return alerts.telegram.view();
+    if (alerts && post && path === '/api/telegram') { const input = await body(req); return wrap(() => alerts.telegram.set(input)); }
+    if (alerts && post && path === '/api/telegram/pair') return wrap(() => alerts.telegram.pair());
+    if (alerts && post && path === '/api/telegram/unpair') return wrap(() => alerts.telegram.unpair());
+    if (alerts && post && path === '/api/telegram/test') return wrap(() => alerts.telegram.test());
+    if (machines && get && path === '/api/machines') return machines.view();
+    if (machines && post && path === '/api/machines/invite') return wrap(() => machines.invite());
+    if (machines && post && path === '/api/machines/join') { const input = await body(req); return wrap(() => machines.join(input.code, input.name)); }
+    if (machines && post && path === '/api/machines/leave') return wrap(() => machines.leave());
+    if (machines && post && path === '/api/machines/rename') { const input = await body(req); return wrap(() => machines.rename(input.name)); }
+    const featureRoute = /^\/api\/app\/([a-z0-9-]{2,40})\/features\/([a-z0-9-]{2,30})$/.exec(path);
+    if (post && featureRoute) {
+      const { enabled } = await body(req);
+      const result = await wrap(() => setFeature({ state, supervisor, runAppWork, activity }, featureRoute[1], featureRoute[2], enabled));
+      events.changed();
+      return result;
     }
     if (get && path === '/api/approvals') return approvals.list();
     const approval = /^\/api\/approvals\/([\w-]+)$/.exec(path);

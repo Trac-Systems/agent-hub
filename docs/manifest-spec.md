@@ -350,6 +350,32 @@ is a finding.
 - `update.whenIdle` means the app's stop guard must report idle before an app or hub update can proceed.
   The original DEX manifest uses its `trades` status list for hub updates.
 
+### Features (AgentHub 0.2.43)
+
+`features` (up to 4) lists optional parts of the app that the person turns on in AgentHub (app Settings, or an agent
+with `hub_feature` after the person agrees). Each has `id`, `title`, `description`, and may have:
+
+- `requires`: up to 2 apps the feature needs, each `{ "app": "<id>", "tools": ["<unprefixed tool>", ...] }`. AgentHub
+  will not turn the feature on until those apps are installed (through the normal reviewed install). While the feature is
+  on, the app's agent loop may also call exactly the listed tools of the required app.
+- `agentLoop.web: true`: while the feature is on, the app's agent loop may search and read the web.
+
+The app learns which features are on from `AGENTHUB_FEATURES` (comma list) at start; turning one on or off restarts a
+running app. Older hubs ignore the field.
+
+### App API (AgentHub 0.2.43)
+
+At start a native app gets `AGENTHUB_APP_API` (`http://127.0.0.1:<port>/app-api/v1`) and `AGENTHUB_APP_TOKEN`. Calls use
+`Authorization: Bearer <token>` and JSON:
+
+| Call | Body | Effect |
+|---|---|---|
+| `POST /alerts` | `{ level: "alarm"\|"warn", key, title, text?, path? }` | Shown on the AgentHub page; sent to Telegram when the person connected it. Same key updates the open alert. 20 per hour. No paths, names or secrets in title/text. |
+| `POST /alerts/clear` | `{ key }` | The condition is gone. |
+| `POST /tasks` | `{ title, tool, args, machine? }` | Puts a task in the AgentHub inbox for the person's agent ("call <prefix>_<tool> with args"). The hub writes the text; `machine` sends it to a paired computer. 60 per hour. |
+| `POST /machine-summary` | JSON object up to 8 KB | Shared, end-to-end encrypted, with the person's paired computers (at most every 5 minutes). |
+| `GET /machines` | | The paired computers and their latest summary from this app. |
+
 ### Compatibility
 
 - `compatibility.agentHub` is the semver range the release requires, for example `">=0.1.1"`.

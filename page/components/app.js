@@ -1,3 +1,4 @@
+import { FeaturesCard } from './notify.js';
 import { html, useEffect, useState, useMemo, useRef } from '../lib/html.js';
 import { useStore, toast } from '../lib/store.js';
 import { api } from '../lib/api.js';
@@ -287,6 +288,8 @@ function Settings({ h, d, onSaved }) {
     <div class="set-row"><div><div class="l">Hold updates</div><div class="d">Stay on ${h.version}. Security fixes still show.</div></div>
       <div class="ctl"><${Toggle} label="Hold updates" checked=${s.hold} onChange=${(v) => save({ hold: v })} /></div></div>
   </div>
+
+  <${FeaturesCard} h=${h} onChanged=${onSaved} />
 
   ${d.secrets?.length > 0 && html`<div class="card">
     <div class="card-h"><h2>Secrets</h2><${Tip} text="Stored in your OS keychain and given only to this app's process. Never to the agent, never shown here." /></div>

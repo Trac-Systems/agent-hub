@@ -8,6 +8,7 @@ import { Sparkline } from './charts.js';
 import { fmtNum, plural } from '../lib/format.js';
 import { Timeline } from './activity.js';
 import { KeysHint, scopeText } from './keys.js';
+import { AlertsStrip } from './notify.js';
 
 export function Home() {
   const hub = useStore((s) => s.hub);
@@ -71,6 +72,7 @@ export function Home() {
     <header class="vh"><div><h1 id="h-home">Home</h1><div class="sub">${parts.join(' · ')}</div></div></header>
 
     ${needs.length > 0 && html`<div class="needs" aria-label="Needs you">${needs}</div>`}
+    <${AlertsStrip} />
 
     <div class="hgrid">${hs.map((h) => html`<${HCard} h=${h} />`)}</div>
     <${KeysHint} />

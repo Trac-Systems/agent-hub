@@ -30,6 +30,7 @@ export function Sidebar() {
     ${nav('home', 'home', 'Home', hrefFor.home())}
     ${nav('library', 'library', 'Library', hrefFor.library())}
     ${nav('activity', 'activity', 'Activity', hrefFor.activity())}
+    ${nav('computers', 'monitor', 'Computers', hrefFor.computers())}
     ${nav('keys', 'key', 'Keys', hrefFor.keys(), keyRequests > 0 && html`<span class="count" title="Your agent is waiting for you here">${keyRequests}</span>`)}
 
     ${apps.length > 0 && html`<div class="nav-label">Apps<a href="#/library" title="Add an app" aria-label="Add an app">+</a></div>

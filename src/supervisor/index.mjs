@@ -27,8 +27,8 @@ export class Supervisor {
 
   constructor({ paths, getEntry, keychain, redactor, execute = run, fetch = globalThis.fetch,
     log = () => {}, startTimeout = 120_000, startupGrace = 10 * 60_000, stopTimeout = 45_000, pollInterval = 250, hubOrigin, exitWait = 5 * 60_000,
-    staleKeeperGrace = 10_000 }) {
-    Object.assign(this, { paths, getEntry, keychain, redactor, execute, fetch, log, startTimeout, startupGrace, stopTimeout, pollInterval, hubOrigin, exitWait,
+    staleKeeperGrace = 10_000, appEnv }) {
+    Object.assign(this, { appEnv, paths, getEntry, keychain, redactor, execute, fetch, log, startTimeout, startupGrace, stopTimeout, pollInterval, hubOrigin, exitWait,
       staleKeeperGrace });
   }
 
@@ -57,9 +57,13 @@ export class Supervisor {
       keychain: this.keychain, redactor: this.redactor, baseEnv: container ? {} : getDefaultEnvironment(), requireSecrets,
     });
     delete prepared.env.AGENT_HUB_ORIGIN;
+    for (const name of ['AGENTHUB_APP_API', 'AGENTHUB_APP_TOKEN', 'AGENTHUB_FEATURES']) delete prepared.env[name];
     if (starting && this.hubOrigin) {
       prepared.env.AGENT_HUB_ORIGIN = this.hubOrigin;
     }
+    // App API (alerts, tasks, computers) and the optional features the person turned on. Not for containers: their
+    // loopback is not the hub's.
+    if (starting && !container && this.appEnv) Object.assign(prepared.env, this.appEnv(entry));
     return prepared;
   }
 

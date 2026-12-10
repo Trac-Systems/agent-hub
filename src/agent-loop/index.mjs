@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { mcpServerCommand } from '../connector/connect.mjs';
 import { prefixedName } from '../gateway/index.mjs';
+import { loopExtras } from '../manifest/features.mjs';
 import { tailLogs } from '../supervisor/logs.mjs';
 import { agentCommand, agentEnvironment, loopTokenVariable, runAgentCommand } from './process.mjs';
 
@@ -168,7 +169,8 @@ export function createAgentLoops({
           { mode: 0o600, flag: 'wx' });
       }
       const prefix = prefixedName(entry.manifest, '').slice(0, -1);
-      const argv = agentCommand(agent, { prompt: text, prefix, server, configFile });
+      const extras = loopExtras(entry, state.read().apps);
+      const argv = agentCommand(agent, { prompt: text, prefix, server, configFile, extraTools: extras.tools.map(t => t.name), web: extras.web });
       const childEnv = { ...agentEnvironment(env), ...(agent === 'codex' && sessionEnv) };
       ({ exitCode, reason } = await runAgentCommand(argv, {
         cwd, env: childEnv, file: logFile(id), token, redactor, signal, log,
