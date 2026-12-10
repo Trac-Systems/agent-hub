@@ -94,7 +94,7 @@ export function AlertsStrip() {
     ${list.slice(0, 6).map((a) => html`<div class=${'alert-row ' + a.level}>
       <span class=${'dot ' + (a.level === 'alarm' ? 'bad' : 'warn')}></span>
       <div class="t"><b>${a.title}</b><small>${name(a.appId)} · ${ago(a.updatedAt)}${a.text ? ' · ' + a.text : ''}</small></div>
-      <a class="btn sm" href=${hrefFor.app(a.appId) + (a.path ? '?open=' + encodeURIComponent(a.path) : '')}>Open</a>
+      <a class="btn sm" href=${hrefFor.app(a.appId)}>Open</a>
       <button class="btn sm ghost" aria-label="Dismiss" onClick=${() => run(() => api.post('/api/alerts/' + a.id + '/dismiss')).then(load)}><${Icon} name="x" cls="ic-sm" /></button>
     </div>`)}
   </div>`;
