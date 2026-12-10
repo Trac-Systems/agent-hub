@@ -43,6 +43,20 @@ export function acceptNavigate(event, frameWindow, hubOrigin, appId, pin = {}) {
   if (!data || typeof data !== 'object' || data.type !== 'agenthub:navigate' || typeof data.route !== 'string') return null;
   if (pin.origin ? event.origin !== pin.origin : !dashboardOrigin(event.origin, hubOrigin)) return null;
   const route = data.route.replace(/^#?\/?/, '#/');
-  const allowed = ['#/computers', '#/settings', '#/agents', `#/app/${appId}/settings`];
+  // The app's own pages too: its dock in the hub (page/lib/kept.js) opens the app again.
+  const allowed = ['#/computers', '#/settings', '#/agents', `#/app/${appId}/settings`, `#/app/${appId}`, `#/app/${appId}/dashboard`];
   return allowed.includes(route) ? route : null;
+}
+
+// "Keep running": an app page in the middle of something live (a call, a shared screen) asks the hub to keep its frame
+// when the person opens another hub page (page/lib/kept.js). { type: 'agenthub:keep', on: boolean, label?: string }.
+// Returns { on, label } or null to ignore. label: a short plain line for the dock's tooltip (at most 60 characters).
+export function acceptKeep(event, frameWindow, hubOrigin, pin = {}) {
+  if (!event || !frameWindow || event.source !== frameWindow) return null;
+  const data = event.data;
+  if (!data || typeof data !== 'object' || data.type !== 'agenthub:keep' || typeof data.on !== 'boolean') return null;
+  if (pin.origin ? event.origin !== pin.origin : !dashboardOrigin(event.origin, hubOrigin)) return null;
+  pin.origin = event.origin;
+  const label = typeof data.label === 'string' ? data.label.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60) : '';
+  return { on: data.on, label };
 }

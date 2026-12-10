@@ -75,6 +75,27 @@ test('real daemon flows in Chrome Headless Shell', { skip, timeout: 45_000 }, as
   await tab.locator('#tab-overview').click();
   await tab.locator('#tab-dashboard').click();
   await tab.frameLocator('iframe').getByText('Fixture dashboard').waitFor();
+  // Keep running: an app that asks for it keeps its page (not reloaded) in the dock on other hub pages.
+  const inFrame = tab.frameLocator('iframe');
+  const born = await inFrame.locator('#born').innerText();
+  await inFrame.locator('#keep').click();
+  await tab.locator('.side').getByText('Home', { exact: true }).click();
+  await tab.locator('.kept-dock .kept iframe').waitFor();
+  assert.equal(await inFrame.locator('#born').innerText(), born, 'the kept page was not reloaded');
+  await eventually(async () => await inFrame.locator('#docked').innerText() === 'yes', 'The app did not hear it is docked.');
+  await tab.locator('.kept-back').click();
+  await tab.locator('.dash-slot iframe').waitFor();
+  assert.equal(await tab.locator('.kept-dock .kept').count(), 0);
+  assert.equal(await inFrame.locator('#born').innerText(), born, 'back on its tab, still the same page');
+  await eventually(async () => await inFrame.locator('#docked').innerText() === 'no', 'The app did not hear it is back.');
+  // Released: leaving the tab closes the page as before.
+  await inFrame.locator('#release').click();
+  await tab.locator('#tab-overview').click();
+  await eventually(async () => await tab.locator('iframe').count() === 0, 'A released page did not close with its tab.');
+  assert.equal(await tab.locator('.kept-dock .kept').count(), 0);
+  await tab.locator('#tab-dashboard').click();
+  await tab.frameLocator('iframe').getByText('Fixture dashboard').waitFor();
+  assert.notEqual(await tab.frameLocator('iframe').locator('#born').innerText(), born, 'a new page after release');
   await tab.locator('#tab-logs').click();
   await tab.getByText(/echo app started/).waitFor();
 

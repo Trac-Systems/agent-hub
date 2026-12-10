@@ -1,5 +1,5 @@
 import { FeaturesCard } from './notify.js';
-import { html, useEffect, useState, useMemo, useRef } from '../lib/html.js';
+import { html, useEffect, useLayoutEffect, useState, useMemo, useRef } from '../lib/html.js';
 import { useStore, toast } from '../lib/store.js';
 import { api } from '../lib/api.js';
 import { hrefFor, go } from '../lib/router.js';
@@ -9,6 +9,7 @@ import { RequestButton } from './handoff.js';
 import { Panels } from './panels.js';
 import { fmtNum } from '../lib/format.js';
 import { acceptHeight, acceptNavigate, frameAllow } from '../lib/embed.js';
+import { frameFor, attach, detach } from '../lib/kept.js';
 import { KeysHint } from './keys.js';
 import { LoopCard } from './loop.js';
 
@@ -201,20 +202,48 @@ function Loading({ name, slow = false, logs }) {
 }
 
 function DashboardFrame({ h, url, allow }) {
-  const frame = useRef(null);
+  const slot = useRef(null);
+  const entry = useRef(null);
   const [height, setHeight] = useState(null);
   const [drawn, setDrawn] = useState(false);
   const [slow, setSlow] = useState(false);
+  // The frame element lives in page/lib/kept.js, not in this tree: an app that is in the middle of something live
+  // (Rocket in a Relay) keeps it running in the hub's dock while the person opens other pages.
+  useLayoutEffect(() => {
+    const e = frameFor(h.id, url, () => {
+      const f = document.createElement('iframe');
+      f.src = url;
+      f.title = h.name + ' dashboard';
+      const features = frameAllow(allow);
+      if (features) f.allow = features;
+      f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox');
+      f.referrerPolicy = 'no-referrer';
+      return f;
+    });
+    entry.current = e;
+    const loaded = () => setDrawn(true);
+    e.frame.addEventListener('load', loaded);
+    const back = e.docked; // moved back from the dock: already drawn, same height
+    attach(h.id, slot.current);
+    setHeight(back ? e.height : null);
+    setDrawn(back);
+    return () => {
+      e.frame.removeEventListener('load', loaded);
+      detach(h.id, { name: h.name, href: hrefFor.app(h.id, 'dashboard') });
+    };
+  }, [url]);
   useEffect(() => {
-    setHeight(null);
-    setDrawn(false);
+    if (entry.current?.frame) entry.current.frame.style.height = height ? `${height}px` : '';
+  }, [height]);
+  useEffect(() => {
     setSlow(false);
     const late = setTimeout(() => setSlow(true), 20_000);
-    const pin = {};
     const onMessage = (e) => {
-      const px = acceptHeight(e, frame.current?.contentWindow, location.origin, pin);
-      if (px !== null) { setHeight(px); setDrawn(true); }
-      const route = acceptNavigate(e, frame.current?.contentWindow, location.origin, h.id, pin);
+      const current = entry.current;
+      if (!current) return;
+      const px = acceptHeight(e, current.frame.contentWindow, location.origin, current.pin);
+      if (px !== null) { current.height = px; setHeight(px); setDrawn(true); }
+      const route = acceptNavigate(e, current.frame.contentWindow, location.origin, h.id, current.pin);
       if (route) location.hash = route;
     };
     addEventListener('message', onMessage);
@@ -225,9 +254,7 @@ function DashboardFrame({ h, url, allow }) {
       <a class="btn sm" style="margin-left:auto" href=${url} target="_blank" rel="noopener"><${Icon} name="external" cls="ic-sm" />Open in browser</a></div>
     <div class=${'dash-frame' + (drawn ? ' drawn' : '')}>
       ${!drawn && html`<${Loading} name=${h.name} slow=${slow} logs=${hrefFor.app(h.id, 'logs')} />`}
-      <iframe ref=${frame} src=${url} title=${h.name + ' dashboard'} style=${height ? `height:${height}px` : undefined}
-        onLoad=${() => setDrawn(true)} allow=${frameAllow(allow)}
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+      <div class="dash-slot" ref=${slot}></div>
     </div>
   </div>`;
 }

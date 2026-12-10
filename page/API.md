@@ -115,6 +115,30 @@ the hub's dashboard redirect can land, see `src/page/dashboard.mjs`). The first 
 frame; later messages from another origin are ignored. `height` must be a finite number and is clamped to
 200–20000 px. Anything else is ignored. Messages carry nothing but the number; the hub sends nothing back.
 
+#### Keep running (added, 0.2.48)
+
+An app page in the middle of something live (a call, a Relay with voice, camera or a shared screen) can ask the hub to
+keep it running while the person opens other hub pages. Leaving the app's Dashboard tab then moves the frame into a
+small dock at the bottom of the hub instead of closing it; opening the tab again (or the dock's arrow) moves it back.
+The hub moves the frame with `Element.moveBefore`, so nothing reloads: sound, microphone, camera and connections keep
+going. A browser without `moveBefore` closes the frame as before.
+
+```js
+// While live (send again with on: false when it ends):
+parent.postMessage({ type: 'agenthub:keep', on: true, label: 'In a Relay' }, '*');
+// The hub tells the page where it is; in the dock (64 px tall) show only a mini player:
+addEventListener('message', (e) => {
+  if (e.source === parent && e.data?.type === 'agenthub:docked') document.body.classList.toggle('docked', e.data.on);
+});
+// From the mini player, back to the app's own page:
+parent.postMessage({ type: 'agenthub:navigate', route: '#/app/<your app id>' }, '*');
+```
+
+The same origin rules as the height message apply (frame window, dashboard origin, pinned). `label` is plain text, at
+most 60 characters, used for the dock's tooltip. At most two apps are kept at a time; a third app's ask is ignored.
+`on: false` while docked closes the frame. `agenthub:navigate` accepts the app's own `#/app/<id>` and
+`#/app/<id>/dashboard` besides the routes listed above.
+
 #### Panels
 
 The hub resolves each manifest panel's `source` and sends the result as `data`. A panel may carry `tab` (default

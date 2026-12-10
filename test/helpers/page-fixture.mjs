@@ -77,7 +77,14 @@ export async function activateFixture(t, { pageOptions = {}, newPublisher = fals
       res.writeHead(req.url === '/' ? 204 : 400).end();
     } else {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end('<!doctype html><title>Fixture dashboard</title><main>Fixture dashboard</main>');
+      // "Keep running" (page/lib/kept.js): buttons ask the hub to keep or release the frame; #born proves no reload.
+      res.end('<!doctype html><title>Fixture dashboard</title><main>Fixture dashboard</main>' +
+        '<p id="born"></p><p id="docked">no</p>' +
+        '<button id="keep" onclick="parent.postMessage({type:\'agenthub:keep\',on:true,label:\'In a call\'},\'*\')">Keep</button>' +
+        '<button id="release" onclick="parent.postMessage({type:\'agenthub:keep\',on:false},\'*\')">Release</button>' +
+        '<script>document.getElementById("born").textContent=String(Math.random());' +
+        'addEventListener("message",function(e){if(e.source===parent&&e.data&&e.data.type==="agenthub:docked")' +
+        'document.getElementById("docked").textContent=e.data.on?"yes":"no"});</script>');
     }
   });
   const dashboardUrl = new URL('/?t=fixture-link', `http://127.0.0.1:${port}`).href;
