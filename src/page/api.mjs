@@ -461,6 +461,7 @@ export function createPageApi({
       if (typeof text !== 'string' || !text.trim() || text.length > 16_000 || (appId != null && (typeof appId !== 'string' || !appIdPattern.test(appId)))) {
         throw httpError(400, 'Enter a request for your agent.');
       }
+      if (inbox.full()) throw httpError(429, 'The inbox already holds 200 requests no agent has picked up. Remove some first.');
       const item = inbox.enqueue({ text: redact(text.trim()), appId });
       await pushInbox(item);
       return { ok: true, id: item.id };

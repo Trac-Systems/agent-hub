@@ -376,6 +376,7 @@ At start a native app gets `AGENTHUB_APP_API` (`http://127.0.0.1:<port>/app-api/
 | `POST /alerts` | `{ level: "alarm"\|"warn", key, title, text?, path? }` | Shown on the AgentHub page; sent to Telegram when the person connected it. Same key updates the open alert. 20 per hour. No paths, names or secrets in title/text. |
 | `POST /alerts/clear` | `{ key }` | The condition is gone. |
 | `POST /tasks` | `{ title, tool, args, machine? }` | Puts a task in the AgentHub inbox for the person's agent ("call <prefix>_<tool> with args"). The hub writes the text; `machine` sends it to a paired computer. 60 per hour. |
+| `POST /tasks/withdraw` | `{ id }` | Takes back one of this app's own tasks (the `id` from `POST /tasks`) while no agent has picked it up; the page shows it as removed. Answers `{ withdrawn, delivery? }`; a task already picked up stays. The inbox holds at most 200 requests waiting for an agent; `POST /tasks` answers 429 when it is full. |
 | `POST /machine-summary` | JSON object up to 8 KB | Shared, end-to-end encrypted, with the person's paired computers (at most every 5 minutes). |
 | `GET /machines` | | The paired computers and their latest summary from this app. |
 | `GET /agents` | | Agents connected to this hub right now: name, version, kind. |

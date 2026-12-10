@@ -3,6 +3,8 @@ import { writeJsonAtomic } from '../state.mjs';
 import { readInboxState } from '../daemon/services.mjs';
 
 const HISTORY_LIMIT = 100;
+// Requests no agent has picked up yet. New ones are refused at the limit; nothing waiting is ever dropped.
+export const PENDING_LIMIT = 200;
 const timestamp = () => new Date().toISOString();
 const deliveryView = ({ remindedAt, ...item }) => ({ delivery: 'queued', ...item });
 // The inbox file keeps the (already redacted) request text in history, so a removed or lost request can be recovered
@@ -53,8 +55,12 @@ export function createInbox(paths, changed) {
       const { items, history } = load();
       return { pending: items.length, items: [...items.map(item => view(receipt(deliveryView(item)))), ...history.map(view)] };
     },
+    full: () => load().items.length >= PENDING_LIMIT,
     enqueue({ text, appId, source }) {
       const state = load();
+      if (state.items.length >= PENDING_LIMIT) {
+        throw Object.assign(new Error(`The AgentHub inbox already holds ${PENDING_LIMIT} requests no agent has picked up yet.`), { status: 429 });
+      }
       const item = { id: randomUUID(), at: timestamp(), appId: appId ?? null, ...(source === 'app' ? { source } : {}), text, delivery: 'queued' };
       state.items.push(item);
       write(state);
@@ -69,6 +75,21 @@ export function createInbox(paths, changed) {
       write(state);
     },
     remove: id => complete([id], true),
+    /**
+     * The app that created a request takes it back (the person cancelled the task in the app). Only while no agent
+     * has picked it up; then it reads as removed on the page. A picked-up request stays: the app answers its tool call.
+     */
+    withdraw(id, appId) {
+      const state = load();
+      const item = state.items.find(entry => entry.id === id);
+      if (item) {
+        if (item.appId !== appId) return { withdrawn: false };
+        complete([id], true);
+        return { withdrawn: true };
+      }
+      const old = state.history.find(entry => entry.id === id && entry.appId === appId);
+      return { withdrawn: false, ...(old && { delivery: old.delivery }) };
+    },
     acknowledge: ids => complete(ids, false),
     take() {
       const state = load();
