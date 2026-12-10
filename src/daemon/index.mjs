@@ -3,6 +3,7 @@ import { appendFileSync, chmodSync, readFileSync, rmSync, renameSync, watch, wri
 import { randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { version } from '../version.mjs';
+import { createAppUsage } from '../notify/app-usage.mjs';
 import { ensureHome, hubPaths } from '../paths.mjs';
 import { createActivity } from '../activity.mjs';
 import { createKeychain, missingSecrets } from '../secrets/keychain.mjs';
@@ -266,6 +267,7 @@ export async function startDaemon({
       keys, keyRequests, runMutation, counter, agentLoops, alerts, machines,
     }));
     appApi = createAppApi({ secret: appSecret, state, alerts, machines, inbox, pushInbox, prefixedName,
+      appUsage: createAppUsage({ paths, state, version }),
       connectedAgents: () => [...agents.values()].filter(agent => agent.role !== 'agent-loop' && agent.role !== 'cli') });
     page.setAppApi(appApi.handle);
     alerts.start();

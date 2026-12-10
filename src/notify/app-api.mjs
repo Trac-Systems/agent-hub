@@ -5,12 +5,14 @@
 //   POST /app-api/v1/machine-summary   short summary shared with the person's other computers
 //   GET  /app-api/v1/machines          the other computers' summaries of this app
 //   GET  /app-api/v1/agents            agents connected to this hub (names and versions)
+//   GET  /app-api/v1/apps              installed apps: name, version, process IDs, sizes (health apps only)
 // Each app gets its own token (HMAC of a hub secret and the app id), so tokens survive hub restarts while apps keep
 // running. Task inbox text is written by the hub, never by the app: an app can only point the agent at its own tool.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { AlertError } from './alerts.mjs';
+import { mayReadAppUsage } from './app-usage.mjs';
 
 const APP = /^[a-z0-9-]{2,40}$/;
 const TOOL = /^[a-z][a-z0-9_]{0,47}$/;
@@ -45,7 +47,7 @@ export function appApiEnv({ secret, origin, entry }) {
   };
 }
 
-export function createAppApi({ secret, state, alerts, machines, inbox, pushInbox, prefixedName, connectedAgents = () => [], now = Date.now, tasksPerHour = 60 }) {
+export function createAppApi({ secret, state, alerts, machines, inbox, pushInbox, prefixedName, connectedAgents = () => [], appUsage, now = Date.now, tasksPerHour = 60 }) {
   const taskTimes = new Map();
 
   function appFor(req) {
@@ -108,6 +110,12 @@ export function createAppApi({ secret, state, alerts, machines, inbox, pushInbox
     if (req.method === 'GET' && path === '/agents') {
       return { agents: connectedAgents().map(({ name, version, kind, connectedAt }) => ({
         name: String(name ?? '').slice(0, 80), version: String(version ?? '').slice(0, 40), kind: kind ?? null, connectedAt: connectedAt ?? null })) };
+    }
+    // Installed apps with their process IDs and sizes, for apps that check the machine itself (permissions.inspect).
+    // Names, versions, PIDs and byte counts only: no paths, no file contents.
+    if (req.method === 'GET' && path === '/apps') {
+      if (!appUsage || !mayReadAppUsage(state.read().apps[appId]?.manifest)) throw new AlertError(403, 'Only apps that declare permissions.inspect can see other apps\' usage.');
+      return appUsage.view();
     }
     throw new AlertError(404, 'Unknown app API route.');
   }

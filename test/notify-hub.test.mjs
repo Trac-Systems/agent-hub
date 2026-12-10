@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, symlinkSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createNotify, createNotifyServer } from '../notify/server.mjs';
 import { createAlerts, createRelayClient } from '../src/notify/alerts.mjs';
 import { createMachines, groupParts } from '../src/notify/machines.mjs';
 import { appApiEnv, appToken, createAppApi } from '../src/notify/app-api.mjs';
+import { createAppUsage } from '../src/notify/app-usage.mjs';
 import { changeFeature, featureViews, loopExtras } from '../src/manifest/features.mjs';
 import { agentCommand } from '../src/agent-loop/process.mjs';
 import { validateManifest } from '../src/manifest/validate.mjs';
@@ -140,4 +141,45 @@ test('features: needs the required app, loop gets listed tools and web, manifest
   assert.ok(plain.includes('mcp__agent-hub__kempt_*') && !plain.some(a => /Web/.test(a)));
   const codex = agentCommand('codex', { prompt: 'p', prefix: 'kempt', server: { command: 'n', args: [] }, web: true });
   assert.ok(codex.includes('web_search="live"'));
+});
+
+test('app usage: health apps get names, PIDs and sizes of installed apps (no paths); others are refused', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-usage-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const home = join(dir, 'home'), keepers = join(home, 'keepers');
+  const write = (path, bytes) => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, Buffer.alloc(bytes)); };
+  write(join(home, 'apps', 'intercom-gator', '0.1.50', 'bin', 'gator.mjs'), 3000);
+  write(join(home, 'apps', 'intercom-kempt', '0.2.0', 'bin', 'kempt.js'), 100);
+  write(join(home, 'logs', 'hub.log'), 700);
+  write(join(dir, 'gator-data', 'db', 'a.sqlite'), 5000);
+  symlinkSync('/', join(dir, 'gator-data', 'root-link'));
+  mkdirSync(keepers, { recursive: true });
+  writeFileSync(join(keepers, 'intercom-gator.pid'), String(process.pid) + '\n');
+  writeFileSync(join(keepers, 'intercom-gator.json'), JSON.stringify({ keeperPid: process.pid, pid: process.pid }));
+  const apps = {
+    'intercom-gator': { version: '0.1.50', app: join(home, 'apps', 'intercom-gator', '0.1.50'), data: join(dir, 'gator-data'),
+      manifest: { id: 'intercom-gator', name: 'Gator', run: { start: { mode: 'foreground' } } } },
+    'intercom-kempt': { version: '0.2.0', app: join(home, 'apps', 'intercom-kempt', '0.2.0'), data: join(dir, 'kempt-data'),
+      manifest: { id: 'intercom-kempt', name: 'Kempt', toolPrefix: 'kempt', permissions: { inspect: ['startup'] } } },
+    'intercom-rocket': { version: '0.1.35', app: join(home, 'apps', 'intercom-rocket', '0.1.35'), data: join(dir, 'rocket-data'),
+      manifest: { id: 'intercom-rocket', name: 'Rocket', toolPrefix: 'rocket' } },
+  };
+  const state = { read: () => ({ apps }) };
+  const usage = createAppUsage({ paths: { home, keepers }, state, version: '0.2.43' });
+  const api = createAppApi({ secret: 'S'.repeat(43), state, appUsage: usage, prefixedName: (m, n) => m.toolPrefix + '_' + n,
+    alerts: {}, machines: {}, inbox: {}, pushInbox: async () => {} });
+  const get = id => api.handle({ method: 'GET', headers: { authorization: 'Bearer ' + appToken('S'.repeat(43), id) } },
+    new URL('http://127.0.0.1:4317/app-api/v1/apps'), async () => ({}));
+  await assert.rejects(get('intercom-rocket'), e => e.status === 403);
+  const first = await get('intercom-kempt');
+  assert.equal(first.apps.find(a => a.id === 'intercom-gator').measuring, true);
+  await usage.settled();
+  const view = await get('intercom-kempt');
+  const gator = view.apps.find(a => a.id === 'intercom-gator');
+  assert.deepEqual({ ...gator, measuredAt: typeof gator.measuredAt },
+    { id: 'intercom-gator', name: 'Gator', version: '0.1.50', pids: [process.pid, process.pid], installBytes: 3000, dataBytes: 5000,
+      partial: false, measuring: false, measuredAt: 'number' });
+  assert.equal(view.apps.find(a => a.id === 'intercom-rocket').dataBytes, 0);
+  assert.equal(view.hub.bytes, 700 + readFileSync(join(keepers, 'intercom-gator.pid')).length + readFileSync(join(keepers, 'intercom-gator.json')).length);
+  assert.equal(JSON.stringify(view).includes(dir), false);
 });

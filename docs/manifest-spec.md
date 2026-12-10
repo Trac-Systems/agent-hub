@@ -375,6 +375,8 @@ At start a native app gets `AGENTHUB_APP_API` (`http://127.0.0.1:<port>/app-api/
 | `POST /tasks` | `{ title, tool, args, machine? }` | Puts a task in the AgentHub inbox for the person's agent ("call <prefix>_<tool> with args"). The hub writes the text; `machine` sends it to a paired computer. 60 per hour. |
 | `POST /machine-summary` | JSON object up to 8 KB | Shared, end-to-end encrypted, with the person's paired computers (at most every 5 minutes). |
 | `GET /machines` | | The paired computers and their latest summary from this app. |
+| `GET /agents` | | Agents connected to this hub right now: name, version, kind. |
+| `GET /apps` | | Only for apps that declare `permissions.inspect` (apps that check the machine). Every installed app with name, version, process IDs (foreground apps) and the sizes the hub measured of its install folder and data folder, plus AgentHub's own folder. No paths, no file contents. Sizes are measured in the background (bounded, no symlinks) and cached for 6 hours; `measuring: true` until the first result. |
 
 ### Compatibility
 
