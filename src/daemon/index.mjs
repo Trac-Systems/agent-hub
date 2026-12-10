@@ -268,6 +268,7 @@ export async function startDaemon({
     }));
     appApi = createAppApi({ secret: appSecret, state, alerts, machines, inbox, pushInbox, prefixedName,
       appUsage: createAppUsage({ paths, state, version }),
+      agentLoop: id => agentLoops.get(id).catch(() => null),
       connectedAgents: () => [...agents.values()].filter(agent => agent.role !== 'agent-loop' && agent.role !== 'cli') });
     page.setAppApi(appApi.handle);
     alerts.start();

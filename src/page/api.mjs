@@ -509,8 +509,8 @@ export function createPageApi({
     if (machines && post && path === '/api/machines/rename') { const input = await body(req); return wrap(() => machines.rename(input.name)); }
     const featureRoute = /^\/api\/app\/([a-z0-9-]{2,40})\/features\/([a-z0-9-]{2,30})$/.exec(path);
     if (post && featureRoute) {
-      const { enabled } = await body(req);
-      const result = await wrap(() => setFeature({ state, supervisor, runAppWork, activity }, featureRoute[1], featureRoute[2], enabled));
+      const { enabled, agent } = await body(req);
+      const result = await wrap(() => setFeature({ state, supervisor, runAppWork, activity, agentLoops }, featureRoute[1], featureRoute[2], enabled, { agent }));
       events.changed();
       return result;
     }

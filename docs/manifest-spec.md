@@ -359,6 +359,9 @@ with `hub_feature` after the person agrees). Each has `id`, `title`, `descriptio
   will not turn the feature on until those apps are installed (through the normal reviewed install). While the feature is
   on, the app's agent loop may also call exactly the listed tools of the required app.
 - `agentLoop.web: true`: while the feature is on, the app's agent loop may search and read the web.
+- `agentLoop` (any object, AgentHub 0.2.45): the feature works through the app's agent loop. Turning it on starts the
+  app's schedule with the agent the person picks (every 8 hours, up to 15 minutes, first run at once) unless a schedule
+  is already on; turning it off stops the schedule it started. A schedule the person set or changed stays as it is.
 
 The app learns which features are on from `AGENTHUB_FEATURES` (comma list) at start; turning one on or off restarts a
 running app. Older hubs ignore the field.
@@ -377,6 +380,7 @@ At start a native app gets `AGENTHUB_APP_API` (`http://127.0.0.1:<port>/app-api/
 | `GET /machines` | | The paired computers and their latest summary from this app. |
 | `GET /agents` | | Agents connected to this hub right now: name, version, kind. |
 | `GET /apps` | | Only for apps that declare `permissions.inspect` (apps that check the machine). Every installed app with name, version, process IDs (foreground apps) and the sizes the hub measured of its install folder and data folder, plus AgentHub's own folder. No paths, no file contents. Sizes are measured in the background (bounded, no symlinks) and cached for 6 hours; `measuring: true` until the first result. |
+| `GET /agent-loop` | | This app's own agent schedule: `{ available, running, schedule: { enabled, agent, everyHours, nextRun, lastRun, byFeature } }` (schedule is null when none is set). `byFeature` names the feature that started it. |
 
 ### Compatibility
 

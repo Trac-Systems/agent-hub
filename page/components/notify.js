@@ -164,15 +164,33 @@ export function ComputersView() {
 }
 
 // ---------- Optional features (app Settings tab) ----------
+// A feature that works through the app's agent run: off = pick the agent that will run it; on = when it runs.
+function FeatureRuns({ f, pick, agentName, onPick }) {
+  const s = f.schedule;
+  const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (!f.enabled) {
+    return html`<div class="d row" style="gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap"><span>Runs with</span>
+      <${Seg} label="Agent" value=${pick} onChange=${onPick} options=${[{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }]} />
+      <span>every 8 hours, first run when you turn it on.</span></div>`;
+  }
+  if (!s?.enabled) return html`<div class="d" style="margin-top:4px">No agent schedule is on, so it does not run. Turn on Keep it running below.</div>`;
+  return html`<div class="d" style="margin-top:4px">Runs every ${s.everyHours} h with ${agentName[s.agent] || s.agent}${s.nextRun ? ' · next run ' + (Date.parse(s.nextRun) <= Date.now() ? 'now' : clock(s.nextRun)) : ''}.</div>`;
+}
+
 export function FeaturesCard({ h, onChanged }) {
   const features = h.features || [];
   const [busy, setBusy] = useState('');
+  const [agents, setAgents] = useState({});
   if (!features.length) return null;
+  const AGENT = { claude: 'Claude Code', codex: 'Codex' };
+  const pickFor = (f) => agents[f.id] || f.schedule?.agent || 'claude';
   const toggle = async (f, enabled) => {
     setBusy(f.id);
     try {
-      const r = await api.post(`/api/app/${h.id}/features/${f.id}`, { enabled });
-      toast(enabled ? `${f.title} is on${r.restarted ? '; ' + h.name + ' restarted' : ''}` : `${f.title} is off`);
+      const r = await api.post(`/api/app/${h.id}/features/${f.id}`, { enabled, ...(f.runs && { agent: pickFor(f) }) });
+      const loop = r.loop?.schedule === 'started' ? `; ${AGENT[r.loop.agent]} runs it every 8 hours, first run now`
+        : r.loop?.schedule === 'stopped' ? '; its agent schedule is off' : '';
+      toast(enabled ? `${f.title} is on${loop}${r.restarted ? '; ' + h.name + ' restarted' : ''}` : `${f.title} is off${loop}`);
       onChanged?.();
     } catch (e) { toast(e.message, { error: true }); }
     setBusy('');
@@ -183,6 +201,7 @@ export function FeaturesCard({ h, onChanged }) {
       const missing = f.requires.filter((r) => !r.installed);
       return html`<div class="set-row"><div><div class="l">${f.title}</div><div class="d">${f.description}</div>
         ${f.requires.length > 0 && html`<div class="d" style="margin-top:4px">Needs ${f.requires.map((r) => r.name).join(', ')}${missing.length ? '' : ' (installed)'}.${f.web ? ' Its scheduled agent run may search the web.' : ''}</div>`}
+        ${f.runs && !missing.length && html`<${FeatureRuns} f=${f} pick=${pickFor(f)} agentName=${AGENT} onPick=${(agent) => setAgents({ ...agents, [f.id]: agent })} />`}
         ${missing.length > 0 && html`<div class="row" style="gap:8px;margin-top:8px">${missing.map((r) => html`<a class="btn sm primary" href=${hrefFor.library() + '?install=' + r.id}>Install ${r.name} first</a>`)}</div>`}</div>
         <div class="ctl"><${Toggle} label=${f.title} checked=${f.enabled} onChange=${(v) => (busy ? null : (missing.length && v ? toast(`Install ${missing[0].name} first`, { error: true }) : toggle(f, v)))} /></div></div>`;
     })}</div></div>`;

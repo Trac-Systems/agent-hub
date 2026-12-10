@@ -38,6 +38,7 @@ const tools = [
   }],
   ['feature', 'List an app’s optional features, or turn one on or off after the user explicitly agrees. A feature that needs another app answers with the app to install first (use hub_install_plan for it).', {
     id, feature: { type: 'string', pattern: '^[a-z0-9-]{2,30}$' }, enabled: bool,
+    agent: { type: 'string', enum: ['claude', 'codex'], description: 'For a feature that runs the app’s agent: the agent the user picked. Turning it on starts the schedule (every 8 h, first run now).' },
     userConfirmed: { ...bool, description: 'Set to true only after the user explicitly agrees to turn this feature on or off.' },
   }, ['id']],
   ['search', 'Search the configured sources for apps. Leave the query empty to list every app.', {
@@ -198,12 +199,12 @@ export function createHubTools({
       if (!id) throw new Error('Enter the app ID for the agent loop.');
       return agentLoops.set(id, schedule);
     },
-    hub_feature: async ({ id, feature, enabled, userConfirmed }) => {
+    hub_feature: async ({ id, feature, enabled, agent, userConfirmed }) => {
       const { apps } = state.read();
       if (!Object.hasOwn(apps, id)) throw new Error('This app is not installed.');
       if (feature === undefined || enabled === undefined) return { id, features: featureViews(apps[id], apps) };
       if (userConfirmed !== true) throw new Error('The user must explicitly agree to turn this feature on or off.');
-      try { return await change(() => setFeature({ state, supervisor, runAppWork, activity }, id, feature, enabled)); }
+      try { return await change(() => setFeature({ state, supervisor, runAppWork, activity, agentLoops }, id, feature, enabled, { agent })); }
       catch (error) { if (error.fields?.needs) error.message += ' Needed apps: ' + error.fields.needs.join(', ') + '.'; throw error; }
     },
     hub_search: async ({ query = '' }) => (await service()).search(query),

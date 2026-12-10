@@ -12,6 +12,8 @@ export const loopIntervals = [1, 2, 4, 8, 12, 24];
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DEFAULT_MINUTES = 45;
+// Schedule a feature starts when the person turns it on (see featureOn).
+export const FEATURE_LOOP = { everyHours: 8, maxMinutes: 15 };
 const HISTORY_LIMIT = 50;
 const appId = /^[a-z0-9-]{2,40}$/;
 const settingNames = new Set(['enabled', 'agent', 'everyHours', 'maxMinutes']);
@@ -277,8 +279,34 @@ export function createAgentLoops({
     return scheduling;
   }
 
+  // A feature that declares an agent run (manifest feature.agentLoop, for example Kempt's Community intel) needs the
+  // app's schedule to do anything. Turning it on starts one with the person's agent (every 8 h, up to 15 min), first
+  // run due at once, unless a schedule is already on. The schedule remembers the feature (byFeature): turning the
+  // feature off stops that schedule and its run. A schedule the person set or changed themselves is left alone.
+  async function featureOn(id, featureId, agent) {
+    const entry = entryFor(id);
+    const current = entry.agentLoop?.schedule;
+    if (current?.enabled) return { schedule: 'kept', loop: view(id, true) };
+    if (!await startName(entry)) return { schedule: 'unavailable' };
+    const pick = loopAgents.includes(agent) ? agent : loopAgents.includes(current?.agent) ? current.agent : 'claude';
+    // The first run is due at once; the scheduler starts it when AgentHub's current work (this change) is done.
+    change(id, loop => ({ ...loop, schedule: {
+      ...scheduleFor({ enabled: true, agent: pick, ...FEATURE_LOOP }, null, now()), nextRun: iso(now()), byFeature: featureId } }));
+    changed(id);
+    return { schedule: 'started', agent: pick, loop: view(id, true) };
+  }
+
+  async function featureOff(id, featureId) {
+    const entry = find(id);
+    if (entry?.agentLoop?.schedule?.byFeature !== featureId) return { schedule: 'kept' };
+    change(id, loop => ({ ...loop, schedule: { ...loop.schedule, enabled: false, nextRun: null, byFeature: undefined } }));
+    changed(id);
+    await stop(id);
+    return { schedule: 'stopped' };
+  }
+
   return {
-    prompt, get, list, set, runNow, stop, history, reconcile, tick,
+    prompt, get, list, set, runNow, stop, history, reconcile, tick, featureOn, featureOff,
     scope(token) {
       const run = tokens.get(token);
       if (run && !run.controller.signal.aborted && sameApp(run.entry, find(run.id))) {

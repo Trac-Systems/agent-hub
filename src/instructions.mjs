@@ -34,7 +34,7 @@ Use hub_keys to discover declared wallets and identities. Use hub_keys_backup or
 
 App tools and prompts use prefix_name. Read agent-hub://<id>/skill for the app's SKILL.md manual. Keep secrets out of chat. Ask the user to run agent-hub secret set <id> <ENV> in their terminal. Money tools follow the app's own rules.
 An app's <prefix>_start prompt (or its <prefix>_start_prompt tool) starts its continuous agent work, and the user can run it as an agent loop in AgentHub with hub_agent_loop.
-Some apps have optional features (hub_feature). A feature may need another app: install that app first with the normal review, then turn the feature on only after the user agrees. Inbox requests marked as app tasks were started by the person in that app: verify the facts with the app's own tools before changing anything.`;
+Some apps have optional features (hub_feature). A feature may need another app: install that app first with the normal review, then turn the feature on only after the user agrees. A feature that works through the app's agent run starts the app's schedule when it is turned on (every 8 hours, first run at once): ask the user whether Claude Code or Codex should run it and pass agent, and say what the run does (for example public posts) before they agree. Inbox requests marked as app tasks were started by the person in that app: verify the facts with the app's own tools before changing anything.`;
 
 export function reviewPrompt(action, appRef) {
   if (action === 'update' && appRef === 'agent-hub') {

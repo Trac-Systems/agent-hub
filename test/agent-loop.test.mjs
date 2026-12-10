@@ -304,8 +304,8 @@ test('page API, CLI and MCP share agent loop settings and launch with an app-onl
   assert.ok(codex.args.some(arg => arg.includes('default_tools_approval_mode = "approve"')), 'Codex refuses MCP calls under -a never without it');
 });
 
-test('AgentHub 0.2.44 tells agents how to start and schedule an agent loop', async () => {
-  assert.equal(version, '0.2.44');
+test('AgentHub 0.2.45 tells agents how to start and schedule an agent loop', async () => {
+  assert.equal(version, '0.2.45');
   const manifest = JSON.parse(await readFile(new URL('../agenthub.json', import.meta.url)));
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url)));
   assert.equal(manifest.version, version);
@@ -313,4 +313,46 @@ test('AgentHub 0.2.44 tells agents how to start and schedule an agent loop', asy
   assert.equal(lock.version, version);
   assert.equal(lock.packages[''].version, version);
   assert.match(instructions, /<prefix>_start prompt \(or its <prefix>_start_prompt tool\).*agent loop.*hub_agent_loop/);
+});
+
+test('a feature with an agent run starts and stops the app schedule; a schedule the person set stays', posixCli, async t => {
+  const fixture = await setup(t);
+  let clock = Date.parse(startAt);
+  const loops = serviceFor(fixture, () => clock);
+  fixture.cleanup.push(() => loops.close());
+  const { setFeature } = await import('../src/manifest/features.mjs');
+  const snapshot = fixture.state.read();
+  snapshot.apps.weather.manifest.features = [{ id: 'community', title: 'Community intel', description: 'x', agentLoop: { web: true } }];
+  snapshot.apps.calendar.manifest.features = [{ id: 'plain', title: 'Plain', description: 'no agent run' }];
+  fixture.state.write(snapshot);
+  const deps = { state: fixture.state, supervisor: { status: async () => ({ running: false }) }, agentLoops: loops };
+
+  const on = await setFeature(deps, 'weather', 'community', true, { agent: 'codex' });
+  assert.equal(on.loop.schedule, 'started');
+  const started = (await loops.get('weather')).schedule;
+  assert.deepEqual(started, { enabled: true, agent: 'codex', everyHours: 8, maxMinutes: 15, lastRun: null, nextRun: startAt, byFeature: 'community' });
+  assert.equal(on.features[0].runs, true);
+  // The scheduler starts the first run at once.
+  await loops.tick();
+  const run = await result(loops, 'weather');
+  assert.equal(run.agent, 'codex');
+  assert.equal((await loops.get('weather')).schedule.nextRun, '2026-12-03T16:00:00.000Z');
+
+  const off = await setFeature(deps, 'weather', 'community', false);
+  assert.equal(off.loop.schedule, 'stopped');
+  const stopped = (await loops.get('weather')).schedule;
+  assert.equal(stopped.enabled, false);
+  assert.equal(stopped.byFeature, undefined);
+
+  // The person's own schedule: kept on, kept when the feature goes off.
+  await loops.set('weather', { enabled: true, agent: 'claude', everyHours: 4 });
+  assert.equal((await setFeature(deps, 'weather', 'community', true, { agent: 'codex' })).loop.schedule, 'kept');
+  assert.equal((await setFeature(deps, 'weather', 'community', false)).loop.schedule, 'kept');
+  assert.equal((await loops.get('weather')).schedule.enabled, true);
+  assert.equal((await loops.get('weather')).schedule.agent, 'claude');
+
+  // A feature without an agent run never touches the schedule.
+  const plain = await setFeature(deps, 'calendar', 'plain', true);
+  assert.equal(plain.loop, undefined);
+  assert.equal((await loops.get('calendar')).schedule, null);
 });

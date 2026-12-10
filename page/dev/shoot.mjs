@@ -148,6 +148,8 @@ const shots = [
   { name: '61-computers', url: '#/computers', height: 1100 },
   { name: '61b-computers-390', url: '#/computers', width: 390, height: 1400 },
   { name: '62-gator-settings-features', url: '#/app/intercom-gator/settings', height: 1200 },
+  { name: '62b-gator-feature-on', url: '#/app/intercom-gator/settings', height: 1200, fresh: true,
+    after: async (pg) => { await pg.click('[role=switch][aria-label="Community intel"]'); await pg.waitForSelector('text=Runs every 8 h'); } },
   { name: '02-weather-station-overview', url: stationRoute },
   { name: '02b-weather-station-sensors', url: stationRoute + '/sensors' },
   { name: '02c-weather-station-sampling', url: stationRoute + '/sampling' },

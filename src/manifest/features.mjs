@@ -19,6 +19,7 @@ export function featureViews(entry, apps) {
     return {
       id: feature.id, title: feature.title, description: feature.description,
       enabled: entry.features?.[feature.id]?.enabled === true, requires, web: feature.agentLoop?.web === true,
+      runs: Boolean(feature.agentLoop), schedule: entry.agentLoop?.schedule ?? null,
     };
   });
 }
@@ -55,8 +56,10 @@ export function loopExtras(entry, apps) {
   return { tools, web };
 }
 
-/** Turns a feature on or off and restarts the app if it runs, so it sees the new AGENTHUB_FEATURES. */
-export async function setFeature({ state, supervisor, runAppWork = (_e, run) => run(), activity, now = Date.now }, id, featureId, enabled) {
+/** Turns a feature on or off and restarts the app if it runs, so it sees the new AGENTHUB_FEATURES. A feature that
+ * declares an agent run (feature.agentLoop) also starts or stops the app's schedule (agentLoops.featureOn/featureOff),
+ * with the agent the person picked (claude or codex). */
+export async function setFeature({ state, supervisor, runAppWork = (_e, run) => run(), activity, now = Date.now, agentLoops }, id, featureId, enabled, { agent } = {}) {
   const snapshot = state.read();
   if (!Object.hasOwn(snapshot.apps, id)) throw new FeatureError(404, 'This app is not installed.');
   const entry = snapshot.apps[id];
@@ -71,5 +74,10 @@ export async function setFeature({ state, supervisor, runAppWork = (_e, run) => 
       await supervisor.start(id);
     });
   }
-  return { ok: true, restarted: running, features: featureViews(state.read().apps[id], state.read().apps) };
+  const declared = declaredFeatures(entry.manifest).find(f => f.id === featureId);
+  let loop;
+  if (agentLoops && declared?.agentLoop) {
+    loop = enabled ? await agentLoops.featureOn(id, featureId, agent) : await agentLoops.featureOff(id, featureId);
+  }
+  return { ok: true, restarted: running, ...(loop && { loop }), features: featureViews(state.read().apps[id], state.read().apps) };
 }

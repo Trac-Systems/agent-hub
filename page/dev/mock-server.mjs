@@ -255,7 +255,13 @@ async function api(req, res, url) {
     const b = await readBody(req); const h = db.apps.find((x) => x.id === r[1]); const f = h?.features?.find((x) => x.id === r[2]);
     if (!f) return json(res, 404, { message: 'No such feature.' });
     if (b.enabled && f.requires.some((q) => !q.installed)) return json(res, 409, { message: f.title + ' needs ' + f.requires.map((q) => q.name).join(', ') + '. Install it first, then turn this on.' });
-    f.enabled = b.enabled; pushState(); return json(res, 200, { ok: true, restarted: true, features: h.features });
+    f.enabled = b.enabled;
+    let loop;
+    if (f.runs) {
+      if (b.enabled && !f.schedule?.enabled) { f.schedule = { enabled: true, agent: b.agent || 'claude', everyHours: 8, maxMinutes: 15, nextRun: new Date(Date.now() + 8 * 3_600_000).toISOString(), byFeature: f.id }; loop = { schedule: 'started', agent: f.schedule.agent }; }
+      if (!b.enabled && f.schedule?.byFeature === f.id) { f.schedule = { ...f.schedule, enabled: false, nextRun: null }; loop = { schedule: 'stopped' }; }
+    }
+    pushState(); return json(res, 200, { ok: true, restarted: true, ...(loop && { loop }), features: h.features });
   }
   // Two apps with their own icon, the rest keep letter tiles.
   if (p === '/api/icons' && method === 'GET') {

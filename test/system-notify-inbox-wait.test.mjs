@@ -84,3 +84,18 @@ test('instructions tell agents to keep the inbox watcher running, with the real 
   assert.match(text, /start \/usr\/local\/bin\/node \/opt\/agent-hub\/bin\/agent-hub\.mjs inbox wait that way once per session/);
   assert.match(text, /When it ends, call hub_inbox/);
 });
+
+test('app API: an app reads only its own agent schedule', async () => {
+  const { createAppApi, appToken } = await import('../src/notify/app-api.mjs');
+  const secret = 'fixture-secret';
+  const apps = { 'intercom-kempt': { manifest: { id: 'intercom-kempt' } }, other: { manifest: { id: 'other' } } };
+  const asked = [];
+  const api = createAppApi({ secret, state: { read: () => ({ apps }) }, alerts: {}, machines: {}, inbox: {}, pushInbox: async () => {},
+    prefixedName: () => '', agentLoop: async id => { asked.push(id); return { id, available: true, running: null,
+      schedule: { enabled: true, agent: 'claude', everyHours: 8, maxMinutes: 15, lastRun: null, nextRun: '2026-12-10T20:00:00.000Z', byFeature: 'community' } }; } });
+  const req = { method: 'GET', headers: { authorization: 'Bearer ' + appToken(secret, 'intercom-kempt') } };
+  const view = await api.handle(req, new URL('http://127.0.0.1/app-api/v1/agent-loop'), async () => ({}));
+  assert.deepEqual(asked, ['intercom-kempt']);
+  assert.deepEqual(view, { available: true, running: false, schedule: { enabled: true, agent: 'claude', everyHours: 8,
+    nextRun: '2026-12-10T20:00:00.000Z', lastRun: null, byFeature: 'community' } });
+});

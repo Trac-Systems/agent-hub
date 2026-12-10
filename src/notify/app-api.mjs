@@ -6,6 +6,7 @@
 //   GET  /app-api/v1/machines          the other computers' summaries of this app
 //   GET  /app-api/v1/agents            agents connected to this hub (names and versions)
 //   GET  /app-api/v1/apps              installed apps: name, version, process IDs, sizes (health apps only)
+//   GET  /app-api/v1/agent-loop        this app's own agent schedule (on/off, agent, interval, next and last run)
 // Each app gets its own token (HMAC of a hub secret and the app id), so tokens survive hub restarts while apps keep
 // running. Task inbox text is written by the hub, never by the app: an app can only point the agent at its own tool.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -47,7 +48,7 @@ export function appApiEnv({ secret, origin, entry }) {
   };
 }
 
-export function createAppApi({ secret, state, alerts, machines, inbox, pushInbox, prefixedName, connectedAgents = () => [], appUsage, now = Date.now, tasksPerHour = 60 }) {
+export function createAppApi({ secret, state, alerts, machines, inbox, pushInbox, prefixedName, connectedAgents = () => [], appUsage, agentLoop = null, now = Date.now, tasksPerHour = 60 }) {
   const taskTimes = new Map();
 
   function appFor(req) {
@@ -116,6 +117,14 @@ export function createAppApi({ secret, state, alerts, machines, inbox, pushInbox
     if (req.method === 'GET' && path === '/apps') {
       if (!appUsage || !mayReadAppUsage(state.read().apps[appId]?.manifest)) throw new AlertError(403, 'Only apps that declare permissions.inspect can see other apps\' usage.');
       return appUsage.view();
+    }
+    // The app's own agent schedule, so it can tell the person when its agent runs next. Never another app's.
+    if (req.method === 'GET' && path === '/agent-loop') {
+      const view = agentLoop ? await agentLoop(appId) : null;
+      const s = view?.schedule;
+      return { available: view?.available === true, running: Boolean(view?.running),
+        schedule: s ? { enabled: s.enabled === true, agent: s.agent ?? null, everyHours: s.everyHours ?? null,
+          nextRun: s.nextRun ?? null, lastRun: s.lastRun ?? null, byFeature: s.byFeature ?? null } : null };
     }
     throw new AlertError(404, 'Unknown app API route.');
   }
