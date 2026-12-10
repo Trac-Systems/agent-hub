@@ -23,6 +23,12 @@ const IO_RULES = [
   ['SEC-ENV-READ', /(?:\.\.[/\\][^'"`\s]*\.env(?:\b|$)|(?:homedir\s*\(|process\.env\.HOME|~[/\\])[^\n]{0,160}\.env(?:\b|$)|['"\x60]\/[^'"\x60]*\/.env(?:['"\x60.]|$))/i],
 ];
 const PERSISTENCE = /(?:LaunchAgents|LaunchDaemons|\blaunchctl\s+(?:load|bootstrap)|\bcrontab\s*(?:['"\x60,]|-[er]|$)|\.config[/\\]systemd[/\\]user|\bsystemctl\s+--user\s+enable|(?:\/(?:\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.profile)|['"\x60](?:\.bashrc|\.bash_profile|\.zshrc|\.zprofile|\.profile)['"\x60])|\bLoginItems\b|setLoginItemSettings)/i;
+// permissions.inspect: apps that check the machine itself (health and safety tools) declare which private locations
+// they look at. Those reads are then reported as declared (info) instead of stopping the install. Undeclared reads
+// still stop it, and keychain access is never declarable.
+export const INSPECT_AREAS = Object.freeze({ ssh: 'SEC-SSH-READ', browsers: 'SEC-BROWSER-READ', wallets: 'SEC-WALLET-READ', 'env-files': 'SEC-ENV-READ', startup: 'SEC-PERSISTENCE' });
+const declaredInspect = (manifest, rule) => Array.isArray(manifest?.permissions?.inspect) &&
+  manifest.permissions.inspect.some(area => INSPECT_AREAS[area] === rule);
 const KEYCHAIN = /\bsecurity\s+find-(?:generic|internet)-password\b|['"\x60]security['"\x60][^\n]{0,85}['"\x60]find-(?:generic|internet)-password['"\x60]|\bsecret-tool\b/;
 const OTHER_APP_DATA_DIR = /(?:~[/\\]|['"\x60]|[/\\])\.(intercom-[a-z\d-]+|agent-hub)(?=$|[/\\'"\x60])/gi;
 
@@ -110,7 +116,9 @@ export function inspectCode(file, text, manifest, add, otherData = [], extension
       continue;
     }
     if (!line || /^(?:\/\/|#(?!\!))/.test(line)) continue;
-    const emit = (rule, evidence = line) => add(rule, file, index + 1, evidence);
+    const emit = (rule, evidence = line) => declaredInspect(manifest, rule)
+      ? add('SEC-INSPECT-DECLARED', file, index + 1, rule + ': ' + evidence)
+      : add(rule, file, index + 1, evidence);
     if (filesystem) {
       for (const [rule, pattern] of IO_RULES) {
         if (pattern.test(line) && !(rule === 'SEC-WALLET-READ' && ownData(line, manifest))) emit(rule);

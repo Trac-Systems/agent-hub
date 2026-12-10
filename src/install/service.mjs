@@ -1,4 +1,5 @@
 import { PUBLIC_WEB, PUBLIC_WEB_NOTE } from '../manifest/network.mjs';
+import { INSPECT_NOTE } from '../manifest/inspect.mjs';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -360,6 +361,7 @@ export class InstallService {
           : { reviewChecklist: [CHECKLIST[0], ...runtimeReview[type], ...CHECKLIST.slice(1)] }),
         permissions: manifest.permissions ?? {}, publisherKeyChanged, gitDependencies,
         ...(manifest.permissions?.network?.includes(PUBLIC_WEB) && { networkNotes: [PUBLIC_WEB_NOTE] }),
+        ...(manifest.permissions?.inspect?.length && { inspectNotes: [INSPECT_NOTE(manifest.permissions.inspect)] }),
         ...(plannedVars && { dataFolder: plannedVars.data }),
         ...(runtimeNotes.length && { runtimeNotes }),
         ...setupView(manifest),

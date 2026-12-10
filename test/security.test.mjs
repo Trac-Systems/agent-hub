@@ -329,3 +329,32 @@ test('the web network permission covers public hosts only; older hubs read it as
   const valid = validateManifest({ ...fixtureManifest({ type: 'local', path: '/x' }), permissions: { network: ['p2p', 'web'] } });
   assert.ok(!valid.errors.some(error => error.includes('permissions.network')), valid.errors.join('; '));
 });
+
+test('the inspect permission turns declared private-location reads into notes; undeclared reads and keychain still stop', async t => {
+  const { validateManifest } = await import('../src/manifest/validate.mjs');
+  const code = [
+    "import { readFile } from 'node:fs/promises';",
+    "await readFile(join(homedir(), '.ssh', 'config'));",
+    "await readFile(join(home, 'Library', 'Application Support/Google/Chrome/Local State'));",
+    "await readFile(join(home, 'Library/LaunchAgents/x.plist'));",
+  ].join('\n');
+  const undeclared = await scannedFixture(t, { code });
+  for (const rule of ['SEC-SSH-READ', 'SEC-BROWSER-READ', 'SEC-PERSISTENCE']) assert.ok(undeclared.findings.some(f => f.rule === rule && f.severity === 'fail'), rule);
+  const declared = await scannedFixture(t, { code, edit: manifest => { manifest.permissions = { ...manifest.permissions, inspect: ['ssh', 'browsers', 'startup'] }; } });
+  assert.equal(declared.findings.filter(f => f.severity === 'fail').length, 0, JSON.stringify(declared.findings));
+  assert.equal(declared.findings.filter(f => f.rule === 'SEC-INSPECT-DECLARED').length, 3);
+  assert.ok(declared.findings.every(f => f.rule !== 'SEC-INSPECT-DECLARED' || f.severity === 'info'));
+  const partly = await scannedFixture(t, { code, edit: manifest => { manifest.permissions = { ...manifest.permissions, inspect: ['ssh'] }; } });
+  assert.ok(partly.findings.some(f => f.rule === 'SEC-BROWSER-READ' && f.severity === 'fail'));
+  const keychain = await scannedFixture(t, { code: "execFile('security', ['find-generic-password', '-s', 'x']);\nreadFile(join(home, '.ssh'));",
+    edit: manifest => { manifest.permissions = { ...manifest.permissions, inspect: ['ssh', 'browsers', 'wallets', 'env-files', 'startup'] }; } });
+  assert.ok(keychain.findings.some(f => f.rule === 'SEC-KEYCHAIN-READ' && f.severity === 'fail'));
+  const base = fixtureManifest({ type: 'local', path: '/x' });
+  assert.ok(validateManifest({ ...base, permissions: { network: ['api.osv.dev'], inspect: ['ssh', 'startup'] } }).ok);
+  for (const network of [['p2p'], ['web'], [{ fromFile: 'hosts.json', jsonPath: '$.hosts' }]]) {
+    const r = validateManifest({ ...base, permissions: { network, inspect: ['ssh'] } });
+    assert.ok(r.errors.some(e => e.includes('permissions.inspect cannot be combined')), JSON.stringify(network));
+  }
+  assert.ok(validateManifest({ ...base, permissions: { money: true, inspect: ['wallets'] } }).errors.some(e => e.includes('money')));
+  assert.ok(validateManifest({ ...base, permissions: { inspect: ['keychain'] } }).errors.length > 0);
+});

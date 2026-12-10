@@ -171,7 +171,7 @@ export function createPageApi({
     const current = state.read().apps[id];
     return { ...summary(current?.manifest.version === entry.manifest.version ? current : entry, process, available.find(item => item.id === id)), description: description ?? '',
       publisher: publisher?.name ?? '', toolPrefix: manifest.toolPrefix ?? id.replaceAll('-', ''), tools, dataDir: data,
-      settings: settingsView(entry), secrets, permissions: { network: networkView(entry), money: permissions?.money ?? false },
+      settings: settingsView(entry), secrets, permissions: { network: networkView(entry), money: permissions?.money ?? false, inspect: Array.isArray(permissions?.inspect) ? permissions.inspect : [] },
       status, panels, dashboardUrl: process.running && manifest.dashboard ? dashboard.navigationLink(entry, origin) : undefined,
       dashboardAllow: dashboardAllow(manifest), logsTail: logsView(logs), approvals: approvals.list().filter(item => item.appId === id) };
   }

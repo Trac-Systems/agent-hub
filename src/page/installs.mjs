@@ -97,7 +97,7 @@ export function createPageInstalls({ paths, state, emit, mutate, redact, log, mi
       permissions: {
         network: permissions.network ?? [], secrets: (manifest.secrets ?? []).map(({ label }) => label),
         money: permissions.money ?? false, moneyTools: permissions.moneyTools ?? [], files: permissions.files ?? [],
-        installScripts: permissions.installScripts ?? [],
+        installScripts: permissions.installScripts ?? [], inspect: Array.isArray(permissions.inspect) ? permissions.inspect : [],
         devices: dashboardAllow(manifest).filter(feature => ['microphone', 'camera', 'display-capture'].includes(feature)),
       },
       requiredSecrets: (manifest.secrets ?? []).filter(item => item.required).map(({ env, label }) => ({ env, label: label ?? env })),

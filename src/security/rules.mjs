@@ -32,6 +32,7 @@ export const RULES = Object.freeze({
   'SEC-DYNAMIC-IMPORT': ['warn', 'The code chooses a module name while it runs. Check what files it can load.'],
   'SEC-OBFUSCATION': ['warn', 'The code contains encoded JavaScript or appears to be packed.'],
   'SEC-PERSISTENCE': ['fail', 'The code accesses an operating system or shell startup location.'],
+  'SEC-INSPECT-DECLARED': ['info', 'The code looks at a private location that the app declares in its inspect permission.'],
   'SEC-NETWORK': ['warn', 'This network destination is missing from the manifest permissions.'],
   'SEC-NETWORK-DATA': ['warn', 'A network permission could not read any hosts from the stated data file.'],
   'SEC-BINARY': ['warn', 'A native binary is present outside a package approved for install scripts.'],

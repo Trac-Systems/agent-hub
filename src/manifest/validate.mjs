@@ -169,6 +169,14 @@ export function validateManifest(manifest, options = {}) {
         if (!networkJsonPath(declaration.jsonPath)) errors.push(path + '.jsonPath is invalid.');
       }
     }
+    // An app that looks at private locations (permissions.inspect) may only talk to hosts it names: no peers, no
+    // arbitrary public web, no host lists loaded from data, and it can never move funds.
+    if (Array.isArray(manifest.permissions?.inspect) && manifest.permissions.inspect.length) {
+      if (Array.isArray(network) && network.some(n => n === 'p2p' || n === 'web' || isObject(n))) {
+        errors.push('manifest.permissions.inspect cannot be combined with p2p, web or listed network hosts: name each host.');
+      }
+      if (manifest.permissions.money === true) errors.push('manifest.permissions.inspect cannot be combined with money.');
+    }
     const tabs = new Set(['overview']);
     if (Array.isArray(manifest.tabs)) for (const [index, tab] of manifest.tabs.entries()) {
       if (typeof tab?.id !== 'string') continue;
