@@ -49,7 +49,10 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
       throw Object.assign(new Error('Fixture protocol failure.'), { code: -32602, data: { fixture: true } });
     }
     if (args.notify) await server.sendToolListChanged();
-    const structuredContent = args.showEnvironment ? { loaded: Boolean(token), token } : args;
+    const structuredContent = args.showEnvironment ? {
+      loaded: Boolean(token), token, hubOrigin: process.env.AGENT_HUB_ORIGIN ?? null,
+      appApi: Boolean(process.env.AGENTHUB_APP_API && process.env.AGENTHUB_APP_TOKEN),
+    } : args;
     return { content: text(JSON.stringify(structuredContent)), structuredContent };
   }
   if (params.name === 'echo_ping') return { content: text('pong') };

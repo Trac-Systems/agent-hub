@@ -233,7 +233,9 @@ name already starts with `<toolPrefix>_` keeps its name (DEX's `dex_take` stays 
 - `mcp.transport`: `"stdio"` (required in spec 1).
 - `mcp.argv`: argv array, e.g. `["{node}", "{app}/src/mcp/server.mjs"]`.
 - `mcp.env`: environment for the server, e.g. `{ "DEX_CONFIG": "{config}" }`.
-- `mcp.startsApp`: `true` if connecting the MCP server starts the app by itself when it is not running.
+- `mcp.startsApp`: `true` if connecting the MCP server starts the app by itself when it is not running. AgentHub then
+  gives the MCP server the same `AGENT_HUB_ORIGIN` and App API variables as `run.start`, so the app it starts can
+  be shown inside the AgentHub page and reach the App API. Pass them on to the app process.
 
 For containers, `mcp.argv` runs inside the running container through engine stdio, and `mcp.startsApp` defaults
 to `false`.

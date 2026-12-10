@@ -181,11 +181,13 @@ export async function startDaemon({
     let appApi;
     machines = createMachines({ paths, log, changed: type => emit(type, {}), ...notifyOptions,
       deliverTask: (appId, task) => appApi.localTask(appId, task) });
-    supervisor = new Supervisor({ paths, getEntry, keychain, redactor, log, ...supervisorOptions, hubOrigin: page.origin,
-      appEnv: entry => appApiEnv({ secret: appSecret, origin: page.origin, entry }) });
+    const appEnv = entry => appApiEnv({ secret: appSecret, origin: page.origin, entry });
+    supervisor = new Supervisor({ paths, getEntry, keychain, redactor, log, ...supervisorOptions, hubOrigin: page.origin, appEnv });
     supervisor.reattach(state.read().apps);
     gateway = new Gateway({
       keychain, redactor, activity, version, log, reservedTools: hubToolNames, reservedPrompts: hubPromptNames,
+      // A tool server that starts its app (manifest mcp.startsApp) passes these on to the app it starts.
+      startEnv: entry => ({ ...(page.origin ? { AGENT_HUB_ORIGIN: page.origin } : {}), ...appEnv(entry) }),
     });
     agentLoops = createAgentLoops({
       paths, state, gateway, redactor, log, changed: id => emit('loop', { id }), runAppWork,

@@ -60,6 +60,8 @@ async function skillPath(entry) {
   return file;
 }
 
+const START_ENV = ['AGENT_HUB_ORIGIN', 'AGENTHUB_APP_API', 'AGENTHUB_APP_TOKEN', 'AGENTHUB_FEATURES'];
+
 class AppConnection {
   constructor(gateway, entry) {
     this.gateway = gateway;
@@ -82,6 +84,13 @@ class AppConnection {
     try {
       await verifyNativeFiles(this.entry.app, this.entry.nativeFiles);
       const { argv, cwd, env } = await prepareCommand(this.entry, manifest.mcp, { redactor, keychain, interactive: true });
+      // These names belong to the hub. A tool server that starts its own app gets the same values as the app's start
+      // command, or the app it starts cannot be shown inside the AgentHub page and cannot reach the App API.
+      for (const name of START_ENV) delete env[name];
+      if (manifest.mcp.startsApp && manifest.runtime?.type !== 'container') {
+        const extra = this.gateway.startEnv?.(this.entry) ?? {};
+        for (const name of START_ENV) if (typeof extra[name] === 'string') env[name] = extra[name];
+      }
       if (this.closed) return;
       client = new AppClient({ name: 'agent-hub', version });
       transport = new StdioClientTransport({ command: argv[0], args: argv.slice(1), cwd, env, stderr: 'pipe' });
@@ -190,9 +199,9 @@ export class Gateway extends EventEmitter {
   #entries = new Map();
   #pending = Promise.resolve();
 
-  constructor({ keychain, redactor, activity, version, log = () => {}, reservedTools = [], reservedPrompts = [] }) {
+  constructor({ keychain, redactor, activity, version, log = () => {}, reservedTools = [], reservedPrompts = [], startEnv }) {
     super();
-    Object.assign(this, { keychain, redactor, activity, version, log });
+    Object.assign(this, { keychain, redactor, activity, version, log, startEnv });
     this.reserved = { tools: new Set(reservedTools), prompts: new Set(reservedPrompts) };
   }
 
