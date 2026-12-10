@@ -1,10 +1,11 @@
 // App alerts and Telegram delivery. Apps raise short alerts through the app API (POST /app-api/v1/alerts); the hub
-// keeps them in alerts.json, shows them on its page and, when the person connected Telegram, forwards a short text
-// through the shared AgentHub bot (notify relay). Telegram can only quiet alerts (snooze, mute one alert), never act.
+// keeps them in alerts.json, shows them on its page, shows them as system notifications when the person turned that
+// on, and, when the person connected Telegram, forwards a short text through the shared AgentHub bot (notify relay). Telegram can only quiet alerts (snooze, mute one alert), never act.
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { COUNTER_URL } from '../counter.mjs';
 import { readJson, writeJsonAtomic } from '../state.mjs';
+import { createSystemNotifier } from './system-notify.mjs';
 
 export const NOTIFY_URL = COUNTER_URL + '/notify';
 const LEVELS = { warn: 1, alarm: 2 };
@@ -44,9 +45,12 @@ export function createRelayClient({ url = process.env.AGENT_HUB_NOTIFY_URL || NO
 export function createAlerts({
   paths, now = Date.now, log = () => {}, changed = () => {}, relay = createRelayClient(), disabled = notifyDisabledByEnv(),
   appName = id => id, perAppPerHour = 20, pollEvery = 60_000,
+  system = null, systemOff = Boolean(process.env.NODE_TEST_CONTEXT),
 }) {
+  const showSystem = system ?? createSystemNotifier({ log });
   const file = join(paths.home, 'alerts.json');
   const tgFile = join(paths.home, 'telegram.json');
+  const sysFile = join(paths.home, 'system-notify.json');
   const recent = new Map(); // appId -> [timestamps]
   let timer, polling = false, closed = false;
 
@@ -61,6 +65,12 @@ export function createAlerts({
     return fresh;
   };
   const tgSave = state => { writeJsonAtomic(tgFile, state); changed('telegram'); };
+  // System notifications: off until the person turns them on.
+  const sysLoad = () => {
+    const saved = readJson(sysFile, null);
+    return { enabled: saved?.enabled === true, minLevel: Object.hasOwn(LEVELS, saved?.minLevel) ? saved.minLevel : 'warn' };
+  };
+  const sysSave = state => { writeJsonAtomic(sysFile, state); changed('system-notify'); };
 
   function allow(appId) {
     const list = (recent.get(appId) ?? []).filter(t => now() - t < HOUR);
@@ -91,6 +101,17 @@ export function createAlerts({
     }
   }
 
+  async function deliverSystem(alert) {
+    if (systemOff) return 'off';
+    const sys = sysLoad();
+    if (!sys.enabled || LEVELS[alert.level] < LEVELS[sys.minLevel]) return 'off';
+    return showSystem({ title: (alert.level === 'alarm' ? 'Danger · ' : '') + appName(alert.appId), text: alert.title + (alert.text ? ' · ' + alert.text : '') });
+  }
+  const deliverAll = async alert => {
+    const [telegram, system] = await Promise.all([deliver(alert), deliverSystem(alert)]);
+    return { telegram, system };
+  };
+
   async function raise(appId, body) {
     const level = body?.level;
     if (!Object.hasOwn(LEVELS, level)) throw new AlertError(400, 'Choose level alarm or warn.');
@@ -106,7 +127,7 @@ export function createAlerts({
       const rises = LEVELS[level] > LEVELS[existing.level];
       Object.assign(existing, { level, title, text, path, updatedAt: iso(now()) });
       save(state);
-      return { ok: true, id: existing.id, telegram: rises && allow(appId) ? await deliver(existing) : 'off' };
+      return { ok: true, id: existing.id, ...(rises && allow(appId) ? await deliverAll(existing) : { telegram: 'off', system: 'off' }) };
     }
     if (!allow(appId)) throw new AlertError(429, 'Too many alerts from this app; try again later.');
     const alert = { id: randomBytes(8).toString('hex'), appId, key: body.key, level, title, text, path, at: iso(now()), updatedAt: iso(now()), clearedAt: null };
@@ -116,7 +137,7 @@ export function createAlerts({
       state.alerts.splice(index >= 0 ? index : 0, 1);
     }
     save(state);
-    return { ok: true, id: alert.id, telegram: await deliver(alert) };
+    return { ok: true, id: alert.id, ...(await deliverAll(alert)) };
   }
 
   function clear(appId, key) {
@@ -186,6 +207,29 @@ export function createAlerts({
     return { sent: true };
   }
 
+  // ---------- System notification settings ----------
+  const sysView = () => ({ ...sysLoad(), available: !systemOff && ['darwin', 'linux', 'win32'].includes(process.platform) });
+  function sysSet(patch) {
+    const sys = sysLoad();
+    if (patch.enabled !== undefined) {
+      if (typeof patch.enabled !== 'boolean') throw new AlertError(400, 'Choose on or off.');
+      sys.enabled = patch.enabled;
+    }
+    if (patch.minLevel !== undefined) {
+      if (!Object.hasOwn(LEVELS, patch.minLevel)) throw new AlertError(400, 'Choose alarm or warn.');
+      sys.minLevel = patch.minLevel;
+    }
+    sysSave(sys);
+    return sysView();
+  }
+  async function sysTest() {
+    if (systemOff) throw new AlertError(503, 'System notifications are off on this hub.');
+    const result = await showSystem({ title: 'AgentHub', text: 'Test alert. Alerts from your apps will look like this.' });
+    if (result === 'unavailable') throw new AlertError(503, 'This computer has no notification tool AgentHub can use.');
+    if (result !== 'sent') throw new AlertError(502, 'The system did not show the notification.');
+    return { sent: true };
+  }
+
   // Poll relay events while pairing is pending (every 5 s) or paired (every minute).
   async function poll() {
     if (polling || closed || disabled) return;
@@ -224,6 +268,7 @@ export function createAlerts({
   return {
     raise, clear, dismiss, list,
     telegram: { view: tgView, pair: tgPair, unpair: tgUnpair, set: tgSet, test: tgTest },
+    system: { view: sysView, set: sysSet, test: sysTest },
     start() { schedule(2000); },
     poll,
     close() { closed = true; clearTimeout(timer); },

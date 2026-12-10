@@ -103,6 +103,17 @@ Apps bring their own databases and keep persistent files in their app data folde
 An app's data, including its wallets and keys, is never deleted. Removing the data folder moves it to the hub's archive.
 AgentHub keeps the data folder in place by default. Uninstall with `keepData: false` to move a hub-managed data folder to `data-archive/` under the hub home. Reinstall reports the archive paths without restoring them automatically.
 
+### Requests and alerts reach you right away
+
+Requests from the AgentHub page and tasks you start in an app (for example "Let my agent fix this" in Kempt) wait in
+the AgentHub inbox. A connected Claude Code session keeps `agent-hub inbox wait` running in the background (AgentHub's
+instructions ask it to), so it picks a request up within seconds. The command only reports that a request is waiting;
+the agent claims it with `hub_inbox`. Agents without background commands, such as Codex, see waiting requests the
+next time they use AgentHub.
+
+App alerts show on the AgentHub page, on your phone through Telegram, and, when you turn it on in Settings, as system
+notifications on this computer (macOS Notification Center, notify-send on Linux, Windows toasts).
+
 ### Agent loops
 
 An app offers an agent loop by exposing an MCP prompt named `<toolPrefix>_start` with no required arguments.

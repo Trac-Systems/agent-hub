@@ -499,6 +499,9 @@ export function createPageApi({
     if (alerts && post && path === '/api/telegram/pair') return wrap(() => alerts.telegram.pair());
     if (alerts && post && path === '/api/telegram/unpair') return wrap(() => alerts.telegram.unpair());
     if (alerts && post && path === '/api/telegram/test') return wrap(() => alerts.telegram.test());
+    if (alerts && get && path === '/api/system-notify') return alerts.system.view();
+    if (alerts && post && path === '/api/system-notify') { const input = await body(req); return wrap(() => alerts.system.set(input)); }
+    if (alerts && post && path === '/api/system-notify/test') return wrap(() => alerts.system.test());
     if (machines && get && path === '/api/machines') return machines.view();
     if (machines && post && path === '/api/machines/invite') return wrap(() => machines.invite());
     if (machines && post && path === '/api/machines/join') { const input = await body(req); return wrap(() => machines.join(input.code, input.name)); }

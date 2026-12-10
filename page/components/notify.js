@@ -32,6 +32,26 @@ function Qr({ value, label }) {
     <rect width=${n} height=${n} fill="#fff" /><path d=${path} fill="#000" /></svg><figcaption>${label}</figcaption></figure>`;
 }
 
+// ---------- System notifications (Settings) ----------
+export function SystemNotifyCard() {
+  const tick = useStore((s) => s.tick?.['system-notify']);
+  const [sys, load] = useJson('/api/system-notify', [tick]);
+  if (!sys || !sys.available) return null;
+  const set = (patch) => run(() => api.post('/api/system-notify', patch)).then((r) => r && load());
+  return html`<div class="card" id="system-notify">
+    <div class="card-h"><h2>Alerts on this computer</h2>${sys.enabled ? html`<${Chip} tone="ok" icon="check">On<//>` : html`<${Chip}>Off<//>`}</div>
+    <div class="set">
+      <div class="set-row"><div><div class="l">System notifications</div><div class="d">Alerts from your apps also pop up as notifications on this computer.</div></div>
+        <div class="ctl"><${Toggle} label="System notifications" checked=${sys.enabled} onChange=${(v) => set({ enabled: v })} /></div></div>
+      ${sys.enabled && html`
+        <div class="set-row"><div><div class="l">What to show</div><div class="d">Danger only is quiet; warnings add things like low disk space.</div></div>
+          <div class="ctl"><${Seg} label="What to show" value=${sys.minLevel} onChange=${(v) => set({ minLevel: v })}
+            options=${[{ value: 'alarm', label: 'Danger only' }, { value: 'warn', label: 'Danger and warnings' }]} /></div></div>
+        <div class="set-row"><div><div class="l">Test</div><div class="d">If nothing appears, allow notifications for Script Editor (macOS) or PowerShell (Windows) in your system settings.</div></div>
+          <div class="ctl"><button class="btn sm" onClick=${() => run(() => api.post('/api/system-notify/test'), 'Test notification sent')}>Send a test</button></div></div>`}
+    </div></div>`;
+}
+
 // ---------- Telegram (Settings) ----------
 export function TelegramCard() {
   const apps = useStore((s) => s.hub?.apps) || [];

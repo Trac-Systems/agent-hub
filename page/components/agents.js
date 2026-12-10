@@ -7,7 +7,7 @@ import { useRequests } from './handoff.js';
 import { INBOX_LINE, visible, stateText, agentLabel, canPush } from '../lib/handoff.js';
 import { Icon, Copy, Seg, Tip, Toggle } from './ui.js';
 import { ago, plural } from '../lib/format.js';
-import { TelegramCard } from './notify.js';
+import { SystemNotifyCard, TelegramCard } from './notify.js';
 
 export function Agents() {
   const hub = useStore((s) => s.hub);
@@ -63,6 +63,7 @@ export function SettingsView() {
       <div class="set-row"><div><div class="l">Theme</div><div class="d">System follows your OS.</div></div>
         <div class="ctl"><${Seg} label="Theme" value=${theme} onChange=${applyTheme} options=${[{ value: 'system', label: 'System' }, { value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]} /></div></div>
     </div>
+    <${SystemNotifyCard} />
     <${TelegramCard} />
     <div class="card set">
       <div class="set-row"><div><div class="l">Sources</div><div class="d">Where the library comes from. Trac's registry and the Reviewed by Trac list are built in.</div></div>

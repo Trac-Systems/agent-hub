@@ -10,7 +10,8 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { version } from '../version.mjs';
 import { hubPaths } from '../paths.mjs';
-import { instructions } from '../instructions.mjs';
+import { instructionsFor } from '../instructions.mjs';
+import { mcpServerCommand } from './connect.mjs';
 import { ensureDaemon } from '../daemon/control.mjs';
 import { connectSocket } from '../daemon/instance.mjs';
 import { RpcDisconnected, RpcPeer } from '../daemon/rpc.mjs';
@@ -44,13 +45,20 @@ function supportsInboxPush(server) {
     /^(claude-code|claude code)$/i.test(server.getClientVersion()?.name ?? '');
 }
 
+// The watcher command with absolute paths, so it works without agent-hub on the agent's PATH.
+function inboxWaitCommand() {
+  const { command, args } = mcpServerCommand();
+  const quote = value => /^[\w@%+=:,./-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\\''") + "'";
+  return [command, args[0], 'inbox', 'wait'].map(quote).join(' ');
+}
+
 export async function startConnector({
   paths = hubPaths(), transport = new StdioServerTransport(), loopToken = process.env[loopTokenVariable],
 } = {}) {
   const scoped = loopToken !== undefined;
   if (!scoped) await ensureDaemon(paths);
   const server = new Connector({ name: 'agent-hub', version }, {
-    instructions: scoped ? 'Follow the app’s start prompt using its tools.' : instructions,
+    instructions: scoped ? 'Follow the app’s start prompt using its tools.' : instructionsFor(inboxWaitCommand()),
     capabilities: {
       experimental: { [CLAUDE_CHANNEL]: {} },
       tools: { listChanged: true }, prompts: { listChanged: true }, resources: { listChanged: true },

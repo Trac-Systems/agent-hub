@@ -8,6 +8,7 @@ import { probeSocket } from './daemon/instance.mjs';
 import { selfTest } from './updates/self-test.mjs';
 import { satisfiesNodeRange } from './manifest/node-range.mjs';
 import { hubPaths } from './paths.mjs';
+import { inboxWaitText, waitForInbox } from './inbox-wait.mjs';
 import { readState } from './state.mjs';
 import { openPage } from './page/open.mjs';
 import { readSecret } from './secrets/input.mjs';
@@ -17,7 +18,7 @@ function declaredSecrets(paths, id) {
   try { return readState(paths).apps[id]?.manifest.secrets?.map(secret => secret.env); } catch { return undefined; }
 }
 
-const usage = 'Use agent-hub start, stop [--all], status, open [--print], mcp, connect <claude|codex|desktop>, secret set <id> <ENV>, secret remove <id> <ENV>, doctor, version, or --self-test. See agent-hub loop --help for agent loops.\nagent-hub stop stops only AgentHub. Pass --all to stop the apps too.';
+const usage = 'Use agent-hub start, stop [--all], status, open [--print], mcp, inbox wait [--minutes <n>], connect <claude|codex|desktop>, secret set <id> <ENV>, secret remove <id> <ENV>, doctor, version, or --self-test. See agent-hub loop --help for agent loops.\nagent-hub stop stops only AgentHub. Pass --all to stop the apps too.';
 
 const loopUsage = `Use agent-hub loop to list apps that offer a start prompt.
 Use agent-hub loop <app-id> to show its settings, or add off or run.
@@ -47,7 +48,7 @@ export async function cli(argv = process.argv.slice(2), {
   keychain = createKeychain({ paths }),
 } = {}) {
   const [command, ...args] = argv;
-  if (!['secret', 'open', 'connect', 'stop', 'loop'].includes(command) && args.length) throw new Error(usage);
+  if (!['secret', 'open', 'connect', 'stop', 'loop', 'inbox'].includes(command) && args.length) throw new Error(usage);
   const write = value => output.write(value + '\n');
   switch (command) {
     case 'start': {
@@ -66,6 +67,18 @@ export async function cli(argv = process.argv.slice(2), {
       const result = await daemonRequest(paths, 'agent-loop/' + action, params);
       if (result === undefined) throw new Error('AgentHub is not running.');
       write(JSON.stringify(result, null, 2));
+      return;
+    }
+    case 'inbox': {
+      // agent-hub inbox wait [--minutes <n>]: for agents that run it in the background (see instructions.mjs).
+      const [action, ...rest] = args;
+      let minutes = 0;
+      if (action !== 'wait') throw new Error(usage);
+      if (rest.length) {
+        if (rest.length !== 2 || rest[0] !== '--minutes' || !/^\d{1,4}$/.test(rest[1]) || Number(rest[1]) < 1) throw new Error(usage);
+        minutes = Number(rest[1]);
+      }
+      write(inboxWaitText(await waitForInbox(paths, { timeoutMs: minutes * 60_000 }), minutes));
       return;
     }
     case 'status':
