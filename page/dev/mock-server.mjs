@@ -227,6 +227,32 @@ async function api(req, res, url) {
   let r;
 
   if (p === '/api/state' && method === 'GET') return json(res, 200, publicState());
+  // 0.2.43: alerts, Telegram, computers, optional features (invented values).
+  db.notify ??= {
+    alerts: db.apps.length ? [
+      { id: 'a1b2c3d4e5f60718', appId: db.apps[0].id, key: 'disk:Macintosh HD', level: 'warn', title: 'Disk almost full: Macintosh HD (about 3 days left)', text: null, path: null, at: new Date(Date.now() - 40 * 60_000).toISOString(), updatedAt: new Date(Date.now() - 12 * 60_000).toISOString(), clearedAt: null },
+    ] : [],
+    telegram: { paired: false, label: null, minLevel: 'alarm', apps: {}, snoozedUntil: null, muted: [], available: true, pairing: null },
+    machines: { self: { id: '0123456789abcdef', name: 'Studio Mac', os: 'darwin' }, paired: true, available: true,
+      machines: [{ id: 'fedcba9876543210', name: 'build-server', os: 'linux', lastSeen: new Date(Date.now() - 4 * 60_000).toISOString(), apps: ['intercom-kempt'] },
+        { id: '1111222233334444', name: 'Gaming PC', os: 'win32', lastSeen: new Date(Date.now() - 9 * 3_600_000).toISOString(), apps: ['intercom-kempt'] }] },
+  };
+  if (p === '/api/alerts' && method === 'GET') return json(res, 200, { alerts: db.notify.alerts });
+  if ((r = m(/^\/api\/alerts\/([0-9a-f]{16})\/dismiss$/)) && method === 'POST') { db.notify.alerts = db.notify.alerts.filter((a) => a.id !== r[1]); return json(res, 200, { ok: true }); }
+  if (p === '/api/telegram' && method === 'GET') return json(res, 200, db.notify.telegram);
+  if (p === '/api/telegram/pair' && method === 'POST') { const link = 'https://t.me/agenthub_alerts_bot?start=K7M2Q9XA'; db.notify.telegram.pairing = { link }; setTimeout(() => { Object.assign(db.notify.telegram, { paired: true, label: 'Sam', pairing: null }); }, 6000); return json(res, 200, { link, expiresAt: new Date(Date.now() + 900_000).toISOString() }); }
+  if (p === '/api/telegram/unpair' && method === 'POST') { Object.assign(db.notify.telegram, { paired: false, label: null }); return json(res, 200, db.notify.telegram); }
+  if (p === '/api/telegram/test' && method === 'POST') return json(res, 200, { sent: true });
+  if (p === '/api/telegram' && method === 'POST') { const b = await readBody(req); if (b.minLevel) db.notify.telegram.minLevel = b.minLevel; if (b.apps) Object.assign(db.notify.telegram.apps, b.apps); if (b.snoozeHours !== undefined) db.notify.telegram.snoozedUntil = b.snoozeHours ? new Date(Date.now() + b.snoozeHours * 3_600_000).toISOString() : null; return json(res, 200, db.notify.telegram); }
+  if (p === '/api/machines' && method === 'GET') return json(res, 200, db.notify.machines);
+  if (p === '/api/machines/invite' && method === 'POST') return json(res, 200, { code: 'K7M2-Q9XA', expiresAt: new Date(Date.now() + 900_000).toISOString() });
+  if (p === '/api/machines/join' && method === 'POST') return json(res, 200, db.notify.machines);
+  if ((r = m(/^\/api\/app\/([a-z0-9-]+)\/features\/([a-z0-9-]+)$/)) && method === 'POST') {
+    const b = await readBody(req); const h = db.apps.find((x) => x.id === r[1]); const f = h?.features?.find((x) => x.id === r[2]);
+    if (!f) return json(res, 404, { message: 'No such feature.' });
+    if (b.enabled && f.requires.some((q) => !q.installed)) return json(res, 409, { message: f.title + ' needs ' + f.requires.map((q) => q.name).join(', ') + '. Install it first, then turn this on.' });
+    f.enabled = b.enabled; pushState(); return json(res, 200, { ok: true, restarted: true, features: h.features });
+  }
   // Two apps with their own icon, the rest keep letter tiles.
   if (p === '/api/icons' && method === 'GET') {
     const icon = async (f) => 'data:image/svg+xml;base64,' + (await readFile(path.join(HERE_ICONS, f))).toString('base64');

@@ -144,6 +144,10 @@ const keysShots = [
 
 const shots = [
   { name: '01-home-overview', url: '#/' },
+  { name: '60-settings-telegram', url: '#/settings', height: 1100 },
+  { name: '61-computers', url: '#/computers', height: 1100 },
+  { name: '61b-computers-390', url: '#/computers', width: 390, height: 1400 },
+  { name: '62-gator-settings-features', url: '#/app/intercom-gator/settings', height: 1200 },
   { name: '02-weather-station-overview', url: stationRoute },
   { name: '02b-weather-station-sensors', url: stationRoute + '/sensors' },
   { name: '02c-weather-station-sampling', url: stationRoute + '/sampling' },

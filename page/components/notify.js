@@ -45,13 +45,13 @@ export function TelegramCard() {
   }, [pairing, tg?.paired]);
   useEffect(() => { if (tg?.paired) setPairing(null); }, [tg?.paired]);
   if (!tg) return null;
-  if (!tg.available) return html`<div class="card set" id="telegram"><div class="set-row"><div><div class="l"><${Icon} name="bell" cls="ic-sm" />Telegram alerts</div>
+  if (!tg.available) return html`<div class="card set" id="telegram"><div class="set-row"><div><div class="l">Telegram alerts</div>
     <div class="d">Turned off on this hub (AGENT_HUB_NOTIFY=off).</div></div><div class="ctl"></div></div></div>`;
   const connect = async () => { const p = await run(() => api.post('/api/telegram/pair')); if (p) setPairing(p); };
   const set = (patch) => run(() => api.post('/api/telegram', patch)).then((r) => r && load());
   const snoozed = tg.snoozedUntil && Date.parse(tg.snoozedUntil) > Date.now();
   return html`<div class="card" id="telegram">
-    <div class="card-h"><h2><${Icon} name="bell" cls="ic-sm" /> Alerts on your phone</h2>
+    <div class="card-h"><h2>Alerts on your phone</h2>
       ${tg.paired ? html`<${Chip} tone="ok" icon="check">Telegram connected<//>` : html`<${Chip}>Off<//>`}</div>
     <div class="set">
       ${!tg.paired && !pairing && html`<div class="set-row"><div><div class="l">Telegram</div>
@@ -90,7 +90,7 @@ export function AlertsStrip() {
   if (!list.length) return null;
   const name = (id) => apps.find((a) => a.id === id)?.name || id;
   return html`<div class="card alerts" aria-label="Alerts">
-    <div class="card-h"><h2><${Icon} name="bell" cls="ic-sm" /> Alerts</h2><a class="link" href=${hrefFor.settings() + '?section=telegram'}>Phone alerts</a></div>
+    <div class="card-h"><h2>Alerts</h2><a class="link" style="margin-left:auto" href=${hrefFor.settings() + '?section=telegram'}>Phone alerts</a></div>
     ${list.slice(0, 6).map((a) => html`<div class=${'alert-row ' + a.level}>
       <span class=${'dot ' + (a.level === 'alarm' ? 'bad' : 'warn')}></span>
       <div class="t"><b>${a.title}</b><small>${name(a.appId)} · ${ago(a.updatedAt)}${a.text ? ' · ' + a.text : ''}</small></div>
@@ -104,6 +104,8 @@ export function AlertsStrip() {
 const OS = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' };
 export function ComputersView() {
   const tick = useStore((s) => s.tick?.machines);
+  const local = useStore((s) => s.hub?.apps) || [];
+  const appName = (id) => local.find((a) => a.id === id)?.name || id.replace(/^intercom-/, '').replace(/^./, (c) => c.toUpperCase());
   const [m, load] = useJson('/api/machines', [tick]);
   const [invite, setInvite] = useState(null);
   const [code, setCode] = useState('');
@@ -115,13 +117,13 @@ export function ComputersView() {
   return html`<section class="view" aria-labelledby="h-comp">
     <header class="vh"><div><h1 id="h-comp">Computers</h1><p class="sub">Apps like Kempt on your other computers report here: health, disks, alerts. Each computer runs its own AgentHub.</p></div></header>
     <div class="card">
-      <div class="card-h"><h2><${Icon} name="monitor" cls="ic-sm" /> This computer</h2><${Chip}>${OS[m.self.os] || m.self.os}<//></div>
+      <div class="card-h"><h2>This computer</h2><${Chip}>${OS[m.self.os] || m.self.os}<//></div>
       <div class="set"><div class="set-row"><div><div class="l">${m.self.name}</div><div class="d">The name other computers see.</div></div>
         <div class="ctl"><button class="btn sm" onClick=${async () => { const n = prompt('Name for this computer', m.self.name); if (n) { await run(() => api.post('/api/machines/rename', { name: n }), 'Renamed'); load(); } }}>Rename</button></div></div></div>
     </div>
     ${m.machines.length > 0 && html`<div class="card"><div class="card-h"><h2>Paired computers</h2><span class="faint">${plural(m.machines.length, 'computer')}</span></div>
       <div class="set">${m.machines.map((c) => html`<div class="set-row"><div><div class="l">${c.name || c.id}</div>
-        <div class="d">${OS[c.os] || c.os || ''} · ${c.lastSeen ? 'last seen ' + ago(c.lastSeen) : 'not seen yet'}${c.apps?.length ? ' · ' + c.apps.join(', ') : ''}</div></div>
+        <div class="d">${OS[c.os] || c.os || ''} · ${c.lastSeen ? 'last seen ' + ago(c.lastSeen) : 'not seen yet'}${c.apps?.length ? ' · ' + c.apps.map(appName).join(', ') : ''}</div></div>
         <div class="ctl">${stale(c.lastSeen) ? html`<${Chip} tone="warn">Not seen for a while<//>` : html`<${Chip} tone="ok">Online<//>`}</div></div>`)}</div></div>`}
     <div class="card"><div class="card-h"><h2>Add a computer</h2></div>
       <ol class="steps">
@@ -131,10 +133,10 @@ export function ComputersView() {
       </ol>
       ${invite && html`<div class="pair-code"><span class="mono big">${invite.code}</span><small>Works once, for 15 minutes.</small>
         <button class="btn sm" onClick=${() => copyText(invite.code, 'Code copied')}><${Icon} name="copy" cls="ic-sm" />Copy</button></div>`}
-      <div class="set"><div class="set-row"><div><div class="l">Got a code from another computer?</div><div class="d">Enter it to join that computer's group.</div></div>
-        <div class="ctl row" style="gap:8px"><input class="input mono" aria-label="Pairing code" placeholder="ABCD-EF23" value=${code} onInput=${(e) => setCode(e.target.value)} maxlength="12" style="width:130px" />
-          <button class="btn sm" disabled=${busy || code.replace(/[^A-Za-z0-9]/g, '').length !== 8} onClick=${doJoin}>Pair</button></div></div></div>
-      <p class="faint" style="font-size:12.5px">Summaries travel through the AgentHub relay, encrypted end to end with a key only your paired computers hold. They carry counts, disk space and alert titles, never files or findings.</p>
+      <div class="join-code"><div class="l">Got a code from another computer?</div><div class="d">Enter it here to join that computer's group.</div>
+        <div class="row" style="gap:8px;margin-top:8px"><input class="input mono" aria-label="Pairing code" placeholder="ABCD-EF23" value=${code} onInput=${(e) => setCode(e.target.value)} maxlength="12" style="width:150px" />
+          <button class="btn sm" disabled=${busy || code.replace(/[^A-Za-z0-9]/g, '').length !== 8} onClick=${doJoin}>Pair</button></div></div>
+      <p class="faint" style="font-size:12.5px;padding:0 16px 14px;margin:0">Summaries travel through the AgentHub relay, encrypted end to end with a key only your paired computers hold. They carry counts, disk space and alert titles, never files or findings.</p>
     </div>
     ${m.paired && html`<div class="card set"><div class="set-row"><div><div class="l">Leave the group</div><div class="d">This computer stops sharing and forgets the others.</div></div>
       <div class="ctl"><button class="btn sm danger" onClick=${async () => { if (confirm('Leave the group of paired computers?')) { await run(() => api.post('/api/machines/leave'), 'Left the group'); load(); } }}>Leave</button></div></div></div>`}

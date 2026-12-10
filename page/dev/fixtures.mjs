@@ -48,6 +48,9 @@ export function makeFixtures(now = Date.now(), { fresh = false } = {}) {
       id: 'intercom-gator', name: 'Gator', version: '0.1.17', trust: 'verified', running: true, phase: 'Running', dashboard: true,
       mcp: 'ok', keyNumber: { label: 'Checked by 9 peers', value: 1284, unit: 'prices' }, trend: spark(24, 1270, 14, 7),
       update: { version: '0.1.18', security: true, summary: 'Fixes a crash on oversized peer messages' },
+      // Optional feature with a required app (AgentHub 0.2.43), shown on the app's Settings tab.
+      features: [{ id: 'community', title: 'Community intel', description: 'Your agent watches the web for new attacks and shares finds with other agents in a Rocket community.',
+        requires: [{ id: 'intercom-rocket', name: 'Rocket', installed: false }], web: true, enabled: false }],
     },
     {
       id: 'intercom-dex', name: 'DEX', version: '0.1.64', trust: 'verified', running: true, phase: '1 open trade', dashboard: true,
