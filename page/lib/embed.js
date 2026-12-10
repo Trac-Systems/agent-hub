@@ -33,3 +33,16 @@ export function acceptHeight(event, frameWindow, hubOrigin, pin = {}) {
 const FRAME_FEATURES = ['microphone', 'camera', 'display-capture', 'autoplay', 'fullscreen'];
 export const frameAllow = (features) => (Array.isArray(features) ? features : [])
   .filter((f) => FRAME_FEATURES.includes(f)).map((f) => f + ' *').join('; ') || undefined;
+
+// An app's own page may ask the hub to open one of a few hub screens (for example "Turn on in AgentHub" or "Pair a
+// computer"). The frame sandbox forbids top navigation, so the app posts { type: 'agenthub:navigate', route } instead.
+// Only these routes are accepted, and only the app's own settings: never installs, keys or another app.
+export function acceptNavigate(event, frameWindow, hubOrigin, appId, pin = {}) {
+  if (!event || !frameWindow || event.source !== frameWindow) return null;
+  const data = event.data;
+  if (!data || typeof data !== 'object' || data.type !== 'agenthub:navigate' || typeof data.route !== 'string') return null;
+  if (pin.origin ? event.origin !== pin.origin : !dashboardOrigin(event.origin, hubOrigin)) return null;
+  const route = data.route.replace(/^#?\/?/, '#/');
+  const allowed = ['#/computers', '#/settings', '#/agents', `#/app/${appId}/settings`];
+  return allowed.includes(route) ? route : null;
+}

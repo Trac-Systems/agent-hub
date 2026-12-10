@@ -104,6 +104,7 @@ test('app API: token per app, alerts and inbox tasks written by the hub, wrong t
     alerts: { raise: async (appId, body) => { raised.push({ appId, body }); return { ok: true }; }, clear: () => ({ ok: true }) },
     machines: { summary: async () => ({ ok: true }), forApp: () => ({ machines: [] }), sendTask: async () => ({ ok: true }) },
     inbox: { enqueue: item => { queued.push(item); return { id: 'i1', ...item }; } }, pushInbox: async () => {},
+    connectedAgents: () => [{ name: 'claude-code', version: '2.5.0', kind: 'terminal', connectedAt: 'x', pid: 7 }],
   });
   const req = (token, method = 'POST') => ({ method, headers: { authorization: 'Bearer ' + token } });
   const url = path => new URL('http://127.0.0.1:4317/app-api/v1' + path);
@@ -115,6 +116,8 @@ test('app API: token per app, alerts and inbox tasks written by the hub, wrong t
   assert.match(queued[0].text, /^Kempt asks your agent to work on a task: Fix 3 items\. Start by calling kempt_task with \{"id":"abc"\}/);
   await assert.rejects(api.handle(req(token), url('/tasks'), async () => ({ title: 'x', tool: 'Bad Tool' })), e => e.status === 400);
   await assert.rejects(api.handle(req('nope'), url('/alerts'), async () => ({})), e => e.status === 401);
+  assert.deepEqual(await api.handle(req(token, 'GET'), url('/agents'), async () => ({})),
+    { agents: [{ name: 'claude-code', version: '2.5.0', kind: 'terminal', connectedAt: 'x' }] });
   const env = appApiEnv({ secret: 'S'.repeat(43), origin: 'http://127.0.0.1:4317', entry: { manifest: { id: 'intercom-kempt' }, features: { community: { enabled: true }, other: { enabled: false } } } });
   assert.deepEqual(env, { AGENTHUB_APP_API: 'http://127.0.0.1:4317/app-api/v1', AGENTHUB_APP_TOKEN: token, AGENTHUB_FEATURES: 'community' });
 });

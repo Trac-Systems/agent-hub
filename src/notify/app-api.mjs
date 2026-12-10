@@ -4,6 +4,7 @@
 //   POST /app-api/v1/tasks             hand a task to the person's agent (AgentHub inbox), optionally on another computer
 //   POST /app-api/v1/machine-summary   short summary shared with the person's other computers
 //   GET  /app-api/v1/machines          the other computers' summaries of this app
+//   GET  /app-api/v1/agents            agents connected to this hub (names and versions)
 // Each app gets its own token (HMAC of a hub secret and the app id), so tokens survive hub restarts while apps keep
 // running. Task inbox text is written by the hub, never by the app: an app can only point the agent at its own tool.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -44,7 +45,7 @@ export function appApiEnv({ secret, origin, entry }) {
   };
 }
 
-export function createAppApi({ secret, state, alerts, machines, inbox, pushInbox, prefixedName, now = Date.now, tasksPerHour = 60 }) {
+export function createAppApi({ secret, state, alerts, machines, inbox, pushInbox, prefixedName, connectedAgents = () => [], now = Date.now, tasksPerHour = 60 }) {
   const taskTimes = new Map();
 
   function appFor(req) {
@@ -102,6 +103,12 @@ export function createAppApi({ secret, state, alerts, machines, inbox, pushInbox
     if (req.method === 'POST' && path === '/tasks') return task(appId, await readBody());
     if (req.method === 'POST' && path === '/machine-summary') return machines.summary(appId, await readBody());
     if (req.method === 'GET' && path === '/machines') return machines.forApp(appId);
+    // Which agents are connected to this hub right now (names and versions only), so an app can tell the person
+    // whether an agent can reach it through AgentHub.
+    if (req.method === 'GET' && path === '/agents') {
+      return { agents: connectedAgents().map(({ name, version, kind, connectedAt }) => ({
+        name: String(name ?? '').slice(0, 80), version: String(version ?? '').slice(0, 40), kind: kind ?? null, connectedAt: connectedAt ?? null })) };
+    }
     throw new AlertError(404, 'Unknown app API route.');
   }
 

@@ -8,7 +8,7 @@ import { Icon, Glyph, Trust, Tip, Toggle, Seg, Copy, Chip, Skeleton, copyText, R
 import { RequestButton } from './handoff.js';
 import { Panels } from './panels.js';
 import { fmtNum } from '../lib/format.js';
-import { acceptHeight, frameAllow } from '../lib/embed.js';
+import { acceptHeight, acceptNavigate, frameAllow } from '../lib/embed.js';
 import { KeysHint } from './keys.js';
 import { LoopCard } from './loop.js';
 
@@ -214,6 +214,8 @@ function DashboardFrame({ h, url, allow }) {
     const onMessage = (e) => {
       const px = acceptHeight(e, frame.current?.contentWindow, location.origin, pin);
       if (px !== null) { setHeight(px); setDrawn(true); }
+      const route = acceptNavigate(e, frame.current?.contentWindow, location.origin, h.id, pin);
+      if (route) location.hash = route;
     };
     addEventListener('message', onMessage);
     return () => { clearTimeout(late); removeEventListener('message', onMessage); };
