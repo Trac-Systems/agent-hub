@@ -62,7 +62,7 @@ async function skillPath(entry) {
 
 const START_ENV = ['AGENT_HUB_ORIGIN', 'AGENTHUB_APP_API', 'AGENTHUB_APP_TOKEN', 'AGENTHUB_FEATURES'];
 
-class AppConnection {
+export class AppConnection {
   constructor(gateway, entry) {
     this.gateway = gateway;
     this.entry = entry;
@@ -148,12 +148,16 @@ class AppConnection {
     const client = this.client;
     if (!client) return [];
     if (refresh || !this.catalog.has(kind)) this.catalog.set(kind, this.#fetchList(kind, client));
-    return this.catalog.get(kind);
+    const pending = this.catalog.get(kind);
+    const { items, failed } = await pending;
+    // A partial list can serve this caller, but must not replace a newer refresh or block a retry.
+    if (failed && this.catalog.get(kind) === pending) this.catalog.delete(kind);
+    return items;
   }
 
   async #fetchList(kind, client) {
     const [method, key, capability, schema] = LISTS[kind];
-    if (!client.getServerCapabilities()?.[capability]) return [];
+    if (!client.getServerCapabilities()?.[capability]) return { items: [] };
     const items = [];
     const cursors = new Set();
     const deadline = Date.now() + 10_000;
@@ -171,8 +175,9 @@ class AppConnection {
       } while (cursor !== undefined);
     } catch (error) {
       this.gateway.log(`Could not list ${kind} for ${this.entry.manifest.id}. ${this.gateway.redactor.text(error.message)}`);
+      return { items, failed: true };
     }
-    return items;
+    return { items };
   }
 
   status() {
