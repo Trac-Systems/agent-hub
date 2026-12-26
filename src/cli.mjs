@@ -93,7 +93,7 @@ export async function cli(argv = process.argv.slice(2), {
       return;
     case 'connect':
       if (args.length !== 1) throw new Error(usage);
-      write(connectionCommand(args[0]));
+      write(connectionCommand(args[0], undefined, undefined, paths.home));
       return;
     case '__daemon':
       await startDaemon({ paths });

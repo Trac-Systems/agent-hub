@@ -263,6 +263,7 @@ export async function startDaemon({
     counter = createInstallCounter({ paths, version, log, changed: () => events.changed?.(), ...counterOptions });
     counter.start();
     page.setHandler(createPageApi({
+      paths,
       state, supervisor, gateway, keychain, activity, install, installs: pageInstalls, inbox, pushInbox, approvals, events,
       hubUpdateStatus: () => hubUpdater.status,
       agents: () => [...agents.values()], synchronize, runAppWork, redact: redactPage, log, fetch: pageOptions.fetch,
