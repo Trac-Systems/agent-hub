@@ -30,6 +30,7 @@ function needBool(value, name) {
 }
 
 export function createPageApi({
+  paths,
   state, supervisor, gateway, keychain, activity, install, installs, inbox, pushInbox, approvals, events, agents, synchronize,
   redact, log, hubUpdateStatus = () => undefined, runAppWork = (_entry, run) => run(), fetch = globalThis.fetch,
   keys, keyRequests, runMutation = run => run(), counter, agentLoops, alerts, machines,
@@ -483,7 +484,7 @@ export function createPageApi({
       }
       return { text: action === 'uninstall' ? `Uninstall ${id} with hub_uninstall. Keep its data folder.` : reviewPrompt(action, id) };
     }
-    if (get && path === '/api/connect') return connectionInstructions();
+    if (get && path === '/api/connect') return connectionInstructions(undefined, undefined, paths?.home);
     if (post && path === '/api/counter') {
       const { enabled } = await body(req);
       if (typeof enabled !== 'boolean' || !counter?.available()) throw httpError(400, 'Choose whether to count this install.');
