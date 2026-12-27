@@ -127,7 +127,11 @@ export class RpcPeer extends EventEmitter {
       const message = error?.message ?? 'AgentHub could not handle the request.';
       try {
         this.#send({ id, error: { code, message: this.redact(message), data: this.redact(error?.data) } });
-      } catch {}
+      } catch {
+        try {
+          this.#send({ id, error: { code: -32000, message: 'AgentHub message is too large.' } });
+        } catch {}
+      }
     } finally {
       this.#incoming.delete(id);
     }
