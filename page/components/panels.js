@@ -281,7 +281,10 @@ function TimelinePanel({ p }) {
 
 function FormPanel({ p, appSummary }) {
   const d = p.data;
-  const [vals, setVals] = useState(() => Object.fromEntries(d.fields.map((f) => [f.name, f.value ?? ''])));
+  const [vals, setVals] = useState(() => Object.fromEntries(d.fields.map((f) => {
+    const fallback = f.type === 'select' ? f.options?.[0] : undefined;
+    return [f.name, f.value ?? fallback ?? ''];
+  })));
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [sent, setSent] = useState(null); // the inbox request this form queued: its next step shows under the button
@@ -314,7 +317,7 @@ function FormPanel({ p, appSummary }) {
     ${d.fields.map((f) => html`<div class="field">
       <label for=${'f-' + f.name}>${f.label}</label>
       ${f.type === 'select'
-        ? html`<select id=${'f-' + f.name} class="select" value=${vals[f.name]} onChange=${(e) => setVals({ ...vals, [f.name]: e.target.value })}>${f.options.map((o) => html`<option>${o}</option>`)}</select>`
+        ? html`<select id=${'f-' + f.name} class="select" value=${vals[f.name]} onChange=${(e) => setVals({ ...vals, [f.name]: e.target.value })}>${(f.options ?? []).map((o) => html`<option>${o}</option>`)}</select>`
         : html`<input id=${'f-' + f.name} class="input" type=${f.type || 'text'} value=${vals[f.name]} onInput=${(e) => setVals({ ...vals, [f.name]: e.target.value })} />`}
     </div>`)}
     ${confirming && money
