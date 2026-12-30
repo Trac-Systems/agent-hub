@@ -41,6 +41,17 @@ const sendInstall = async (tab) => {
   await tab.locator('.sheet-f').getByRole('button', { name: 'Send to agent' }).click();
 };
 
+test('a form select without a value shows and sends its first option', { skip, timeout: 40_000 }, async (t) => {
+  const h = await hub(t, 4476);
+  await h.post('/api/dev/delivery', { mode: 'manual' });
+  const { tab, errors } = await browse(t, h, '#/app/weather-station/sampling');
+  assert.equal(await tab.getByLabel('Sensor', { exact: true }).inputValue(), 'Temperature');
+  await tab.getByRole('button', { name: 'Send request' }).click();
+  await tab.locator('.fnext').waitFor();
+  assert.equal((await h.inbox())[0].text, 'Weather Station: sample temperature every 10 minutes');
+  assert.deepEqual(errors, []);
+});
+
 test('queued: the sheet, the card and the indicator tell the user to tell the agent', { skip, timeout: 40_000 }, async (t) => {
   assert.equal(basename(PW_CHROME), 'chrome-headless-shell');
   const h = await hub(t, 4471);

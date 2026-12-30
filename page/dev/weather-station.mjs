@@ -110,7 +110,7 @@ export function weatherDetail(station) {
       { type: 'form', title: 'Request a sampling change', tab: 'sampling', wide: true, data: {
         layout: 'row', meter: { label: 'Daily readings', value: 72, caption: 'of 144', ratio: 0.5 },
         fields: [
-          { name: 'sensor', label: 'Sensor', type: 'select', options: ['Temperature', 'Humidity', 'Air pressure'], value: 'Temperature' },
+          { name: 'sensor', label: 'Sensor', type: 'select', options: ['Temperature', 'Humidity', 'Air pressure'] },
           { name: 'interval', label: 'Interval (minutes)', type: 'number', value: 10 },
         ],
         submit: { label: 'Send request', to: 'inbox', template: 'Weather Station: sample {sensor} every {interval} minutes' },
