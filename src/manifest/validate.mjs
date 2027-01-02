@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { reservedSecretEnv } from '../proxy-env.mjs';
 import { checkExpectSyntax } from './expand.mjs';
 import { networkHost, networkJsonPath, releaseNetworkPath } from './network.mjs';
 import { validRange } from './semver.mjs';
@@ -186,6 +187,11 @@ export function validateManifest(manifest, options = {}) {
         for (const need of feature.requires ?? []) {
           if (isObject(need) && need.app === manifest.id) errors.push(`manifest.features.${feature.id} cannot require the app itself.`);
         }
+      }
+    }
+    if (Array.isArray(manifest.secrets)) for (const [index, secret] of manifest.secrets.entries()) {
+      if (typeof secret?.env === 'string' && reservedSecretEnv(secret.env)) {
+        errors.push(`manifest.secrets[${index}].env: ${secret.env} is reserved by the hub.`);
       }
     }
     const tabs = new Set(['overview']);

@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { run } from '../exec.mjs';
 import { hubPaths } from '../paths.mjs';
+import { reservedSecretEnv } from '../proxy-env.mjs';
 
 const MAC = '/usr/bin/security';
 const LINUX = 'secret-tool';
@@ -190,9 +191,19 @@ export function createKeychain({ paths = hubPaths(), platform = process.platform
 }
 
 /** Required secrets an app declares that are not in the keychain yet, as [{ env, label }]. */
+// Installed manifests may predate the reserved-name check. Validate the
+// entire list before fetching even the first value from the keychain.
+function checkedSecrets(manifest) {
+  const secrets = manifest?.secrets ?? [];
+  for (const { env } of secrets) {
+    if (reservedSecretEnv(env)) throw new Error(`Secret name ${env} is reserved by the hub.`);
+  }
+  return secrets;
+}
+
 export async function missingSecrets(manifest, keychain, { requireKeychain = false } = {}) {
   const missing = [];
-  for (const { env, label, required } of manifest?.secrets ?? []) {
+  for (const { env, label, required } of checkedSecrets(manifest)) {
     if (!required) continue;
     const lookup = keychain.get(manifest.id, env, { required: requireKeychain });
     const value = await (requireKeychain ? lookup : lookup.catch(() => undefined));
@@ -208,7 +219,7 @@ export function missingSecretsMessage(manifest, missing) {
 
 export async function appSecrets(manifest, keychain, { required = true } = {}) {
   const entries = [];
-  for (const { env, required: requiredByApp } of manifest.secrets ?? []) {
+  for (const { env, required: requiredByApp } of checkedSecrets(manifest)) {
     const needed = required && requiredByApp;
     const value = await keychain.get(manifest.id, env, { required: needed });
     if (value === undefined && needed) {
