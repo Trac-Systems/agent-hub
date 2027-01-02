@@ -3,6 +3,17 @@ const NPM = ['NPM_CONFIG_PROXY', 'NPM_CONFIG_HTTPS_PROXY', 'NPM_CONFIG_NOPROXY',
 const NETWORK = [...PROXY, ...NPM, ...[...PROXY, ...NPM].map(key => key.toLowerCase()),
   'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE'];
 
+const RESERVED = new Set([
+  ...NETWORK, 'NODE_USE_ENV_PROXY', 'SSL_CERT_DIR', 'NODE_OPTIONS', 'NODE_PATH',
+  'PATH', 'HOME', 'LD_PRELOAD', 'LD_LIBRARY_PATH',
+]);
+
+export function reservedSecretEnv(name) {
+  // Windows treats environment keys case-insensitively.
+  const key = name.toUpperCase();
+  return RESERVED.has(key) || key.startsWith('DYLD_');
+}
+
 export function proxyEnvironment(source = process.env) {
   return Object.fromEntries(NETWORK.filter(key => source[key] !== undefined).map(key => [key, source[key]]));
 }

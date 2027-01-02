@@ -535,6 +535,7 @@
         "properties": {
           "env": {
             "type": "string",
+            "description": "Use an app-specific name. The hub reserves proxy, TLS, Node, loader, PATH and HOME variables case-insensitively.",
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
           },
           "label": {
